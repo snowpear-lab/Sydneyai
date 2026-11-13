@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sydney AI，一站式 AI 数字服务商城原型。">
+  <title>Sydney AI — 让好用的 AI，触手可及</title>
+  <style>
+    :root{--ink:#182331;--muted:#7e8996;--green:#187b60;--line:#e9edeb;--bg:#f7f9f7}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:Inter,"Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--bg)}a{color:inherit;text-decoration:none}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid #84cdb1;outline-offset:4px}
+    .wrap{width:min(1180px,calc(100% - 48px));margin:auto}.top{height:76px;display:flex;align-items:center;justify-content:space-between;gap:28px}.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.05em;font-size:21px}.brand-mark{width:32px;height:32px;border-radius:10px;background:#1b755c;color:#fff;display:grid;place-items:center;font-size:19px}.nav{display:flex;align-items:center;gap:36px;font-size:14px;color:#67747c}.nav a:hover{color:var(--green)}.head-right{display:flex;align-items:center;gap:20px;font-size:13px}.status{color:#668b7b}.status:before{content:"";display:inline-block;width:7px;height:7px;background:#48b78e;border-radius:50%;margin-right:7px}.small-button{border:1px solid #dce5df;background:white;padding:11px 17px;border-radius:9px;color:#2c5445}
+    .hero{position:relative;overflow:hidden;background:#eaf4ee;border-radius:20px;min-height:365px;padding:58px 64px;display:flex;align-items:center}.hero-copy{position:relative;z-index:2;max-width:590px}.eyebrow{font-size:12px;letter-spacing:.16em;font-weight:700;color:#2b8a6b}.eyebrow:before{content:"✳";font-size:16px;margin-right:8px}.hero h1{font-size:46px;line-height:1.3;letter-spacing:-.055em;margin:17px 0;color:#18372f}.hero h1 span{color:#298f6e}.hero p{font-size:15px;color:#738c7f;line-height:1.9;margin:0 0 26px}.primary{display:inline-flex;align-items:center;gap:26px;background:#207c60;color:white;border:0;border-radius:9px;padding:14px 20px;font-size:14px;font-weight:600}.primary:hover{background:#17654d}.hero-art{position:absolute;right:9%;top:0;width:340px;height:100%}.orbit{position:absolute;border:1px solid #c7dfd0;border-radius:50%;width:340px;height:340px;top:12px;left:0}.orbit:before,.orbit:after{content:"";position:absolute;border:1px solid #d5e9db;border-radius:50%;inset:28px}.orbit:after{inset:62px}.orb{position:absolute;width:190px;height:190px;top:86px;left:75px;border-radius:50%;background:radial-gradient(circle at 30% 25%,#fcfffa,#b4ddc4 42%,#69ac87 78%,#4d8d6d);box-shadow:inset -14px -18px 34px #498d6b55,0 25px 60px #7aac8b66}.orb:after{content:"✳";position:absolute;color:#ffffffd9;inset:0;display:grid;place-items:center;font-size:95px;font-weight:200}.spark{position:absolute;color:#76ae8f;font-size:26px}.spark.one{top:58px;right:3px}.spark.two{bottom:64px;left:14px;font-size:18px}.float-tag{position:absolute;top:105px;right:-30px;padding:10px 13px;background:#ffffffd9;border:1px solid #fff;border-radius:9px;color:#3c765a;font-size:11px;box-shadow:0 8px 25px #7eaa8c20}
+    .trust{display:grid;grid-template-columns:repeat(3,1fr);padding:25px 10px 28px;border-bottom:1px solid var(--line);gap:20px}.trust-item{display:flex;gap:12px;align-items:center}.trust-icon{background:#eaf4ee;width:38px;height:38px;display:grid;place-items:center;border-radius:11px;color:#2b8a6b;font-size:18px}.trust strong{display:block;font-size:13px}.trust small{display:block;color:#9aa59e;margin-top:5px;font-size:11px}
+    .section{padding:62px 0 20px}.section-head{display:flex;justify-content:space-between;align-items:end;gap:20px}.section-kicker{color:#399677;font-size:11px;letter-spacing:.16em;font-weight:700}.section h2{font-size:26px;letter-spacing:-.04em;margin:9px 0}.section-desc{color:#9aa59e;font-size:13px;margin:0}.section-link{color:#748b7e;font-size:13px}.filters{display:flex;gap:8px;margin:28px 0 20px;flex-wrap:wrap}.filter{border:1px solid #e7ece8;background:white;color:#7c8981;padding:9px 17px;border-radius:8px;font-size:12px}.filter.active{background:#e7f3eb;border-color:#e7f3eb;color:#21785c;font-weight:700}
+    .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{background:#fff;border:1px solid #edf0ed;border-radius:14px;padding:23px;transition:transform .2s,box-shadow .2s}.card:hover{transform:translateY(-3px);box-shadow:0 12px 35px #3564490d}.card-top{display:flex;align-items:center;gap:12px}.product-icon{width:43px;height:43px;border-radius:12px;display:grid;place-items:center;font-size:20px;font-weight:700}.gpt{background:#e5f3ed;color:#16866a}.claude{background:#f9ece3;color:#c87c58}.gemini{background:#ebefff;color:#6178cf}.product-name{font-size:15px;font-weight:700}.product-en{font-size:11px;color:#a3ada7;margin-top:4px}.tag{margin-left:auto;color:#568d72;background:#f0f8f3;padding:6px 8px;font-size:10px;border-radius:5px;white-space:nowrap}.card p{font-size:12px;line-height:1.8;color:#99a49d;min-height:44px;margin:19px 0}.card-bottom{border-top:1px solid #f1f3f1;padding-top:17px;display:flex;align-items:center;justify-content:space-between}.price{font-weight:700;font-size:14px;color:#466356}.price small{font-size:11px;color:#aab4ad;font-weight:400}.details{border:0;background:#edf7f0;color:#267b5d;padding:9px 13px;border-radius:7px;font-size:12px;font-weight:600}.details:hover{background:#dcefe3}
+    .how{margin:58px 0;background:#eff5f0;border-radius:16px;padding:30px 36px;display:flex;align-items:center;justify-content:space-between;gap:25px}.how h3{font-size:19px;margin:0 0 8px}.how p{color:#93a297;font-size:12px;margin:0}.steps{display:flex;gap:32px;color:#668174;font-size:12px}.steps b{display:inline-grid;place-items:center;width:24px;height:24px;margin-right:8px;border-radius:50%;background:white;color:#318368}footer{border-top:1px solid var(--line);padding:28px 0 34px;color:#a4afa8;font-size:11px}.foot{display:flex;justify-content:space-between;gap:20px;align-items:center}.foot .brand{font-size:16px;color:#637c6e}.foot .brand-mark{width:25px;height:25px;font-size:15px;border-radius:7px}
+    dialog{border:0;border-radius:16px;padding:28px;width:min(420px,calc(100% - 40px));box-shadow:0 20px 70px #172e2338;color:var(--ink)}dialog::backdrop{background:#102a1fb0}dialog h2{margin:0 0 14px;font-size:21px}dialog p{color:#79887f;font-size:14px;line-height:1.8}dialog .primary{margin-top:10px}
+    @media(max-width:750px){.wrap{width:min(100% - 32px,1180px)}.top{height:66px}.nav{gap:15px;font-size:12px}.head-right{display:none}.hero{padding:37px 28px;min-height:390px;align-items:flex-start}.hero h1{font-size:35px}.hero p{max-width:270px}.hero-art{opacity:.45;transform:scale(.7);transform-origin:bottom right;right:-20px;top:auto;bottom:-25px;height:340px;pointer-events:none}.hero-copy{max-width:100%}.trust{gap:10px}.trust-item{align-items:flex-start}.trust-icon{flex:none;width:32px;height:32px}.trust small{line-height:1.5}.grid{grid-template-columns:1fr}.section{padding-top:44px}.how{align-items:flex-start;flex-direction:column;padding:25px}.steps{gap:14px;flex-wrap:wrap}.foot{align-items:flex-start;flex-direction:column}}
+    @media(max-width:420px){.nav a:last-child{display:none}.hero h1{font-size:31px}.trust{grid-template-columns:1fr;gap:15px}.trust small{margin-top:3px}}
+  </style>
+</head>
+<body>
+  <header class="wrap top">
+    <a class="brand" href="#" aria-label="Sydney AI 首页"><span class="brand-mark">✳</span>Sydney AI</a>
+    <nav class="nav" aria-label="主导航"><a href="#products">服务商城</a><a href="#how">服务流程</a><a href="#notice">使用说明</a></nav>
+    <div class="head-right"><span class="status">用 AI，探索更多可能</span><a class="small-button" href="#products">浏览服务 ↗</a></div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-copy"><div class="eyebrow">YOUR AI COMPANION</div><h1>让好用的 AI，<br><span>触手可及。</span></h1><p>发现适合你的 AI 工具和服务，<br>把更多时间留给创造、思考与热爱。</p><a class="primary" href="#products">探索 AI 服务 <span>↗</span></a></div>
+      <div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orb"></div><span class="spark one">✦</span><span class="spark two">✦</span><span class="float-tag">✦ &nbsp; A little more possible</span></div>
+    </section>
+    <div class="trust"><div class="trust-item"><span class="trust-icon">◇</span><div><strong>服务清晰</strong><small>商品信息与服务说明一目了然</small></div></div><div class="trust-item"><span class="trust-icon">⌁</span><div><strong>简单便捷</strong><small>选择适合自己的 AI 服务</small></div></div><div class="trust-item"><span class="trust-icon">♡</span><div><strong>用心服务</strong><small>每一个问题都值得被认真对待</small></div></div></div>
+    <section class="section" id="products"><div class="section-head"><div><div class="section-kicker">EXPLORE AI SERVICES</div><h2>找到你的 AI 助手</h2><p class="section-desc">为工作、学习和灵感，挑选趁手的工具。</p></div><a class="section-link" href="#notice">查看使用说明 ↗</a></div>
+      <div class="filters" aria-label="商品分类"><button class="filter active" data-filter="all" aria-pressed="true">全部服务</button><button class="filter" data-filter="assistant" aria-pressed="false">AI 助手</button><button class="filter" data-filter="creative" aria-pressed="false">创意工具</button></div>
+      <div class="grid">
+        <article class="card" data-category="assistant"><div class="card-top"><div class="product-icon gpt">✳</div><div><div class="product-name">ChatGPT</div><div class="product-en">AI ASSISTANT</div></div><span class="tag">示例服务</span></div><p>写作、学习、编程与日常灵感，探索更多 AI 使用场景。</p><div class="card-bottom"><div class="price">价格待定 <small> / 以实际上架为准</small></div><button class="details" data-product="ChatGPT">查看详情 ↗</button></div></article>
+        <article class="card" data-category="assistant"><div class="card-top"><div class="product-icon claude">✺</div><div><div class="product-name">Claude</div><div class="product-en">AI ASSISTANT</div></div><span class="tag">示例服务</span></div><p>从文字创作到复杂问题讨论，为你的想法提供更多可能。</p><div class="card-bottom"><div class="price">价格待定 <small> / 以实际上架为准</small></div><button class="details" data-product="Claude">查看详情 ↗</button></div></article>
+        <article class="card" data-category="assistant creative"><div class="card-top"><div class="product-icon gemini">✦</div><div><div class="product-name">Gemini</div><div class="product-en">AI ASSISTANT</div></div><span class="tag">示例服务</span></div><p>探索 AI 辅助创作与信息整理，让灵感自由流动。</p><div class="card-bottom"><div class="price">价格待定 <small> / 以实际上架为准</small></div><button class="details" data-product="Gemini">查看详情 ↗</button></div></article>
+      </div>
+    </section>
+    <section class="how" id="how"><div><div class="section-kicker">SIMPLE &amp; EASY</div><h3>开启你的 AI 之旅</h3><p>简单几步，找到适合自己的服务。</p></div><div class="steps"><span><b>1</b>选择服务</span><span><b>2</b>确认需求</span><span><b>3</b>完成服务</span></div></section>
+  </main>
+  <footer id="notice"><div class="wrap foot"><a class="brand" href="#"><span class="brand-mark">✳</span>Sydney AI</a><span>网站原型 · 展示内容仅供参考，具体服务以实际上架信息为准</span><span>© Sydney AI</span></div></footer>
+  <dialog id="product-dialog" aria-labelledby="dialog-title"><h2 id="dialog-title">服务详情</h2><p id="dialog-text"></p><button class="primary" id="close-dialog">知道了</button></dialog>
+  <script>
+    const filters = document.querySelectorAll('.filter');
+    const cards = document.querySelectorAll('.card');
+    filters.forEach(button => button.addEventListener('click', () => {
+      filters.forEach(item => { item.classList.remove('active'); item.setAttribute('aria-pressed', 'false'); });
+      button.classList.add('active');
+      button.setAttribute('aria-pressed', 'true');
+      cards.forEach(card => { card.hidden = button.dataset.filter !== 'all' && !card.dataset.category.split(' ').includes(button.dataset.filter); });
+    }));
+    const dialog = document.querySelector('#product-dialog');
+    document.querySelectorAll('.details').forEach(button => button.addEventListener('click', () => {
+      document.querySelector('#dialog-title').textContent = button.dataset.product + ' 服务';
+      document.querySelector('#dialog-text').textContent = '这是展示用的商品示例。具体服务、价格和购买方式将在确认后公布，目前无法下单。';
+      dialog.showModal();
+    }));
+    document.querySelector('#close-dialog').addEventListener('click', () => dialog.close());
+  </script>
+</body>
+</html>
