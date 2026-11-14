@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="#{lang_code()}" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="keywords" content="#{$config.keywords}"/>
+    <meta name="description" content="#{$config.description}"/>
+    <link href="#{$favicon}?v=#{$app.version}" rel="icon">
+    <title>#{$title} - #{$config.shop_name}</title>
+    #{css(
+    [
+    "/assets/common/css/bootstrap.min.css",
+    "/assets/common/css/_.css",
+    "/assets/user/css/_glass.css",
+    "/assets/common/fonts/material-icons.css",
+    "/assets/user/css/index.css"
+    ],
+    [
+    "/assets/common/css/font.min.css",
+    "/assets/common/js/layui/css/layui.css",
+    "/assets/common/css/select2.min.css",
+    "/assets/common/css/component.css",
+    "/assets/common/js/table/bootstrap-table.css",
+    "/assets/common/js/layer/theme/default/layer.css",
+    "/assets/common/css/bootstrap.min.css",
+    "/assets/common/css/toastr.min.css",
+    "/assets/user/css/_glass.css",
+    "/assets/common/fonts/material-icons.css",
+    "/assets/user/css/index.css"
+    ])}
+    #{js("/assets/common/js/ready.js")}
+    #{index_var()}
+    <script>(function(){try{var t=localStorage.getItem('uc-theme')||'auto';var d=t==='dark'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+    <!--start::HOOK-->
+    #{hook(\App\Consts\Hook::USER_GLOBAL_VIEW_HEADER)}
+    #{hook(\App\Consts\Hook::USER_VIEW_INDEX_HEADER)}
+    <!--end::HOOK-->
+</head>
+<body class="uc-body" style="background-image: url('#{$config.background_url}')">
+
+<div class="uc-topbar">
+    <div class="uc-topbar__inner">
+        <nav class="shop-nav">
+            <a class="shop-brand" href="/">
+                <img src="#{$favicon}" alt="logo">
+                <span class="shop-brand__name">#{$config.shop_name}</span>
+            </a>
+
+            <ul class="shop-nav__list">
+                #{foreach user_header_nav() as $nav}
+                    <li><a class="shop-nav__item #{if $nav.match}#{active($nav.match)}#{/if}" href="#{$nav.url}" target="#{$nav.target}">#{user_nav_icon($nav, 'nav-icon')}#{$nav.name}</a></li>
+                #{/foreach}
+            </ul>
+
+            <div class="shop-search">
+                <label class="shop-search__box">
+                    <i class="fa-duotone fa-regular fa-magnifying-glass"></i>
+                    <input class="item-search-input" type="search" placeholder="#{t('搜索商品关键词..')}" aria-label="#{t('搜索商品关键词..')}">
+                </label>
+            </div>
+
+            <div class="shop-nav__right">
+                #{if $config.service_url}
+                    <a class="shop-icon-btn" href="#{$config.service_url}" target="_blank" rel="noopener noreferrer" title="#{t('联系客服')}" aria-label="#{t('联系客服')}"><i class="fa-duotone fa-regular fa-headset"></i></a>
+                #{/if}
+                <button class="shop-icon-btn shop-theme-btn" type="button" title="#{t('主题模式')}" aria-label="#{t('主题模式')}">
+                    <span class="material-icons-outlined shop-theme-ico">brightness_auto</span>
+                </button>
+
+                <div class="shop-lang">
+                    <button class="shop-icon-btn shop-lang__btn" type="button" title="#{t('语言')}" aria-haspopup="true" aria-expanded="false">
+                        <i class="fa-duotone fa-regular fa-globe"></i>
+                    </button>
+                    <div class="shop-lang__menu">
+                        #{foreach $langs as $l}
+                            <a class="shop-menu__item" href="javascript:;" data-lang-value="#{$l.code}">#{$l.name}</a>
+                        #{/foreach}
+                    </div>
+                </div>
+
+                #{if $user}
+                    <div class="shop-user">
+                        <button class="shop-user__btn" type="button" aria-haspopup="true" aria-expanded="false">
+                            <div class="shop-user__meta">
+                                <span class="shop-user__name" id="username">#{$user.username}</span>
+                                <span class="shop-user__balance" id="user-balance">#{t("余额:")} <b>#{$config.currency_symbol}#{$user.balance}</b></span>
+                            </div>
+                            <img class="shop-user__avatar" id="user-avatar" src="#{$user.avatar}" alt="#{t('用户头像')}">
+                        </button>
+                        <div class="shop-user__menu">
+                            <a class="shop-menu__item" href="/user/dashboard/index"><i class="fa-duotone fa-regular fa-user"></i>#{t("个人中心")}</a>
+                            <a class="shop-menu__item" href="/user/recharge/index"><i class="fa-duotone fa-regular fa-wallet"></i>#{t("钱包充值")}</a>
+                            <a class="shop-menu__item" href="/user/personal/purchaseRecord"><i class="fa-duotone fa-regular fa-receipt"></i>#{t("我的订单")}</a>
+                            <a class="shop-menu__item" href="/user/security/personal"><i class="fa-duotone fa-regular fa-gear"></i>#{t("设置")}</a>
+                            <div class="shop-menu__sep"></div>
+                            <a class="shop-menu__item is-danger" href="/user/authentication/logout"><i class="fa-duotone fa-regular fa-right-from-bracket"></i>#{t("退出登录")}</a>
+                        </div>
+                    </div>
+                #{else}
+                    <div class="shop-auth">
+                        <a class="shop-btn shop-btn--ghost" href="/user/authentication/login"><i class="fa-duotone fa-regular fa-right-to-bracket"></i>#{t("登录")}</a>
+                        <a class="shop-btn shop-btn--primary" href="/user/authentication/register"><i class="fa-duotone fa-regular fa-user-plus"></i>#{t("创建账号")}</a>
+                    </div>
+                #{/if}
+
+                <button class="shop-burger" type="button" aria-label="menu"><span class="material-icons-outlined">menu</span></button>
+            </div>
+        </nav>
+    </div>
+</div>
+
+<!-- 窄屏 / 溢出抽屉 -->
+<div class="shop-drawer">
+    <a class="shop-drawer__brand" href="/"><img src="#{$favicon}" alt="logo"><span>#{$config.shop_name}</span></a>
+    #{foreach user_header_nav() as $nav}
+        <a class="shop-drawer__link #{if $nav.match}#{active($nav.match)}#{/if}" href="#{$nav.url}" target="#{$nav.target}">#{user_nav_icon($nav, 'nav-icon')}#{$nav.name}</a>
+    #{/foreach}
+    #{if $config.service_url}
+        <a class="shop-drawer__link" href="#{$config.service_url}" target="_blank" rel="noopener noreferrer"><i class="fa-duotone fa-regular fa-headset"></i>#{t("联系客服")}</a>
+    #{/if}
+    #{if $user}
+        <a class="shop-drawer__link" href="/user/dashboard/index"><i class="fa-duotone fa-regular fa-user"></i>#{t("个人中心")}</a>
+        <a class="shop-drawer__link" href="/user/recharge/index"><i class="fa-duotone fa-regular fa-wallet"></i>#{t("钱包充值")}</a>
+        <a class="shop-drawer__link is-danger" href="/user/authentication/logout"><i class="fa-duotone fa-regular fa-right-from-bracket"></i>#{t("退出登录")}</a>
+    #{else}
+        <a class="shop-drawer__link" href="/user/authentication/login"><i class="fa-duotone fa-regular fa-right-to-bracket"></i>#{t("登录")}</a>
+        <a class="shop-drawer__link" href="/user/authentication/register"><i class="fa-duotone fa-regular fa-user-plus"></i>#{t("创建账号")}</a>
+    #{/if}
+</div>
+<div class="shop-drawer__shade"></div>
+
+<script>
+(function () {
+    var html = document.documentElement, body = document.body;
+
+    // 主题：亮/暗/跟随系统 三态切换（与会员中心同一 localStorage 键 uc-theme）
+    (function () {
+        var KEY = 'uc-theme';
+        var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+        function cur() { try { return localStorage.getItem(KEY) || 'auto'; } catch (e) { return 'auto'; } }
+        function apply(mode) {
+            var dark = mode === 'dark' || (mode === 'auto' && mq && mq.matches);
+            html.setAttribute('data-theme', dark ? 'dark' : 'light');
+            var ico = document.querySelector('.shop-theme-ico');
+            if (ico) ico.textContent = mode === 'dark' ? 'dark_mode' : (mode === 'light' ? 'light_mode' : 'brightness_auto');
+        }
+        apply(cur());
+        var btn = document.querySelector('.shop-theme-btn');
+        if (btn) btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var order = ['light', 'dark', 'auto'];
+            var next = order[(order.indexOf(cur()) + 1) % 3];
+            try { localStorage.setItem(KEY, next); } catch (err) {}
+            apply(next);
+        });
+        if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (cur() === 'auto') apply('auto'); });
+    })();
+
+    // 下拉：语言 / 用户
+    function bindDrop(wrap) {
+        if (!wrap) return;
+        var btn = wrap.querySelector('button');
+        if (!btn) return;
+        btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var open = wrap.classList.contains('is-open');
+            document.querySelectorAll('.shop-lang.is-open, .shop-user.is-open').forEach(function (x) { if (x !== wrap) x.classList.remove('is-open'); });
+            wrap.classList.toggle('is-open', !open);
+            btn.setAttribute('aria-expanded', (!open).toString());
+        });
+    }
+    bindDrop(document.querySelector('.shop-lang'));
+    bindDrop(document.querySelector('.shop-user'));
+    document.addEventListener('click', function () {
+        document.querySelectorAll('.shop-lang.is-open, .shop-user.is-open').forEach(function (x) { x.classList.remove('is-open'); });
+    });
+
+    // 汉堡抽屉
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('.shop-burger');
+        if (b) { e.preventDefault(); body.classList.toggle('shop-drawer-open'); return; }
+        if (e.target.closest && e.target.closest('.shop-drawer__shade')) body.classList.remove('shop-drawer-open');
+        var link = e.target.closest && e.target.closest('.shop-drawer__link');
+        if (link && link.getAttribute('href') && link.getAttribute('href') !== 'javascript:;') body.classList.remove('shop-drawer-open');
+    });
+
+    // 放不下就收进抽屉（任何语言/宽度通用）
+    var nav = document.querySelector('.shop-nav');
+    function fit() {
+        if (!nav) return;
+        html.classList.remove('shop-compact');
+        if (nav.scrollWidth > nav.clientWidth + 2) html.classList.add('shop-compact');
+        else body.classList.remove('shop-drawer-open');
+    }
+    fit();
+    var t;
+    window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(fit, 120); });
+    window.addEventListener('load', fit);
+    if (document.fonts && document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(fit).catch(function () {});
+    if (window.jQuery) jQuery(document).on('pjax:complete', function () { setTimeout(fit, 0); });
+})();
+</script>
+
+<div id="pjax-container">
