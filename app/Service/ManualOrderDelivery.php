@@ -31,7 +31,9 @@ final class ManualOrderDelivery
             if (!$commodity) {
                 throw new JSONException('订单对应商品不存在，无法手动发货');
             }
-            if ((int)$commodity->delivery_way !== 1 && (int)$commodity->shared_id < 1) {
+            if ((int)$commodity->delivery_way !== 1
+                && (int)$commodity->shared_id < 1
+                && trim((string)$order->shared_error) === '') {
                 throw new JSONException('该订单不是手动发货商品，不能修改发货内容');
             }
 
@@ -49,7 +51,7 @@ final class ManualOrderDelivery
 
             $order->secret = $secret;
             $order->delivery_status = 1;
-            if ((int)$commodity->shared_id > 0) {
+            if ((int)$commodity->shared_id > 0 || trim((string)$order->shared_error) !== '') {
                 $order->shared_error = null;
             }
             if (!$order->save()) {

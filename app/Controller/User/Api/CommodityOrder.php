@@ -63,6 +63,7 @@ class CommodityOrder extends User
         'password',
         'contact',
         'delivery_status',
+        'shared_error',
         'coupon_id',
         'widget',
         'race',
@@ -176,6 +177,7 @@ class CommodityOrder extends User
                     $order['create_ip'],
                     $order['create_device'],
                     $order['widget'],
+                    $order['shared_error'],
                     $order['card'],
                     $order['coupon']
                 );

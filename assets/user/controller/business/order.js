@@ -146,7 +146,10 @@
                     icon: `fa-duotone fa-regular fa-truck-ramp-box`,
                     class: "text-success",
                     title: "手动发货",
-                    show: _ => hasPermission(_, 'delivery') && Number(_.status) === 1 && (Number(_?.commodity?.delivery_way) === 1 || Number(_?.commodity?.shared_id) > 0),
+                    show: _ => hasPermission(_, 'delivery') && Number(_.status) === 1
+                        && (Number(_?.commodity?.delivery_way) === 1
+                            || Number(_?.commodity?.shared_id) > 0
+                            || String(_?.shared_error ?? '').trim() !== ''),
                     click: (event, value, map, index) => {
                         modal(`${util.icon("fa-duotone fa-regular fa-truck-ramp-box")} ${i18n('发货内容')}`, map);
                     }
