@@ -49,6 +49,16 @@ final class FeishuOrder
             && ((int)$commodity->delivery_auto !== 1 || trim((string)$commodity->delivery_message) === '');
     }
 
+    private static function isSharedFailure(Order $order): bool
+    {
+        return trim((string)($order->shared_error ?? '')) !== '';
+    }
+
+    private static function canManualDeliver(Order $order, Commodity $commodity): bool
+    {
+        return self::allowsManualDelivery($commodity) || self::isSharedFailure($order);
+    }
+
     public static function notifyAfterPayment(?array $notice): void
     {
         if ($notice === null) {
@@ -71,9 +81,10 @@ final class FeishuOrder
                 }
 
                 $delivered = (int)$order->delivery_status === 1;
-                $manual = !$held && !$delivered && self::allowsManualDelivery($commodity);
-                $status = $held ? '待人工审核' : ($delivered ? '已发货' : ($manual ? '待手动发货' : '待发货'));
-                $title = $manual ? '订单待手动发货' : '订单已付款';
+                $sharedFailed = !$delivered && self::isSharedFailure($order);
+                $manual = !$delivered && (!$held || $sharedFailed) && self::canManualDeliver($order, $commodity);
+                $status = $sharedFailed ? '上游取货失败，待手动发货' : ($held ? '待人工审核' : ($delivered ? '已发货' : ($manual ? '待手动发货' : '待发货')));
+                $title = $sharedFailed ? '订单上游取货失败' : ($manual ? '订单待手动发货' : '订单已付款');
                 $amount = Currency::format((float)$order->amount, false) . ' ' . Currency::code();
                 $lines = ["订单 ID：{$order->id}", "商品：{$commodity->name}"];
                 if ((string)$order->race !== '') {
@@ -411,10 +422,11 @@ final class FeishuOrder
         }
 
         $changed = ManualOrderDelivery::deliver($id, $secret, authorize: static function (Order $order, Commodity $commodity) use ($settings, $waiting, $proof): void {
-            if (!self::inScope($order, $commodity) || !self::allowsManualDelivery($commodity)
+            $delivered = (int)$order->delivery_status === 1;
+            if (!self::inScope($order, $commodity) || (!$delivered && !self::canManualDeliver($order, $commodity))
                 || (int)$order->refund_status !== Order::REFUND_NONE
                 || !hash_equals(self::proof($order, $waiting, $settings), $proof)
-                || ((int)$order->delivery_status !== 1 && !hash_equals($waiting, hash('sha256', (string)$order->secret)))) {
+                || (!$delivered && !hash_equals($waiting, hash('sha256', (string)$order->secret)))) {
                 throw new JSONException('订单状态已变更，请到网站后台核对');
             }
         });
