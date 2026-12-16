@@ -8,8 +8,10 @@ use App\Model\Config;
 use App\Model\Order;
 use App\Util\Currency;
 use App\Util\Http;
+use App\Util\Schema;
 use App\Util\Sku;
 use GuzzleHttp\Exception\GuzzleException;
+use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Exception\JSONException;
 use Kernel\Util\Log;
 
@@ -18,6 +20,7 @@ final class FeishuOrder
     public const CONFIG_KEY = 'feishu_order';
     private const API = 'https://open.feishu.cn/open-apis/';
     private const DELIVERY_LIMIT = 1000;
+    private const REFUND_REASON_LIMIT = 500;
 
     public static function settings(): array
     {
@@ -107,6 +110,35 @@ final class FeishuOrder
                         ],
                     ];
                 }
+                if ($settings['operators'] !== []) {
+                    $card['body']['elements'][] = [
+                        'tag' => 'form', 'name' => 'confirm_order', 'elements' => [[
+                            'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认订单'),
+                            'form_action_type' => 'submit', 'name' => 'confirm_order',
+                            'behaviors' => [['type' => 'callback', 'value' => [
+                                'action' => 'confirm_order', 'order_id' => (string)$order->id,
+                                'proof' => self::actionProof($order, 'confirm_order', $settings),
+                            ]]],
+                        ]],
+                    ];
+                    $card['body']['elements'][] = [
+                        'tag' => 'form', 'name' => 'register_refund', 'elements' => [
+                            [
+                                'tag' => 'input', 'name' => 'refund_reason', 'input_type' => 'multiline_text',
+                                'required' => true, 'max_length' => self::REFUND_REASON_LIMIT, 'rows' => 2,
+                                'placeholder' => self::text('填写退款原因，提交后进入后台审核'),
+                            ],
+                            [
+                                'tag' => 'button', 'type' => 'default', 'text' => self::text('登记退款'),
+                                'form_action_type' => 'submit', 'name' => 'register_refund',
+                                'behaviors' => [['type' => 'callback', 'value' => [
+                                    'action' => 'register_refund', 'order_id' => (string)$order->id,
+                                    'proof' => self::actionProof($order, 'register_refund', $settings),
+                                ]]],
+                            ],
+                        ],
+                    ];
+                }
                 self::send($settings, $card, 'shop-paid-' . $order->id . '-' . $order->trade_no);
             } catch (\Throwable $exception) {
                 self::log('订单 ID ' . $order->id . ' 通知失败：' . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
@@ -119,7 +151,173 @@ final class FeishuOrder
         self::send($settings, self::card('飞书订单通知测试', '网站已连接到此群。'));
     }
 
-    private static function send(array $settings, array $card, string $uuid = ''): void
+    public static function replyToMessage(array $settings, array $event): void
+    {
+        register_shutdown_function(static function () use ($settings, $event): void {
+            try {
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                }
+                $reply = self::buildMessageReply($settings, $event);
+                if ($reply === null) {
+                    return;
+                }
+                self::send($settings, $reply['card'], $reply['uuid'], $reply['message_id']);
+            } catch (\Throwable $exception) {
+                self::log('订单查询回复失败：' . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
+            }
+        });
+    }
+
+    public static function buildMessageReply(array $settings, array $event): ?array
+    {
+        $message = $event['message'] ?? null;
+        if (!is_array($message) || $settings['chat_id'] === '' || ($message['chat_id'] ?? null) !== $settings['chat_id']) {
+            return null;
+        }
+        if (($event['sender']['sender_type'] ?? null) !== 'user' || ($message['message_type'] ?? null) !== 'text') {
+            return null;
+        }
+        $mentions = is_array($message['mentions'] ?? null) ? $message['mentions'] : [];
+        $text = self::messageText((string)($message['content'] ?? ''), $mentions);
+        $parsed = self::parseOrderQuery($text, $mentions !== []);
+        $messageId = $message['message_id'] ?? null;
+        $uuid = is_string($messageId) && $messageId !== '' ? 'query-' . $messageId : '';
+        $messageId = is_string($messageId) ? $messageId : '';
+        if ($parsed['candidate'] === null) {
+            return $parsed['usage'] ? [
+                'card' => self::card('订单状态查询', "发送 18 位订单号即可查询订单状态。\n也可以发送“查单 订单号”或“查单 订单 ID”。"),
+                'uuid' => $uuid, 'message_id' => $messageId,
+            ] : null;
+        }
+        $order = self::findQueryOrder($parsed['candidate']);
+        if (!$order) {
+            return [
+                'card' => self::card('未找到订单', "未找到可查询的主站订单：{$parsed['candidate']}\n请核对订单号或订单 ID。", 'orange'),
+                'uuid' => $uuid, 'message_id' => $messageId,
+            ];
+        }
+        return ['card' => self::orderStatusCard($order), 'uuid' => $uuid, 'message_id' => $messageId];
+    }
+
+    private static function findQueryOrder(string $candidate): ?Order
+    {
+        $with = ['commodity' => static function ($relation) {
+            $relation->select(['id', 'name', 'owner', 'delivery_way', 'delivery_auto', 'delivery_message', 'shared_id']);
+        }];
+        $order = Order::query()->with($with)->where('trade_no', $candidate)->first();
+        if (!$order && ctype_digit($candidate) && strlen($candidate) <= 10) {
+            $id = filter_var($candidate, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id !== false) {
+                $order = Order::query()->with($with)->where('id', $id)->first();
+            }
+        }
+        if (!$order || !$order->commodity || !self::inScope($order, $order->commodity)) {
+            return null;
+        }
+        return $order;
+    }
+
+    private static function orderStatusCard(Order $order): array
+    {
+        $commodity = $order->commodity;
+        $paid = (int)$order->status === 1;
+        $delivered = (int)$order->delivery_status === 1;
+        $refunded = (int)$order->refund_status === Order::REFUND_DONE;
+        $abnormal = $paid && !$delivered && trim((string)($order->shared_error ?? '')) !== '';
+        if ($refunded) {
+            $title = '订单状态：已退款';
+            $template = 'grey';
+        } elseif (!$paid) {
+            $title = '订单状态：未支付';
+            $template = 'orange';
+        } elseif ($abnormal) {
+            $title = '订单状态：订单异常';
+            $template = 'red';
+        } elseif ($delivered) {
+            $title = '订单状态：已发货';
+            $template = 'green';
+        } elseif (self::allowsManualDelivery($commodity)) {
+            $title = '订单状态：已支付，待手动发货';
+            $template = 'orange';
+        } else {
+            $title = '订单状态：已支付，待发货';
+            $template = 'orange';
+        }
+        $amount = Currency::format((float)$order->amount, false) . ' ' . Currency::code();
+        $lines = [
+            "订单号：{$order->trade_no}",
+            "订单 ID：{$order->id}",
+            "商品：{$commodity->name}",
+        ];
+        if ((string)$order->race !== '') {
+            $lines[] = "种类：{$order->race}";
+        }
+        foreach (Sku::toArray($order->sku) as $name => $value) {
+            $lines[] = "{$name}：{$value}";
+        }
+        $lines[] = "数量：{$order->card_num}";
+        $lines[] = "金额：{$amount}";
+        $lines[] = '支付状态：' . ($paid ? '已支付' : '未支付');
+        $lines[] = '发货状态：' . ($delivered ? '已发货' : '未发货');
+        if ($refunded) {
+            $lines[] = '退款状态：已退款';
+        }
+        if ($abnormal) {
+            $lines[] = '异常状态：上游取货失败，待处理';
+        }
+        if ((string)$order->create_time !== '') {
+            $lines[] = "下单时间：{$order->create_time}";
+        }
+        if ($paid && (string)$order->pay_time !== '') {
+            $lines[] = "支付时间：{$order->pay_time}";
+        }
+        return self::card($title, implode("\n", $lines), $template);
+    }
+
+    private static function messageText(string $content, array $mentions): string
+    {
+        $decoded = json_decode($content, true);
+        if (!is_array($decoded) || !is_string($decoded['text'] ?? null)) {
+            return '';
+        }
+        $text = $decoded['text'];
+        foreach ($mentions as $mention) {
+            $key = is_array($mention) ? ($mention['key'] ?? null) : null;
+            if (is_string($key) && $key !== '') {
+                $text = str_replace($key, ' ', $text);
+            }
+        }
+        $text = preg_replace('/@_user_\d+|@_all/u', ' ', $text) ?? $text;
+        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+    }
+
+    private static function parseOrderQuery(string $text, bool $mentioned): array
+    {
+        if (preg_match('/(?<!\d)(\d{18})(?!\d)/', $text, $match) === 1) {
+            return ['candidate' => $match[1], 'directed' => $mentioned, 'usage' => false];
+        }
+        $fromCommand = false;
+        $rest = $text;
+        if (preg_match('/^(?:查单|查订单|订单查询状态|查询订单状态|订单查询|查询订单|订单状态|订单号|订单ID|订单id|查询|订单|status|query)(?:[\s:：#]+(.*))?$/iu', $text, $match) === 1) {
+            $fromCommand = true;
+            $rest = trim((string)($match[1] ?? ''), " :：#");
+        }
+        if ($rest !== '' && preg_match('/(?<!\d)(\d{1,17})(?!\d)/', $rest, $match) === 1) {
+            if ($fromCommand || $mentioned) {
+                return ['candidate' => $match[1], 'directed' => true, 'usage' => false];
+            }
+        }
+        if ($mentioned) {
+            return ['candidate' => null, 'directed' => true, 'usage' => true];
+        }
+        if ($fromCommand && preg_match('/^(?:查单|查订单|订单查询状态|查询订单状态|订单查询|查询订单)$/u', $text) === 1) {
+            return ['candidate' => null, 'directed' => true, 'usage' => true];
+        }
+        return ['candidate' => null, 'directed' => false, 'usage' => false];
+    }
+
+    private static function send(array $settings, array $card, string $uuid = '', string $replyMessageId = ''): void
     {
         $client = Http::make(['base_uri' => self::API, 'connect_timeout' => 2, 'timeout' => 3, 'allow_redirects' => false]);
         try {
@@ -132,16 +330,24 @@ final class FeishuOrder
             }
 
             $message = [
-                'receive_id' => $settings['chat_id'], 'msg_type' => 'interactive',
+                'msg_type' => 'interactive',
                 'content' => json_encode($card, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ];
             if ($uuid !== '') {
                 $message['uuid'] = substr(hash('sha256', $uuid), 0, 32);
             }
-            $sent = $client->post('im/v1/messages', [
-                'query' => ['receive_id_type' => 'chat_id'], 'json' => $message,
-                'headers' => ['Authorization' => 'Bearer ' . $token['tenant_access_token']], 'http_errors' => false,
-            ]);
+            $headers = ['Authorization' => 'Bearer ' . $token['tenant_access_token']];
+            if ($replyMessageId !== '') {
+                $sent = $client->post('im/v1/messages/' . rawurlencode($replyMessageId) . '/reply', [
+                    'json' => $message, 'headers' => $headers, 'http_errors' => false,
+                ]);
+            } else {
+                $message['receive_id'] = $settings['chat_id'];
+                $sent = $client->post('im/v1/messages', [
+                    'query' => ['receive_id_type' => 'chat_id'], 'json' => $message,
+                    'headers' => $headers, 'http_errors' => false,
+                ]);
+            }
             $result = json_decode((string)$sent->getBody(), true);
             if (($result['code'] ?? null) !== 0) {
                 throw new JSONException('发送飞书消息失败（' . (int)($result['code'] ?? $sent->getStatusCode()) . '）');
@@ -181,21 +387,26 @@ final class FeishuOrder
 
     public static function confirm(array $settings, array $event): array
     {
-        $operator = $event['operator']['open_id'] ?? null;
-        if (($event['context']['open_chat_id'] ?? null) !== $settings['chat_id']
-            || !is_string($operator) || !in_array($operator, $settings['operators'], true)) {
-            throw new JSONException('当前飞书账号无权在此群确认发货');
-        }
-
+        $operator = self::operator($settings, $event);
         $value = $event['action']['value'] ?? [];
+        if (!is_array($value)) {
+            throw new JSONException('飞书订单卡片无效，请到网站后台处理');
+        }
+        $action = $value['action'] ?? null;
+        if ($action === 'confirm_order') {
+            return self::confirmOrder($settings, $operator, $value);
+        }
+        if ($action === 'register_refund') {
+            return self::registerRefund($settings, $event, $operator, $value);
+        }
         $id = filter_var($value['order_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $waiting = $value['waiting'] ?? null;
         $proof = $value['proof'] ?? null;
-        if (($value['action'] ?? null) !== 'confirm_delivery' || $id === false || !is_string($waiting) || !is_string($proof)) {
+        if ($action !== 'confirm_delivery' || $id === false || !is_string($waiting) || !is_string($proof)) {
             throw new JSONException('发货卡片无效，请到网站后台处理');
         }
         $secret = $event['action']['form_value']['delivery_secret'] ?? null;
-        if (!is_string($secret) || mb_strlen($secret, 'UTF-8') > self::DELIVERY_LIMIT) {
+        if (!is_string($secret) || trim($secret) === '' || mb_strlen($secret, 'UTF-8') > self::DELIVERY_LIMIT) {
             throw new JSONException('请填写发货内容，最多 ' . self::DELIVERY_LIMIT . ' 字');
         }
 
@@ -217,6 +428,96 @@ final class FeishuOrder
         ];
     }
 
+    private static function confirmOrder(array $settings, string $operator, array $value): array
+    {
+        $order = self::actionOrder($value, 'confirm_order', $settings);
+        Schema::ensureFeishuOrderActions();
+        $changed = DB::transaction(static function () use ($order, $operator): bool {
+            $locked = Order::query()->where('id', $order->id)->lockForUpdate()->first();
+            if (!$locked || (int)$locked->status !== 1 || (int)$locked->refund_status !== Order::REFUND_NONE) {
+                throw new JSONException('订单状态已变更，请刷新订单通知');
+            }
+            $table = DB::table('feishu_order_action');
+            if ($table->where('order_id', $locked->id)->where('action', 'confirm_order')->exists()) {
+                return false;
+            }
+            $table->insert([
+                'order_id' => $locked->id, 'action' => 'confirm_order', 'operator_open_id' => $operator,
+                'reason' => null, 'status' => 'confirmed', 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            return true;
+        });
+        self::log("订单 ID {$order->id} 由飞书用户 {$operator} " . ($changed ? '确认订单' : '重复确认订单'));
+        return [
+            'toast' => ['type' => 'success', 'content' => $changed ? '订单已确认' : '此订单已确认'],
+            'card' => ['type' => 'raw', 'data' => self::card('订单已确认', "订单 ID：{$order->id}\n状态：已确认")],
+        ];
+    }
+
+    private static function registerRefund(array $settings, array $event, string $operator, array $value): array
+    {
+        $order = self::actionOrder($value, 'register_refund', $settings);
+        Schema::ensureFeishuOrderActions();
+        $reason = $event['action']['form_value']['refund_reason'] ?? null;
+        if (!is_string($reason) || ($reason = trim($reason)) === '' || mb_strlen($reason, 'UTF-8') > self::REFUND_REASON_LIMIT) {
+            throw new JSONException('请填写退款原因，最多 ' . self::REFUND_REASON_LIMIT . ' 字');
+        }
+        $changed = DB::transaction(static function () use ($order, $operator, $reason): bool {
+            $locked = Order::query()->where('id', $order->id)->lockForUpdate()->first();
+            if (!$locked || (int)$locked->status !== 1 || (int)$locked->refund_status !== Order::REFUND_NONE) {
+                throw new JSONException('订单状态已变更，当前不能登记退款');
+            }
+            $table = DB::table('feishu_order_action');
+            if ($table->where('order_id', $locked->id)->where('action', 'register_refund')->exists()) {
+                return false;
+            }
+            $table->insert([
+                'order_id' => $locked->id, 'action' => 'register_refund', 'operator_open_id' => $operator,
+                'reason' => $reason, 'status' => 'pending', 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            return true;
+        });
+        self::log("订单 ID {$order->id} 由飞书用户 {$operator} " . ($changed ? '登记退款' : '重复登记退款'));
+        return [
+            'toast' => ['type' => 'success', 'content' => $changed ? '退款已登记，等待后台审核' : '此订单已登记退款'],
+            'card' => ['type' => 'raw', 'data' => self::card('退款已登记', "订单 ID：{$order->id}\n状态：待后台审核")],
+        ];
+    }
+
+    private static function operator(array $settings, array $event): string
+    {
+        $operator = $event['operator']['open_id'] ?? null;
+        if (($event['context']['open_chat_id'] ?? null) !== $settings['chat_id']
+            || !is_string($operator) || !in_array($operator, $settings['operators'], true)) {
+            throw new JSONException('当前飞书账号无权操作此群订单');
+        }
+        return $operator;
+    }
+
+    private static function actionOrder(array $value, string $action, array $settings): Order
+    {
+        Schema::ensureOrderRefund();
+        $id = filter_var($value['order_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $proof = $value['proof'] ?? null;
+        if ($id === false || !is_string($proof)) {
+            throw new JSONException('订单卡片无效，请到网站后台处理');
+        }
+        $order = Order::query()->with('commodity')->find($id);
+        if (!$order || !$order->commodity || !self::inScope($order, $order->commodity)
+            || !hash_equals(self::actionProof($order, $action, $settings), $proof)) {
+            throw new JSONException('订单卡片已失效，请到网站后台处理');
+        }
+        return $order;
+    }
+
+    private static function actionProof(Order $order, string $action, array $settings): string
+    {
+        return hash_hmac('sha256', implode('|', [
+            'feishu-order-action', $action, $settings['app_id'], $settings['chat_id'], $order->id,
+            $order->trade_no, $order->commodity_id, $order->pay_time,
+        ]), $settings['encrypt_key']);
+    }
+
     private static function proof(Order $order, string $waiting, array $settings): string
     {
         return hash_hmac('sha256', implode('|', [
@@ -230,11 +531,11 @@ final class FeishuOrder
         return ['tag' => 'plain_text', 'content' => $content];
     }
 
-    private static function card(string $title, string $summary): array
+    private static function card(string $title, string $summary, string $template = 'blue'): array
     {
         return [
             'schema' => '2.0', 'config' => ['update_multi' => true],
-            'header' => ['template' => 'blue', 'title' => self::text($title)],
+            'header' => ['template' => $template, 'title' => self::text($title)],
             'body' => ['elements' => [['tag' => 'div', 'text' => self::text($summary)]]],
         ];
     }

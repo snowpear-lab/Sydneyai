@@ -458,6 +458,20 @@ CREATE TABLE `__PREFIX__order`  (
 
 
 DROP TABLE IF EXISTS `__PREFIX__order_option`;
+DROP TABLE IF EXISTS `__PREFIX__feishu_order_action`;
+CREATE TABLE `__PREFIX__feishu_order_action`  (
+                                    `id` bigint UNSIGNED NOT NULL AUTO_INCREMENT,
+                                    `order_id` int UNSIGNED NOT NULL,
+                                    `action` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
+                                    `operator_open_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
+                                    `reason` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
+                                    `status` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'pending',
+                                    `created_at` datetime NOT NULL,
+                                    PRIMARY KEY (`id`),
+                                    UNIQUE INDEX `feishu_order_action_unique`(`order_id`, `action`),
+                                    INDEX `feishu_order_action_status`(`action`, `status`)
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
+
 CREATE TABLE `__PREFIX__order_option`  (
                                            `id` int UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键id',
                                            `order_id` int UNSIGNED NOT NULL COMMENT '订单id',

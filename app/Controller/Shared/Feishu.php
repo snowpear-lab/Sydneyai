@@ -33,8 +33,23 @@ final class Feishu
         if (($payload['type'] ?? null) === 'url_verification' && is_string($payload['challenge'] ?? null)) {
             return $this->response(['challenge' => $payload['challenge']]);
         }
-        if (($payload['header']['app_id'] ?? null) !== $settings['app_id']
-            || ($payload['header']['event_type'] ?? null) !== 'card.action.trigger' || !is_array($payload['event'] ?? null)) {
+        $header = $payload['header'] ?? null;
+        if (!is_array($header) || ($header['app_id'] ?? null) !== $settings['app_id'] || !is_array($payload['event'] ?? null)) {
+            return $this->response(['error' => 'Unexpected callback'], 403);
+        }
+
+        if (($header['event_type'] ?? null) === 'im.message.receive_v1') {
+            if ($settings['enabled']) {
+                try {
+                    FeishuOrder::replyToMessage($settings, $payload['event']);
+                } catch (\Throwable) {
+                    FeishuOrder::log('处理飞书订单查询消息失败');
+                }
+            }
+            return $this->response(['code' => 0]);
+        }
+
+        if (($header['event_type'] ?? null) !== 'card.action.trigger') {
             return $this->response(['error' => 'Unexpected callback'], 403);
         }
 

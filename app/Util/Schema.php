@@ -445,6 +445,37 @@ final class Schema
         });
     }
 
+    /** 飞书订单操作记录：确认订单和退款登记。 */
+    public static function ensureFeishuOrderActions(): void
+    {
+        $connection = Manager::connection();
+        if ($connection->transactionLevel() !== 0) {
+            throw new \Kernel\Exception\JSONException('飞书订单操作表不能在交易中初始化');
+        }
+        $schema = Manager::schema();
+        if (!$schema->hasTable('feishu_order_action')) {
+            try {
+                $schema->create('feishu_order_action', static function (Blueprint $table): void {
+                    $table->engine = 'InnoDB';
+                    $table->charset = 'utf8mb4';
+                    $table->bigIncrements('id');
+                    $table->unsignedInteger('order_id');
+                    $table->string('action', 32);
+                    $table->string('operator_open_id', 128);
+                    $table->text('reason')->nullable();
+                    $table->string('status', 16)->default('pending');
+                    $table->dateTime('created_at');
+                    $table->unique(['order_id', 'action'], 'feishu_order_action_unique');
+                    $table->index(['action', 'status'], 'feishu_order_action_status');
+                });
+            } catch (\Throwable $exception) {
+                if (!$schema->hasTable('feishu_order_action')) {
+                    throw new \Kernel\Exception\JSONException('飞书订单操作表初始化失败');
+                }
+            }
+        }
+    }
+
     /**
      * 对接下单失败挂起（#1172，3.8.6）：钱收到了但上游没给货，订单记为已付款、待发货，原因记在这里。
      * 只能在事务外调用（补列是 DDL，会隐式提交）。
