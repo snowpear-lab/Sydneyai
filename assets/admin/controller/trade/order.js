@@ -551,7 +551,7 @@
                     icon: `fa-duotone fa-regular fa-truck-ramp-box`,
                     class: "text-success",
                     title: "手动发货",
-                    show: _ => _?.commodity?.delivery_way === 1 && Number(_.status) === 1,
+                    show: _ => Number(_.status) === 1 && (_?.commodity?.delivery_way === 1 || Number(_?.commodity?.shared_id) > 0),
                     click: (event, value, map, index) => {
                         modal(`${util.icon("fa-duotone fa-regular fa-truck-ramp-box")} ${i18n('发货内容')}`, map);
                     }

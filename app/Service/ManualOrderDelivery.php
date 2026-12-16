@@ -38,7 +38,7 @@ final class ManualOrderDelivery
             $delivered = (int)$order->delivery_status === 1;
             if ($authorize !== null) {
                 $authorize($order, $commodity);
-                if ($delivered) {
+                if ($delivered && !$overwriteConfirmed) {
                     return [$order, false, false];
                 }
             }

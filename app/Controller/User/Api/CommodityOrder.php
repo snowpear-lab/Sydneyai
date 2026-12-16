@@ -8,6 +8,7 @@ use App\Controller\Base\API\User;
 use App\Entity\Query\Get;
 use App\Interceptor\UserSession;
 use App\Interceptor\Waf;
+use App\Service\ManualOrderDelivery;
 use App\Service\Query;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -139,7 +140,7 @@ class CommodityOrder extends User
                     $relation->select(["id", "username", "avatar"]);
                 },
                 'commodity' => function (Relation $relation) {
-                    $relation->select(["id", "name", "cover", "delivery_way", "contact_type"]);
+                    $relation->select(["id", "name", "cover", "delivery_way", "shared_id", "contact_type"]);
                 },
                 'pay' => function (Relation $relation) {
                     $relation->select(["id", "name", "icon"]);
@@ -178,6 +179,9 @@ class CommodityOrder extends User
                     $order['card'],
                     $order['coupon']
                 );
+                if (isset($order['commodity'])) {
+                    unset($order['commodity']['shared_id']);
+                }
             }
 
             unset(
@@ -207,33 +211,11 @@ class CommodityOrder extends User
             throw new JSONException("发货内容不能为空");
         }
 
-        $order = \App\Model\Order::query()
-            ->suppliedByMerchant((int)$this->getUser()->id)
-            ->with('commodity:id,delivery_way')
-            ->find($id);
-
-        if (!$order) {
-            throw new JSONException("要发货的订单不存在");
-        }
-
-        if ($order->status == 0) {
-            throw new JSONException("该订单还未支付");
-        }
-
-        if (!$order->commodity || (int)$order->commodity->delivery_way !== 1) {
-            throw new JSONException("该订单不是手动发货订单");
-        }
-
-        $overwrote = (int)$order->delivery_status === 1 || trim((string)$order->secret) !== '';
-        $order->secret = $message;
-        $order->delivery_status = 1;
-        $order->save();
-
-        //发货完成通知点位（钩子异常不影响发货结果）
-        try {
-            hook(\App\Consts\Hook::ORDER_MANUAL_DELIVERY_AFTER, $order, $overwrote);
-        } catch (\Throwable $e) {
-        }
+        ManualOrderDelivery::deliver($id, $message, true, function (\App\Model\Order $order): void {
+            if ((int)$order->user_id !== (int)$this->getUser()->id) {
+                throw new JSONException("要发货的订单不存在");
+            }
+        });
 
         return $this->json(200, "发货成功");
     }
