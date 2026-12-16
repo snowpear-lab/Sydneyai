@@ -11,6 +11,7 @@ use App\Entity\Query\Get;
 use App\Interceptor\ManageSession;
 use App\Interceptor\Owner;
 use App\Model\ManageLog;
+use App\Service\ManualOrderDelivery;
 use App\Service\Query;
 use App\Util\CardFile\Link;
 use App\Util\Date;
@@ -420,59 +421,13 @@ class Order extends Manage
         if ($id === false || $id < 1) {
             throw new JSONException('订单 ID 不正确，请刷新后重试');
         }
-        $secret = (string)($map['secret'] ?? '');
-        $normalizedSecret = trim($secret);
-        if ($normalizedSecret === '' || $normalizedSecret === '0') {
-            throw new JSONException('请填写有效的发货内容，不能仅为空白或“0”');
-        }
         $overwriteConfirmed = filter_var(
             $map['overwrite_confirmed'] ?? false,
             FILTER_VALIDATE_BOOLEAN,
             FILTER_NULL_ON_FAILURE
         ) === true;
 
-        [$deliveredOrder, $overwrote] = DB::transaction(function () use ($id, $secret, $overwriteConfirmed): array {
-            $order = \App\Model\Order::query()
-                ->where('id', $id)
-                ->lockForUpdate()
-                ->first();
-            if (!$order) {
-                throw new JSONException('订单不存在，请刷新后重试');
-            }
-            if ((int)$order->status !== 1) {
-                throw new JSONException('仅已支付订单可以手动发货');
-            }
-
-            $commodity = \App\Model\Commodity::query()
-                ->where('id', (int)$order->commodity_id)
-                ->lockForUpdate()
-                ->first(['id', 'delivery_way']);
-            if (!$commodity) {
-                throw new JSONException('订单对应商品不存在，无法手动发货');
-            }
-            if ((int)$commodity->delivery_way !== 1) {
-                throw new JSONException('该订单不是手动发货商品，不能修改发货内容');
-            }
-
-            $hasExistingDelivery = (int)$order->delivery_status === 1
-                || trim((string)$order->secret) !== '';
-            if ($hasExistingDelivery && !$overwriteConfirmed) {
-                throw new JSONException('此订单已有发货记录，请明确确认覆盖后重试');
-            }
-
-            $order->secret = $secret;
-            $order->delivery_status = 1;
-            if (!$order->save()) {
-                throw new JSONException('发货失败，请重试');
-            }
-            return [$order, $hasExistingDelivery];
-        });
-
-        //发货完成通知点位（事务已提交；钩子异常不影响发货结果）
-        try {
-            hook(\App\Consts\Hook::ORDER_MANUAL_DELIVERY_AFTER, $deliveredOrder, $overwrote);
-        } catch (\Throwable $e) {
-        }
+        ManualOrderDelivery::deliver($id, (string)($map['secret'] ?? ''), $overwriteConfirmed);
 
         ManageLog::log($this->getManage(), "[手动发货]({$id})修改了发货信息");
         return $this->json(200, '（＾∀＾）发货成功');

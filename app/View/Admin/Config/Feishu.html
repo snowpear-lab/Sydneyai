@@ -1,0 +1,62 @@
+#{include file="../Header.html"}
+<div class="content d-flex flex-column flex-column-fluid" id="kt_content">
+    #{include file="../Toolbar.html"}
+    <div class="post d-flex flex-column-fluid" id="kt_post">
+        <div id="kt_content_container" class="container-xxl md-settings">
+            <div class="card mb-5 mb-xl-10">
+                <div class="card-header border-0">
+                    <div class="card-title"><h3 class="fw-bolder m-0">飞书订单通知</h3></div>
+                </div>
+                <form id="feishu-settings" class="form" method="post" autocomplete="off">
+                    <div class="card-body p-9">
+                        <div class="form-check form-switch mb-6">
+                            <input class="form-check-input" type="checkbox" id="feishu-enabled" name="enabled" value="1" #{if $feishu.enabled}checked#{/if}>
+                            <label class="form-check-label" for="feishu-enabled">通知主站自营订单的付款结果</label>
+                        </div>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-app-id">App ID</label>
+                            <div class="col-lg-8"><input class="form-control form-control-solid" id="feishu-app-id" name="app_id" maxlength="256" value="#{$feishu.app_id|escape:'html'}" placeholder="cli_…"></div>
+                        </div>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-app-secret">App Secret</label>
+                            <div class="col-lg-8"><input class="form-control form-control-solid" id="feishu-app-secret" name="app_secret" type="password" maxlength="256" autocomplete="new-password" placeholder="#{if $feishu.has_app_secret}已设置，留空保留#{/if}"></div>
+                        </div>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-chat-id">飞书群 ID</label>
+                            <div class="col-lg-8"><input class="form-control form-control-solid" id="feishu-chat-id" name="chat_id" maxlength="256" value="#{$feishu.chat_id|escape:'html'}" placeholder="oc_…"></div>
+                        </div>
+                        <h4 class="mb-5 mt-8">卡片手动发货</h4>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-callback">回调地址</label>
+                            <div class="col-lg-8">
+                                <input class="form-control form-control-solid" id="feishu-callback" value="/shared/feishu/callback" readonly>
+                                <div class="form-text">在飞书的回调配置中填写主站 HTTPS 域名和以上路径，订阅「卡片回传交互」。</div>
+                            </div>
+                        </div>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-encrypt-key">Encrypt Key</label>
+                            <div class="col-lg-8"><input class="form-control form-control-solid" id="feishu-encrypt-key" name="encrypt_key" type="password" maxlength="256" autocomplete="new-password" placeholder="#{if $feishu.has_encrypt_key}已设置，留空保留#{/if}"></div>
+                        </div>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-verification-token">Verification Token</label>
+                            <div class="col-lg-8"><input class="form-control form-control-solid" id="feishu-verification-token" name="verification_token" type="password" maxlength="256" autocomplete="new-password" placeholder="#{if $feishu.has_verification_token}已设置，留空保留#{/if}"></div>
+                        </div>
+                        <div class="row mb-6">
+                            <label class="col-lg-4 col-form-label fw-bold" for="feishu-operators">发货人员 Open ID</label>
+                            <div class="col-lg-8">
+                                <textarea class="form-control form-control-solid" id="feishu-operators" name="operators" rows="3" maxlength="4096" placeholder="ou_…，每行一个" aria-describedby="feishu-operator-help">#{$feishu.operators|escape:'html'}</textarea>
+                                <div class="form-text" id="feishu-operator-help">留空时只发通知。仅填写有权发货的人员在此应用下的 Open ID。</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-footer d-flex flex-wrap gap-3">
+                        <button class="btn btn-primary" type="submit">保存设置</button>
+                        <button class="btn btn-light-primary" type="button" id="feishu-test">向已保存的群发送测试消息</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+#{ready("/assets/admin/controller/config/feishu.js")}
+#{include file="../Footer.html"}

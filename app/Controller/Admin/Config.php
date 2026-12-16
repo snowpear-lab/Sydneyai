@@ -5,6 +5,8 @@ namespace App\Controller\Admin;
 
 use App\Controller\Base\View\Manage;
 use App\Interceptor\ManageSession;
+use App\Interceptor\Owner;
+use App\Service\FeishuOrder;
 use App\Util\CallbackIpWhitelist;
 use App\Util\Client;
 use App\Util\Theme;
@@ -20,6 +22,7 @@ class Config extends Manage
         ["name" => '🤡 基本设置', "url" => "/admin/config/index"],
         ["name" => "👹 短信设置", "url" => "/admin/config/sms"],
         ["name" => "👺 邮箱设置", "url" => "/admin/config/email"],
+        ["name" => "飞书订单通知", "url" => "/admin/config/feishu"],
         ["name" => "🛡️ 其他设置", "url" => "/admin/config/other"],
         ["name" => "🔐 安全设置", "url" => "/admin/config/security"],
     ];
@@ -128,6 +131,22 @@ class Config extends Manage
             "csp_summary" => \App\Util\Csp::summary(),
             "csp_violations" => \App\Util\Csp::violations(30),
             "csp_allow" => $cspAllow,
+        ]);
+    }
+
+    #[Interceptor(Owner::class)]
+    public function feishu(): string
+    {
+        $settings = FeishuOrder::settings();
+        return $this->render('飞书订单通知', 'Config/Feishu.html', [
+            'toolbar' => $this->TOOLBAR,
+            'feishu' => [
+                'enabled' => $settings['enabled'], 'app_id' => $settings['app_id'], 'chat_id' => $settings['chat_id'],
+                'operators' => implode("\n", $settings['operators']),
+                'has_app_secret' => $settings['app_secret'] !== '',
+                'has_encrypt_key' => $settings['encrypt_key'] !== '',
+                'has_verification_token' => $settings['verification_token'] !== '',
+            ],
         ]);
     }
 

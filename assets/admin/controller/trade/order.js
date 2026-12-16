@@ -639,6 +639,7 @@
 
     table.setSearch([
         {title: "订单号", name: "equal-trade_no", type: "input"},
+        {title: "订单 ID", name: "equal-id", type: "input"},
         {title: "商品ID", name: "equal-commodity_id", type: "input"},
         {title: "卡密信息(模糊)", name: "search-secret", type: "input"},
         {title: "联系方式", name: "equal-contact", type: "input"},

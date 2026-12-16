@@ -20,6 +20,7 @@ use App\Model\User;
 use App\Model\UserCommodity;
 use App\Model\UserGroup;
 use App\Service\Email;
+use App\Service\FeishuOrder;
 use App\Service\Shared;
 use App\Util\CardFile\Link;
 use App\Util\Client;
@@ -962,6 +963,7 @@ class Order implements \App\Service\Order
             }
 
             $secret = null;
+            $notice = null;
 
             hook(Hook::USER_API_ORDER_TRADE_PAY_BEGIN, $lockedCommodity, $order, $pay);
 
@@ -981,7 +983,7 @@ class Order implements \App\Service\Order
                 }
                 $order->amount = "0.00";
                 $order->save();
-                $secret = $this->withSharedFailMode(self::SHARED_FAIL_HOLD_UNCERTAIN, fn() => $this->orderSuccess($order));
+                [$secret, $notice] = $this->payWithNotice($order, self::SHARED_FAIL_HOLD_UNCERTAIN);
 
                 $url = $owner == 0
                     ? $clientDomain . '/user/index/query?tradeNo=' . $order->trade_no
@@ -1007,7 +1009,7 @@ class Order implements \App\Service\Order
                     Bill::create($session, $order->amount, Bill::TYPE_SUB, "商品下单[{$order->trade_no}]");
 
                     $order->save();
-                    $secret = $this->withSharedFailMode(self::SHARED_FAIL_HOLD_UNCERTAIN, fn() => $this->orderSuccess($order));
+                    [$secret, $notice] = $this->payWithNotice($order, self::SHARED_FAIL_HOLD_UNCERTAIN);
 
                     $url = $clientDomain . '/user/personal/purchaseRecord?tradeNo=' . $order->trade_no;
                 } else {
@@ -1063,8 +1065,13 @@ class Order implements \App\Service\Order
 
             hook(Hook::USER_API_ORDER_TRADE_AFTER, $lockedCommodity, $order, $pay);
 
-            return ['url' => $url, 'amount' => $order->amount, 'tradeNo' => $order->trade_no, 'secret' => $secret, 'leave_message' => \App\Model\Order::resolveLeaveMessage($order->leave_message, null)];
+            return [
+                ['url' => $url, 'amount' => $order->amount, 'tradeNo' => $order->trade_no, 'secret' => $secret, 'leave_message' => \App\Model\Order::resolveLeaveMessage($order->leave_message, null)],
+                $notice,
+            ];
         });
+        [$result, $notice] = $result;
+        FeishuOrder::notifyAfterPayment($notice);
         $result["stock"] = $shopService->getItemStock($commodity, $race, $sku);
         return $this->presentDelivery($result);
     }
@@ -1167,7 +1174,16 @@ class Order implements \App\Service\Order
         return $param !== '' && preg_match('/^\d+$/D', $param) === 1;
     }
 
-    public function orderSuccess(\App\Model\Order $order): string
+    private function payWithNotice(\App\Model\Order $order, int $mode): array
+    {
+        return $this->withSharedFailMode($mode, function () use ($order): array {
+            $held = false;
+            $secret = $this->orderSuccess($order, $held);
+            return [$secret, [$order, $held]];
+        });
+    }
+
+    public function orderSuccess(\App\Model\Order $order, ?bool &$deliveryHeld = null): string
     {
         $commodity = $order->commodity;
         $order->pay_time = Date::current();
@@ -1180,7 +1196,8 @@ class Order implements \App\Service\Order
         //也就是手动发货商品在付款到发货之间的既有形态。
         $risk = new \App\Entity\RiskContext('delivery');
         hook(Hook::USER_API_ORDER_DELIVERY_BEGIN, $risk, $order, $commodity);
-        if ($risk->held()) {
+        $deliveryHeld = $risk->held();
+        if ($deliveryHeld) {
             $order->delivery_status = 0;
             $order->secret = $risk->message("订单正在人工审核中，通过后会立即发货，请耐心等待。");
             $order->save();
@@ -1476,7 +1493,7 @@ class Order implements \App\Service\Order
         $tradeNo = (string)$order->trade_no;
         \App\Util\Schema::ensureOrderSharedError();
         DB::connection()->getPdo()->exec("set session transaction isolation level serializable");
-        DB::transaction(function () use ($handle, $map, $callback, $tradeNo) {
+        [, $notice] = DB::transaction(function () use ($handle, $map, $callback, $tradeNo) {
             $order = \App\Model\Order::query()->where("trade_no", $tradeNo)->first();
             if (!$order) {
                 self::callbackFail($handle, "not_found", self::CALLBACK_REJECT, $tradeNo, $map, "订单不存在");
@@ -1502,8 +1519,9 @@ class Order implements \App\Service\Order
                 $owner->save();
             }
             //钱已经到账：向上游下单出什么错都不能让这笔付款回滚成「未支付」（#1172）
-            $this->withSharedFailMode(self::SHARED_FAIL_HOLD_ALL, fn() => $this->orderSuccess($order));
+            return $this->payWithNotice($order, self::SHARED_FAIL_HOLD_ALL);
         });
+        FeishuOrder::notifyAfterPayment($notice);
         return $callback['success'];
     }
 
