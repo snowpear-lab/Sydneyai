@@ -21,6 +21,7 @@ final class FeishuOrder
     private const API = 'https://open.feishu.cn/open-apis/';
     private const DELIVERY_LIMIT = 1000;
     private const REFUND_REASON_LIMIT = 500;
+    private const CARD_REJECTED = 230099;
 
     public static function settings(): array
     {
@@ -128,8 +129,9 @@ final class FeishuOrder
                     ];
                 }
                 if (self::canOperate($settings)) {
+                    // 飞书要求表单和内部按钮的 name 在整张卡片中唯一。
                     $card['body']['elements'][] = [
-                        'tag' => 'form', 'name' => 'confirm_order', 'elements' => [[
+                        'tag' => 'form', 'name' => 'confirm_order_form', 'elements' => [[
                             'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认订单'),
                             'form_action_type' => 'submit', 'name' => 'confirm_order',
                             'behaviors' => [['type' => 'callback', 'value' => [
@@ -139,7 +141,7 @@ final class FeishuOrder
                         ]],
                     ];
                     $card['body']['elements'][] = [
-                        'tag' => 'form', 'name' => 'register_refund', 'elements' => [
+                        'tag' => 'form', 'name' => 'register_refund_form', 'elements' => [
                             [
                                 'tag' => 'input', 'name' => 'refund_reason', 'input_type' => 'multiline_text',
                                 'required' => true, 'max_length' => self::REFUND_REASON_LIMIT, 'rows' => 2,
@@ -170,7 +172,20 @@ final class FeishuOrder
                         $card['body']['elements'][0]['text']['content'] .= "\n买家填写的信息见后续卡片";
                     }
                 }
-                self::send($settings, $card, $uuid);
+                try {
+                    self::send($settings, $card, $uuid);
+                } catch (JSONException $e) {
+                    // 仅在飞书明确拒绝卡片时改发文本，超时等不确定结果不能重复通知。
+                    if ($e->getCode() !== self::CARD_REJECTED) {
+                        throw $e;
+                    }
+                    self::log("订单 ID {$order->id} 卡片被拒：" . $e->getMessage());
+                    $fallback = "{$title}\n订单号：{$order->trade_no}\n状态：{$status}\n卡片发送失败，请到网站后台查看订单详情并处理。";
+                    self::send($settings, $fallback, $uuid . '-text');
+                    self::log("订单 ID {$order->id} 已发送备用文字提醒");
+                    return;
+                }
+                self::log("订单 ID {$order->id} 通知卡片已发送");
                 for ($part = 1; $details !== ''; $part++) {
                     $chunk = mb_strcut($details, 0, 3000, 'UTF-8');
                     $details = substr($details, strlen($chunk));
@@ -374,7 +389,7 @@ final class FeishuOrder
         return ['candidate' => null, 'directed' => false, 'usage' => false];
     }
 
-    private static function send(array $settings, array $card, string $uuid = '', string $replyMessageId = ''): void
+    private static function send(array $settings, array|string $card, string $uuid = '', string $replyMessageId = ''): void
     {
         $client = Http::make(['base_uri' => self::API, 'connect_timeout' => 2, 'timeout' => 3, 'allow_redirects' => false]);
         try {
@@ -387,8 +402,8 @@ final class FeishuOrder
             }
 
             $message = [
-                'msg_type' => 'interactive',
-                'content' => json_encode($card, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'msg_type' => is_string($card) ? 'text' : 'interactive',
+                'content' => json_encode(is_string($card) ? ['text' => $card] : $card, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ];
             if ($uuid !== '') {
                 $message['uuid'] = substr(hash('sha256', $uuid), 0, 32);
@@ -407,7 +422,13 @@ final class FeishuOrder
             }
             $result = json_decode((string)$sent->getBody(), true);
             if (($result['code'] ?? null) !== 0) {
-                throw new JSONException('发送飞书消息失败（' . (int)($result['code'] ?? $sent->getStatusCode()) . '）');
+                $code = (int)($result['code'] ?? $sent->getStatusCode());
+                $detail = '';
+                // 飞书的原始错误可能包含买家输入，只记录数字子错误码。
+                if ($code === self::CARD_REJECTED && preg_match('/ErrCode:\s*(\d+)/', (string)($result['msg'] ?? ''), $match)) {
+                    $detail = '，子错误码 ' . $match[1];
+                }
+                throw new JSONException("发送飞书消息失败（{$code}{$detail}）", $code);
             }
         } catch (GuzzleException) {
             throw new JSONException('连接飞书接口失败，请稍后重试');
