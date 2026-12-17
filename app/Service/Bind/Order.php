@@ -713,13 +713,26 @@ class Order implements \App\Service\Order
                 if (($item['type'] ?? '') === 'custom') {
                     continue;
                 }
+                $name = $item['name'];
+                $value = $map[$name] ?? null;
+                if (in_array($item['required'] ?? false, [true, 1, '1'], true)) {
+                    $type = $item['type'] ?? '';
+                    $values = $type === 'checkbox' ? (array)$value : [$value];
+                    $filled = array_filter($values, static fn($entry): bool =>
+                        is_scalar($entry) && preg_match('/[^\s\x{FEFF}]/u', (string)$entry) === 1
+                    );
+                    if (!$filled) {
+                        $prompt = in_array($type, ['checkbox', 'radio', 'select'], true) ? '请选择' : '请填写';
+                        throw new JSONException($prompt . ($item['cn'] ?: $name));
+                    }
+                }
                 if ($item['regex'] != "") {
-                    if (!preg_match("/{$item['regex']}/", (string)$map[$item['name']])) {
+                    if (!preg_match("/{$item['regex']}/", (string)$value)) {
                         throw new JSONException($item['error']);
                     }
                 }
-                $widget[$item['name']] = [
-                    "value" => $map[$item['name']],
+                $widget[$name] = [
+                    "value" => $value,
                     "cn" => $item['cn']
                 ];
             }

@@ -69,15 +69,20 @@ HTML;
                 }
             }
 
+            $required = in_array($widget['required'] ?? false, [true, 1, '1'], true);
+            $requiredAttr = $required ? ' required' : '';
+            $fieldLabel = (string)($widget['cn'] ?: $widget['name']);
+            $requiredGroup = $required ? ' data-widget-required="' . htmlspecialchars($fieldLabel, ENT_QUOTES) . '"' : '';
+            $requiredLabel = $required ? '（' . lang('必填', 'tpl') . '）' : '';
             $html .= <<<HTML
-<div><label class="form-label mb-1">{$widget['cn']}</label>
+<div{$requiredGroup}><label class="form-label mb-1">{$widget['cn']}{$requiredLabel}</label>
 HTML;
 
 
             if (in_array($widget['type'], ["text", "password", "number"])) {
                 $html .= <<<HTML
                                     <input type="{$widget['type']}" class="form-control" name="{$widget['name']}"
-                                           placeholder="{$widget['placeholder']}">
+                                           placeholder="{$widget['placeholder']}"{$requiredAttr}>
 HTML;
 
             } elseif ($widget['type'] == "select") {
@@ -91,7 +96,7 @@ HTML;
 HTML;
                 }
                 $html .= <<<HTML
-<select class="form-control" name="{$widget['name']}">{$option}</select>
+<select class="form-control" name="{$widget['name']}"{$requiredAttr}>{$option}</select>
 HTML;
             } elseif ($widget['type'] == "checkbox") {
                 $html .= "<div>";
@@ -108,10 +113,10 @@ HTML;
                 $html .= "<div>";
                 $i = 0;
                 foreach ($dict as $key => $value) {
-                    $checked = $i == 0 ? "checked" : "";
+                    $checked = !$required && $i == 0 ? "checked" : "";
                     $html .= <<<HTML
 <div class="form-check form-check-inline">
-  <input class="form-check-input" {$checked} type="radio" name="{$widget['name']}" id="radio-{$key}" value="{$key}">
+  <input class="form-check-input" {$checked} type="radio" name="{$widget['name']}" id="radio-{$key}" value="{$key}"{$requiredAttr}>
   <label class="form-check-label" for="radio-{$key}">{$value}</label>
 </div>
 HTML;
@@ -120,7 +125,7 @@ HTML;
                 $html .= "</div>";
             } elseif ($widget['type'] == "textarea") {
                 $html .= <<<HTML
-<textarea class="form-control" name="{$widget['name']}" rows="3"></textarea>
+<textarea class="form-control" name="{$widget['name']}" rows="3"{$requiredAttr}></textarea>
 HTML;
 
             }

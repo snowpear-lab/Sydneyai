@@ -12,6 +12,31 @@
     const _payLimits = {};
     let _pricing = false, _pricingSeq = 0;
 
+    function _validateRequiredWidgets() {
+        for (const widget of $vstack.find('[data-widget-required]')) {
+            const fields = [...widget.querySelectorAll('input:enabled, select:enabled, textarea:enabled')];
+            const field = fields[0];
+            const choice = field?.type === 'radio' || field?.type === 'checkbox';
+            const missing = choice
+                ? !fields.some(input => input.checked && input.value.trim() !== '')
+                : !field || field.value.trim() === '';
+            if (missing) {
+                const label = widget.dataset.widgetRequired;
+                if (!field) {
+                    message.error(i18n('必填控件不可用：') + label);
+                    return false;
+                }
+                const prompt = choice || field.tagName === 'SELECT' ? i18n('请选择') : i18n('请填写');
+                if (!field.getClientRects().length) $('.item-checkout__back').trigger('click');
+                field.setCustomValidity(prompt + label);
+                field.reportValidity();
+                field.setCustomValidity('');
+                return false;
+            }
+        }
+        return true;
+    }
+
     function _getPostData() {
         let post = util.arrayToObject($vstack.serializeArray());
         post["item_id"] = _item.id;
@@ -328,6 +353,7 @@
         });
 
         $(document).on("click", `.pay-list .pay`, function () {
+            if (!_validateRequiredWidgets()) return;
             //超出单笔限额：直接说明原因、不去下单
             const limit = _payLimits[$(this).attr("data-id")];
             const breach = _available && !_pricing ? _PayBreach(limit, _price) : null;

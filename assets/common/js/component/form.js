@@ -486,6 +486,7 @@ class Form {
 
 
         let isDict = (val.type == "select" || val.type == "checkbox" || val.type == "radio");
+        const required = [true, 1, '1'].includes(val.required);
 
         let typeOptions = '' +
             '<option ' + (val.type == "text" ? "selected" : "") + ' value="text">' + i18n("文本框") + '</option>' +
@@ -509,6 +510,7 @@ class Form {
             '<div class="widget-field"><label>' + i18n("控件名称") + '</label><input type="text" name="title-' + escapeAttribute(name) + '[]" placeholder="' + escapeAttribute(i18n("如：游戏账号")) + '" class="layui-input" value="' + escapeAttribute(val.hasOwnProperty("cn") ? val.cn : "") + '"></div>' +
             '<div class="widget-field"><label>' + i18n("字段名（英文）") + '</label><input type="text" name="name-' + escapeAttribute(name) + '[]" placeholder="' + escapeAttribute(i18n("如：username")) + '" class="layui-input" value="' + escapeAttribute(val.name) + '"></div>' +
             '<div class="widget-field"><label>' + i18n("提示文字") + '</label><input type="text" name="placeholder-' + escapeAttribute(name) + '[]" placeholder="' + escapeAttribute(i18n("购买时输入框内的浅色提示")) + '" class="layui-input" value="' + escapeAttribute(val.placeholder) + '"></div>' +
+            '<div class="widget-field"><label>' + i18n("是否必填") + '</label><select name="required-' + escapeAttribute(name) + '[]"><option value="0">' + i18n("选填") + '</option><option value="1"' + (required ? ' selected' : '') + '>' + i18n("必填") + '</option></select></div>' +
             '</div>' +
             '<div class="widget-field widget-data-field widget-data-' + unique + '"' + (isDict ? '' : ' style="display:none"') + '><label>' + i18n("可选项配置") + '</label><div class="widget-options widget-options-' + unique + '"></div><span class="widget-option-add widget-option-add-' + unique + '"><i class="fa-duotone fa-regular fa-plus"></i> ' + i18n("添加选项") + '</span><textarea name="data-' + escapeAttribute(name) + '[]" class="widget-data-sync widget-data-sync-' + unique + '" style="display:none"></textarea></div>' +
             '<div class="widget-advanced">' +
@@ -1031,7 +1033,8 @@ class Form {
                                     type: obj["type-" + form.name][index],
                                     regex: obj["regex-" + form.name][index],
                                     error: obj["error-" + form.name][index],
-                                    dict: obj["data-" + form.name][index]
+                                    dict: obj["data-" + form.name][index],
+                                    required: obj["required-" + form.name]?.[index] === "1"
                                 });
                             }
                         });
@@ -1040,6 +1043,7 @@ class Form {
                         delete obj["type-" + form.name];
                         delete obj["regex-" + form.name];
                         delete obj["error-" + form.name];
+                        delete obj["required-" + form.name];
                         delete obj["name-" + form.name];
                         delete obj["data-" + form.name];
                         obj[form.name] = encodeURIComponent(JSON.stringify(json));
