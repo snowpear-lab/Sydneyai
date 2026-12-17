@@ -442,25 +442,52 @@ final class FeishuOrder
         }
 
         $payload = json_decode($raw, true);
-        $signed = ctype_digit($timestamp) && abs(time() - (int)$timestamp) <= 300 && $nonce !== ''
-            && hash_equals(hash('sha256', $timestamp . $nonce . $settings['encrypt_key'] . $raw), $signature);
-        if (is_string($payload['encrypt'] ?? null)) {
+        if (!is_array($payload)) {
+            return null;
+        }
+        $encryptedBody = is_string($payload['encrypt'] ?? null);
+        if ($encryptedBody) {
             $encrypted = base64_decode($payload['encrypt'], true);
             if ($encrypted === false || strlen($encrypted) < 32 || strlen($encrypted) % 16 !== 0) {
                 return null;
             }
             $plaintext = openssl_decrypt(substr($encrypted, 16), 'aes-256-cbc', hash('sha256', $settings['encrypt_key'], true), OPENSSL_RAW_DATA, substr($encrypted, 0, 16));
             $payload = $plaintext === false ? null : json_decode($plaintext, true);
+            if (!is_array($payload)) {
+                return null;
+            }
         }
 
         if (($payload['type'] ?? null) === 'url_verification') {
             $token = $payload['token'] ?? null;
-        } elseif ($signed) {
-            $token = $payload['header']['token'] ?? null;
         } else {
+            // 按原始请求头和原始密文验签，不能用解密后的时间或随机数替换签名输入。
+            if ($timestamp === '' || $nonce === ''
+                || !hash_equals(hash('sha256', $timestamp . $nonce . $settings['encrypt_key'] . $raw), $signature)) {
+                return null;
+            }
+            $isCard = $encryptedBody && ($payload['header']['event_type'] ?? null) === 'card.action.trigger';
+            $sentAt = ctype_digit($timestamp) ? (int)$timestamp : 0;
+            if ($isCard && !ctype_digit($timestamp)) {
+                // 卡片的签名时间头可能不是整数秒。只用已验签密文里的事件时间检查时效。
+                $created = $payload['header']['create_time'] ?? null;
+                if ((is_string($created) || is_int($created)) && preg_match('/^\d{10}(?:\d{3}|\d{6}|\d{9}|\.\d{1,9})?$/D', (string)$created)) {
+                    $sentAt = (int)substr((string)$created, 0, 10);
+                }
+            }
+            if (abs(time() - $sentAt) > 300) {
+                self::log('回调验证失败：' . ($sentAt === 0 ? '时间格式无效' : '时间超出有效期'));
+                return null;
+            }
+            $token = $payload['header']['token'] ?? null;
+        }
+        if (!is_string($token) || !hash_equals($settings['verification_token'], $token)) {
+            if ($isCard ?? false) {
+                self::log('卡片回调验证失败：令牌不匹配');
+            }
             return null;
         }
-        return is_string($token) && hash_equals($settings['verification_token'], $token) ? $payload : null;
+        return $payload;
     }
 
     public static function confirm(array $settings, array $event): array
