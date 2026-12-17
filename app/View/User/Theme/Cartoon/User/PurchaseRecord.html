@@ -1,5 +1,15 @@
 #{include file="../Common/Header.html"}
 <div class="uc-main">
+    <div class="uc-card" id="pending-order" hidden>
+        <div class="uc-card__head">
+            <span class="material-icons-outlined" aria-hidden="true">schedule</span>
+            <span class="uc-card__title" role="status">#{t("已付款，订单处理中")}</span>
+            <div class="uc-card__tools">
+                <button type="button" class="layui-btn layui-btn-sm">#{t("刷新状态")}</button>
+            </div>
+        </div>
+        <div class="uc-card__body">#{t("商家发货后，你可以在下方的购买记录中查看发货内容。无需重复付款。")}</div>
+    </div>
     <div class="uc-card">
         <div class="uc-card__head">
             <span class="material-icons-outlined">shopping_bag</span>
@@ -11,5 +21,5 @@
     </div>
 </div>
 
-#{ready("/assets/user/controller/user/purchase.record.js?rev=manual-fulfillment")}
+#{ready("/assets/user/controller/user/purchase.record.js?rev=pending-redirect")}
 #{include file="../Common/Footer.html"}

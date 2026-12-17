@@ -26,11 +26,12 @@ class PurchaseRecord extends User
      */
     public function data(): array
     {
+        \App\Util\Schema::ensureOrderRefund();
         $map = $this->request->post();
         $get = new Get(\App\Model\Order::class);
         //只回传买家需要的列：rent/cost/pay_cost/rebate/divide_amount/premium 等是商户/平台成本，绝不下发给买家。
         //commodity_id/pay_id 必须保留，否则 with(commodity/pay) 关联加载不到。
-        $get->setColumn('id', 'trade_no', 'sku', 'secret', 'password', 'amount', 'pay_id', 'commodity_id', 'create_time', 'pay_time', 'delivery_status', 'status', 'card_num', 'contact', 'race', 'leave_message');
+        $get->setColumn('id', 'trade_no', 'sku', 'secret', 'password', 'amount', 'pay_id', 'commodity_id', 'create_time', 'pay_time', 'delivery_status', 'status', 'refund_status', 'card_num', 'contact', 'race', 'leave_message');
         $get->setPaginate((int)$this->request->post("page"), (int)$this->request->post("limit"));
         $get->setOrderBy("id", "desc");
         $get->setWhere($map);

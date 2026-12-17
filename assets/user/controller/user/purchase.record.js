@@ -1,5 +1,15 @@
 !function () {
     const table = new Table("/user/api/purchaseRecord/data", "#bill-table");
+    const tradeNo = util.getParam('tradeNo');
+    const isPending = row => Number(row.status) === 1 && Number(row.delivery_status) === 0 && Number(row.refund_status ?? 0) === 0;
+    const pending = document.getElementById('pending-order');
+    if (pending && /^\d{18}$/.test(tradeNo)) {
+        table.onResponse(response => {
+            const order = response?.data?.list?.find(row => String(row.trade_no) === tradeNo);
+            pending.hidden = !order || !isPending(order);
+        });
+        pending.querySelector('button').addEventListener('click', () => table.refresh(false));
+    }
 
     const esc = (value) => String(value ?? '')
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -17,6 +27,15 @@
         const secret = map.secret ?? '';
         const escaped2 = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         const escaped = escaped2(secret);
+        if (isPending(map)) {
+            layer.open({
+                type: 1,
+                title: i18n('订单处理中'),
+                area: [Math.min(window.innerWidth - 32, 460) + 'px', 'auto'],
+                content: `<div class="md-secret" style="white-space:pre-wrap;overflow-wrap:anywhere">${escaped || i18n('请等待商家发货。')}</div>`
+            });
+            return;
+        }
         const leaveMessage = map?.commodity?.leave_message ? `<div style="margin-top:12px;white-space:pre-line">${escaped2(map.commodity.leave_message)}</div>` : '';
         // File cards render as download rows; the bar then copies text lines + clean links and the
         // .txt (only when text lines exist) becomes a secondary "下载文本".
@@ -104,27 +123,35 @@
         }
         , {
             field: 'delivery_status', title: '发货状态', formatter: (value, row) => {
-                if (Number(value) === 0 && Number(row.status) === 1 && Number(row.refund_status ?? 0) === 0) {
+                if (isPending(row)) {
                     return format.badge(i18n('处理中'), 'a-badge-warning');
                 }
                 return _Dict.result("_order_delivery_status", value);
             }
         }
         , {
-            field: 'secret', title: '操作', type: "button", class: 'action-col', buttons: [
+            field: 'secret', title: '操作', type: "button", class: 'action-col',
+            buttons: [
                 {
-                    icon: `fa-duotone fa-regular fa-eye`,
+                    icon: "fa-duotone fa-regular fa-eye",
                     class: "text-primary",
                     title: "查看卡密",
-                    show: _ => _.status == 1 && !!_.secret,
-                    click: (event, value, map, index) => openSecret(map)
+                    show: row => row.status == 1 && !isPending(row) && !!row.secret,
+                    click: (event, value, map) => openSecret(map)
+                },
+                {
+                    icon: "fa-duotone fa-regular fa-clock",
+                    class: "text-primary",
+                    title: "查看提示",
+                    show: row => isPending(row) && !!row.secret,
+                    click: (event, value, map) => openSecret(map)
                 }
             ]
         }
     ]);
 
     table.setSearch([
-        {title: "订单号", name: "equal-trade_no", default: util.getParam('tradeNo'), type: "input"},
+        {title: "订单号", name: "equal-trade_no", default: tradeNo, type: "input"},
         {title: "下单时间", name: "between-create_time", type: "date"}
     ]);
 

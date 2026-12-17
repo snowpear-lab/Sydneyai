@@ -1079,7 +1079,14 @@ class Order implements \App\Service\Order
             hook(Hook::USER_API_ORDER_TRADE_AFTER, $lockedCommodity, $order, $pay);
 
             return [
-                ['url' => $url, 'amount' => $order->amount, 'tradeNo' => $order->trade_no, 'secret' => $secret, 'leave_message' => \App\Model\Order::resolveLeaveMessage($order->leave_message, null)],
+                [
+                    'url' => $url,
+                    'amount' => $order->amount,
+                    'tradeNo' => $order->trade_no,
+                    'delivery_pending' => (int)$order->status === 1 && (int)$order->delivery_status === 0,
+                    'secret' => $secret,
+                    'leave_message' => \App\Model\Order::resolveLeaveMessage($order->leave_message, null),
+                ],
                 $notice,
             ];
         });
