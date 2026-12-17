@@ -464,7 +464,13 @@
             field: 'status', title: '支付状态', dict: "_order_status"
         }
         , {
-            field: 'delivery_status', title: '发货状态', dict: "_order_delivery_status"
+            field: 'delivery_status', title: '发货状态', formatter: (value, row) => {
+                if (Number(value) === 0 && Number(row.status) === 1 && Number(row.refund_status ?? 0) === 0
+                    && Number(row.commodity?.delivery_way) === 1 && Number(row.commodity?.shared_id ?? 0) === 0) {
+                    return format.badge(i18n('处理中'), 'a-badge-warning');
+                }
+                return _Dict.result("_order_delivery_status", value);
+            }
         }
         , {
             field: 'pay_cost', title: '手续费/佣金', formatter: (_, __) => {

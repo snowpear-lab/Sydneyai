@@ -73,7 +73,7 @@
     // 获取发货状态文本
     function _GetShipmentStatusText(status) {
         const shipmentMap = {
-            0: '<span class="shipment-badge shipment-waiting">' + i18n('等待发货') + '</span>',
+            0: '<span class="shipment-badge shipment-waiting">' + i18n('处理中') + '</span>',
             1: '<span class="shipment-badge shipment-paid">' + i18n('已发货') + '</span>'
         };
         return shipmentMap[status] || shipmentMap[0];

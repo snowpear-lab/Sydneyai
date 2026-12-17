@@ -89,10 +89,10 @@ final class FeishuOrder
                 $delivered = (int)$order->delivery_status === 1;
                 $sharedFailed = !$delivered && self::isSharedFailure($order);
                 $manual = !$delivered && (!$held || $sharedFailed) && self::canManualDeliver($order, $commodity);
-                $status = $sharedFailed ? '上游取货失败，待手动发货' : ($held ? '待人工审核' : ($delivered ? '已发货' : ($manual ? '待手动发货' : '待发货')));
+                $status = $sharedFailed ? '上游取货失败，待手动发货' : ($held ? '待人工审核' : ($delivered ? '已发货' : ($manual ? '处理中，待手动发货' : '待发货')));
                 $title = $sharedFailed ? '订单上游取货失败' : ($manual ? '订单待手动发货' : '订单已付款');
                 $amount = Currency::format((float)$order->amount, false) . ' ' . Currency::code();
-                $lines = ["订单 ID：{$order->id}", "商品：{$commodity->name}"];
+                $lines = ["订单号：{$order->trade_no}", "订单 ID：{$order->id}", "商品：{$commodity->name}"];
                 if ((string)$order->race !== '') {
                     $lines[] = "种类：{$order->race}";
                 }
@@ -156,11 +156,51 @@ final class FeishuOrder
                         ],
                     ];
                 }
-                self::send($settings, $card, 'shop-paid-' . $order->id . '-' . $order->trade_no);
+                $uuid = 'shop-paid-' . $order->id . '-' . $order->trade_no;
+                $details = !$delivered && self::allowsManualDelivery($commodity) ? self::fulfillmentDetails($order) : '';
+                if ($details !== '') {
+                    $detailsElement = ['tag' => 'div', 'text' => self::text("买家填写的信息\n{$details}")];
+                    $cardWithDetails = $card;
+                    array_splice($cardWithDetails['body']['elements'], 1, 0, [$detailsElement]);
+                    $encodedCard = json_encode($cardWithDetails, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    if (strlen(json_encode($encodedCard, JSON_THROW_ON_ERROR)) <= 28000) {
+                        $card = $cardWithDetails;
+                        $details = '';
+                    } else {
+                        $card['body']['elements'][0]['text']['content'] .= "\n买家填写的信息见后续卡片";
+                    }
+                }
+                self::send($settings, $card, $uuid);
+                for ($part = 1; $details !== ''; $part++) {
+                    $chunk = mb_strcut($details, 0, 3000, 'UTF-8');
+                    $details = substr($details, strlen($chunk));
+                    self::send($settings, self::card("买家填写的信息（{$part}）", "订单号：{$order->trade_no}\n{$chunk}"), $uuid . '-details-' . $part);
+                }
             } catch (\Throwable $exception) {
                 self::log('订单 ID ' . $order->id . ' 通知失败：' . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
             }
         });
+    }
+
+    private static function fulfillmentDetails(Order $order): string
+    {
+        $lines = [];
+        if ((int)$order->owner === 0 && (string)$order->contact !== '') {
+            $lines[] = "联系方式：{$order->contact}";
+        }
+        $fields = json_decode((string)$order->widget, true);
+        foreach (is_array($fields) ? $fields : [] as $name => $field) {
+            if (!is_array($field) || !array_key_exists('value', $field)) {
+                continue;
+            }
+            $label = (string)($field['cn'] ?? $name);
+            $value = $field['value'];
+            if (is_array($value) || is_bool($value)) {
+                $value = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            }
+            $lines[] = "{$label}：{$value}";
+        }
+        return implode("\n", $lines);
     }
 
     public static function test(array $settings): void
@@ -255,7 +295,7 @@ final class FeishuOrder
             $title = '订单状态：已发货';
             $template = 'green';
         } elseif (self::allowsManualDelivery($commodity)) {
-            $title = '订单状态：已支付，待手动发货';
+            $title = '订单状态：处理中';
             $template = 'orange';
         } else {
             $title = '订单状态：已支付，待发货';
@@ -276,7 +316,7 @@ final class FeishuOrder
         $lines[] = "数量：{$order->card_num}";
         $lines[] = "金额：{$amount}";
         $lines[] = '支付状态：' . ($paid ? '已支付' : '未支付');
-        $lines[] = '发货状态：' . ($delivered ? '已发货' : '未发货');
+        $lines[] = '发货状态：' . ($delivered ? '已发货' : ($paid && !$abnormal && self::allowsManualDelivery($commodity) ? '处理中，待手动发货' : '未发货'));
         if ($refunded) {
             $lines[] = '退款状态：已退款';
         }
@@ -442,7 +482,7 @@ final class FeishuOrder
         }
         return [
             'toast' => ['type' => 'success', 'content' => $changed ? '发货成功' : '此订单已发货'],
-            'card' => ['type' => 'raw', 'data' => self::card('订单已发货', "订单 ID：{$id}\n状态：已发货")],
+            'card' => ['type' => 'raw', 'data' => self::card('订单已发货', "订单 ID：{$id}\n状态：已发货", 'green')],
         ];
     }
 
@@ -450,26 +490,28 @@ final class FeishuOrder
     {
         $order = self::actionOrder($value, 'confirm_order', $settings);
         Schema::ensureFeishuOrderActions();
-        $changed = DB::transaction(static function () use ($order, $operator): bool {
+        [$changed, $keepDeliveryCard] = DB::transaction(static function () use ($order, $operator): array {
             $locked = Order::query()->where('id', $order->id)->lockForUpdate()->first();
             if (!$locked || (int)$locked->status !== 1 || (int)$locked->refund_status !== Order::REFUND_NONE) {
                 throw new JSONException('订单状态已变更，请刷新订单通知');
             }
+            $keepDeliveryCard = self::canManualDeliver($locked, $order->commodity);
             $table = DB::table('feishu_order_action');
             if ($table->where('order_id', $locked->id)->where('action', 'confirm_order')->exists()) {
-                return false;
+                return [false, $keepDeliveryCard];
             }
             $table->insert([
                 'order_id' => $locked->id, 'action' => 'confirm_order', 'operator_open_id' => $operator,
                 'reason' => null, 'status' => 'confirmed', 'created_at' => date('Y-m-d H:i:s'),
             ]);
-            return true;
+            return [true, $keepDeliveryCard];
         });
         self::log("订单 ID {$order->id} 由飞书用户 {$operator} " . ($changed ? '确认订单' : '重复确认订单'));
-        return [
-            'toast' => ['type' => 'success', 'content' => $changed ? '订单已确认' : '此订单已确认'],
-            'card' => ['type' => 'raw', 'data' => self::card('订单已确认', "订单 ID：{$order->id}\n状态：已确认")],
-        ];
+        $response = ['toast' => ['type' => 'success', 'content' => $changed ? '订单已确认' : '此订单已确认']];
+        if (!$keepDeliveryCard) {
+            $response['card'] = ['type' => 'raw', 'data' => self::card('订单已确认', "订单 ID：{$order->id}\n状态：已确认")];
+        }
+        return $response;
     }
 
     private static function registerRefund(array $settings, array $event, string $operator, array $value): array

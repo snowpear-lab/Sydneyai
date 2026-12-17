@@ -174,6 +174,7 @@
         }
 
         const owner = assign?.owner ? assign?.owner.id : 0;
+        assign.delivery_mode = Number(assign.delivery_way) === 1 ? (Number(assign.delivery_auto) === 1 ? 2 : 1) : 0;
 
         //加价模式：0=固定金额 1=百分比 2=套用加价模板。后两个字段（加价数额/加价模板）二选一显示。
         //radio 的 complete 只用来记住当前值——那会儿"对接平台"可能还是本地商品，整块本就该藏着。
@@ -275,29 +276,37 @@
                 {
                     name: util.icon("fa-duotone fa-regular fa-truck") + i18n(" 发货设置"),
                     form: [
+                        {name: "delivery_way", type: "input", hide: true, default: 0},
+                        {name: "delivery_auto", type: "input", hide: true, default: 0},
                         {
                             title: "发货方式",
-                            name: "delivery_way",
+                            name: "delivery_mode",
                             type: "radio",
                             placeholder: "请选择",
-                            dict: "_commodity_delivery_way",
+                            dict: [
+                                {id: 0, name: i18n("自动发卡")},
+                                {id: 1, name: i18n("手动发货")},
+                                {id: 2, name: i18n("付款即发固定内容")}
+                            ],
+                            submit: false,
                             default: 0,
                             required: true,
-                            change: (_, __) => {
-                                if (__ == 1) {
-                                    _.show("delivery_message");
-                                    _.show("delivery_auto");
-                                    _.hide("delivery_auto_mode");
-                                    _.show("stock");
+                            change: (form, value) => {
+                                const mode = Number(value);
+                                form.setInput("delivery_way", mode === 0 ? 0 : 1);
+                                form.setInput("delivery_auto", mode === 2 ? 1 : 0);
+                                if (mode === 0) {
+                                    form.hide("delivery_message");
+                                    form.show("delivery_auto_mode");
+                                    form.hide("stock");
                                 } else {
-                                    _.hide("delivery_message");
-                                    _.hide("delivery_auto");
-                                    _.show("delivery_auto_mode");
-                                    _.hide("stock");
+                                    form.show("delivery_message");
+                                    form.hide("delivery_auto_mode");
+                                    form.show("stock");
                                 }
                             },
-                            complete: (_, __) => {
-                                _.triggerOtherPopupChange("delivery_way", __);
+                            complete: (form, value) => {
+                                form.triggerOtherPopupChange("delivery_mode", value);
                             }
                         },
                         {
@@ -321,17 +330,9 @@
                             title: "发货信息",
                             name: "delivery_message",
                             type: "textarea",
-                            placeholder: "手动发货信息，可以是一些固定的卡密或者软件下载链接等..",
+                            placeholder: "手动发货时显示为等待提示，付款即发时作为固定交付内容",
                             height: 100,
                             hide: true
-                        },
-                        {
-                            title: "付款即发货",
-                            name: "delivery_auto",
-                            type: "switch",
-                            text: "启用",
-                            hide: true,
-                            tips: "适合固定内容（通用卡密、下载链接等）：买家付款即收到上面的发货信息，订单直接变为已发货。由插件负责发货的商品请勿开启"
                         },
                         {
                             title: "发货留言",
