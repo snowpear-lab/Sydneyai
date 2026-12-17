@@ -32,7 +32,13 @@ final class FeishuOrder
             'encrypt_key' => '',
             'verification_token' => '',
             'operators' => [],
+            'allow_all_members' => false,
         ];
+    }
+
+    private static function canOperate(array $settings): bool
+    {
+        return $settings['allow_all_members'] === true || $settings['operators'] !== [];
     }
 
     private static function inScope(Order $order, Commodity $commodity): bool
@@ -96,7 +102,7 @@ final class FeishuOrder
                 array_push($lines, "数量：{$order->card_num}", "金额：{$amount}", "状态：{$status}");
                 $summary = implode("\n", $lines);
                 $card = self::card($title, $summary);
-                if ($manual && $settings['operators'] !== []) {
+                if ($manual && self::canOperate($settings)) {
                     $waiting = hash('sha256', (string)$order->secret);
                     $card['body']['elements'][] = [
                         'tag' => 'form',
@@ -121,7 +127,7 @@ final class FeishuOrder
                         ],
                     ];
                 }
-                if ($settings['operators'] !== []) {
+                if (self::canOperate($settings)) {
                     $card['body']['elements'][] = [
                         'tag' => 'form', 'name' => 'confirm_order', 'elements' => [[
                             'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认订单'),
@@ -500,7 +506,8 @@ final class FeishuOrder
     {
         $operator = $event['operator']['open_id'] ?? null;
         if (($event['context']['open_chat_id'] ?? null) !== $settings['chat_id']
-            || !is_string($operator) || !in_array($operator, $settings['operators'], true)) {
+            || !is_string($operator)
+            || (!($settings['allow_all_members'] === true) && !in_array($operator, $settings['operators'], true))) {
             throw new JSONException('当前飞书账号无权操作此群订单');
         }
         return $operator;

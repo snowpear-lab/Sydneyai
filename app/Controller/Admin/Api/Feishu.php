@@ -21,6 +21,7 @@ class Feishu extends Manage
         $this->requirePost();
         $settings = FeishuOrder::settings();
         $settings['enabled'] = $this->request->unsafePost('enabled') === '1';
+        $settings['allow_all_members'] = $this->request->unsafePost('allow_all_members') === '1';
         $values = [];
         foreach (['app_id', 'app_secret', 'chat_id', 'encrypt_key', 'verification_token', 'operators'] as $field) {
             $input = $this->request->unsafePost($field);
@@ -60,7 +61,8 @@ class Feishu extends Manage
         if ($settings['enabled']) {
             $this->requireConnection($settings);
         }
-        if ($settings['operators'] !== [] && ($settings['encrypt_key'] === '' || $settings['verification_token'] === '')) {
+        if (($settings['allow_all_members'] || $settings['operators'] !== [])
+            && ($settings['encrypt_key'] === '' || $settings['verification_token'] === '')) {
             throw new JSONException('启用卡片发货前请填写回调 Encrypt Key 和 Verification Token');
         }
         if (!Config::putSecret(FeishuOrder::CONFIG_KEY, json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {

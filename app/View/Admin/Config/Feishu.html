@@ -48,6 +48,16 @@
                                 <div class="form-text" id="feishu-operator-help">填写有权确认订单、登记退款和手动发货的人员 Open ID，每行一个。留空时只发通知。</div>
                             </div>
                         </div>
+                        <div class="row mb-6">
+                            <div class="col-lg-4"></div>
+                            <div class="col-lg-8">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="feishu-allow-all-members" name="allow_all_members" value="1" #{if $feishu.allow_all_members}checked#{/if}>
+                                    <label class="form-check-label" for="feishu-allow-all-members">允许本群所有成员执行订单卡片操作</label>
+                                </div>
+                                <div class="form-text">开启后，本群成员都可以确认订单、登记退款和手动发货。只对上面的飞书群 ID 生效，仍需保留 Encrypt Key 和 Verification Token。</div>
+                            </div>
+                        </div>
                     </div>
                     <div class="card-footer d-flex flex-wrap gap-3">
                         <button class="btn btn-primary" type="submit">保存设置</button>

@@ -143,6 +143,7 @@ class Config extends Manage
             'feishu' => [
                 'enabled' => $settings['enabled'], 'app_id' => $settings['app_id'], 'chat_id' => $settings['chat_id'],
                 'operators' => implode("\n", $settings['operators']),
+                'allow_all_members' => $settings['allow_all_members'] === true,
                 'has_app_secret' => $settings['app_secret'] !== '',
                 'has_encrypt_key' => $settings['encrypt_key'] !== '',
                 'has_verification_token' => $settings['verification_token'] !== '',
