@@ -85,7 +85,7 @@
               </div>
               <p class="goods-title">${i18n(item.name)}</p>
               <div class="stat-row mb-1" style="flex-wrap:wrap;gap:6px">
-                <div class="price">${item.maple_upgrade ? i18n('按账号报价') : `<span class="unit">${format.currencySymbol()}</span>${item.price}`}</div>
+                <div class="price">${item.maple_upgrade ? i18n('升级暂未开放') : `<span class="unit">${format.currencySymbol()}</span>${item.price}`}</div>
                 <span class="badge-soft stock-status ${isSoldOut ? 'badge-soft-danger' : stockState === 1 ? 'badge-soft-warning' : 'badge-soft-success'}">${stockLabel}</span>
               </div>
             </div>

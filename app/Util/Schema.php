@@ -627,8 +627,8 @@ final class Schema
         });
     }
 
-    /** 会员升级商品保存卡台升级参数。 */
-    public static function ensureMapleUpgrade(): void
+    /** 保存未上架草稿时只初始化商品参数，不修改订单表。 */
+    public static function ensureMapleUpgradeProduct(): void
     {
         if (Manager::connection()->transactionLevel() !== 0) {
             throw new \Kernel\Exception\JSONException('请在交易外初始化 MaplePass 升级商品');
@@ -636,11 +636,19 @@ final class Schema
         self::ensureColumn('commodity', 'maple_upgrade', static function (Blueprint $table): void {
             $table->text('maple_upgrade')->nullable()->comment('MaplePass 会员升级商品参数');
         });
+        if (!Manager::schema()->hasColumn('commodity', 'maple_upgrade')) {
+            throw new \Kernel\Exception\JSONException('MaplePass 升级商品字段初始化失败，请检查数据库权限');
+        }
+    }
+
+    public static function ensureMapleUpgrade(): void
+    {
+        self::ensureMapleUpgradeProduct();
         self::ensureColumn('order', 'maple_upgrade_target', static function (Blueprint $table): void {
             $table->string('maple_upgrade_target', 96)->nullable()->comment('付款前绑定的升级店铺、套餐和数量');
         });
         $schema = Manager::schema();
-        if (!$schema->hasColumn('commodity', 'maple_upgrade') || !$schema->hasColumn('order', 'maple_upgrade_target')) {
+        if (!$schema->hasColumn('order', 'maple_upgrade_target')) {
             throw new \Kernel\Exception\JSONException('MaplePass 升级商品字段初始化失败，请检查数据库权限');
         }
         if (!Manager::schema()->hasTable('maple_upgrade_issue')) {

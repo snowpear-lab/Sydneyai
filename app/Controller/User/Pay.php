@@ -41,11 +41,7 @@ class Pay extends User
             return '支付方式不存在';
         }
         if ($order->maple_upgrade_target) {
-            $expires = \Illuminate\Database\Capsule\Manager::table('maple_upgrade_quote')
-                ->where('trade_no', $order->trade_no)->value('expires_at');
-            if ((int)$order->status !== 0 || (int)$expires <= time()) {
-                return '该升级订单已付款或报价已过期，请查单或重新报价';
-            }
+            return \App\Service\MapleUpgrade::UNAVAILABLE;
         }
 
         $data = OrderOption::get($order->id);

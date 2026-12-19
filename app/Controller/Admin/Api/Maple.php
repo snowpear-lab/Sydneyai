@@ -16,6 +16,8 @@ use App\Service\MapleCdk;
 use App\Service\MaplePass;
 use App\Service\MaplePlans;
 use App\Service\MapleUpgrade;
+use App\Service\MapleUpgradeDraft;
+use App\Service\MapleUpgradePricing;
 use App\Util\Currency;
 use App\Util\Date;
 use App\Util\Ini;
@@ -41,17 +43,17 @@ class Maple extends Manage
         $raw = $_POST['secret_payload'] ?? '';
         $input = is_string($raw) && strlen($raw) <= 8192 ? json_decode($raw, true, 8) : null;
         $action = $_POST['action'] ?? '';
-        if (!is_array($input) || !in_array($action, ['status', 'connect', 'plans', 'publish', 'publishUpgrade'], true)) {
+        if (!is_array($input) || !in_array($action, ['status', 'connect', 'plans', 'publish', 'publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft'], true)) {
             throw new JSONException('卡台请求格式错误，请刷新后重试');
         }
-        if (in_array($action, ['connect', 'publish', 'publishUpgrade'], true) && ($input['confirm'] ?? null) !== true) {
+        if (in_array($action, ['connect', 'publish', 'publishUpgrade', 'saveUpgradeDraft'], true) && ($input['confirm'] ?? null) !== true) {
             throw new JSONException('请先核对并确认本次操作');
         }
         try {
             // 由服务端确定唯一授权，不接受自定义地址、协议或其他货源的 ID。
             $account = Shared::query()->where('domain', MaplePass::DOMAIN)->first();
             if ($account) {
-                MaplePass::forDesk($account, $action === 'publishUpgrade');
+                MaplePass::forDesk($account, in_array($action, ['publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft'], true));
             }
             if ($action === 'status') {
                 return $this->json(data: [
@@ -64,9 +66,13 @@ class Maple extends Manage
             if (!$account || ($input['account'] ?? null) !== (int)$account->id) {
                 throw new JSONException('卡台授权已变更，请刷新后再试');
             }
-            return $this->json(data: $action === 'plans'
-                ? $this->plans($account)
-                : ($action === 'publishUpgrade' ? $this->publishUpgrade($account, $input) : $this->publish($account, $input)));
+            return $this->json(data: match ($action) {
+                'plans' => $this->plans($account),
+                'publish' => $this->publish($account, $input),
+                'previewUpgrade' => MapleUpgradePricing::preview($account, $input['principal'] ?? null),
+                'saveUpgradeDraft' => $this->saveUpgradeDraft($account, $input),
+                'publishUpgrade' => throw new JSONException(MapleUpgrade::UNAVAILABLE),
+            });
         } catch (JSONException $e) {
             throw $e;
         } catch (\Throwable) {
@@ -153,7 +159,10 @@ class Maple extends Manage
             unset($region);
         }
         unset($plan);
-        return ['plans' => array_values($plans), 'categories' => $this->categories(), 'currency' => Currency::code()];
+        return [
+            'plans' => array_values($plans), 'categories' => $this->categories(), 'currency' => Currency::code(),
+            'upgradeWallet' => $account->app_id === MaplePass::CARD_ACCOUNT,
+        ];
     }
 
     /** 不让隐藏或停用的上级分类导致“上架成功，前台找不到”。 */
@@ -262,69 +271,16 @@ class Maple extends Manage
         return ['id' => (int)$product->id, 'price' => $price, 'listed' => true];
     }
 
-    private function publishUpgrade(Shared $account, array $input): array
+    private function saveUpgradeDraft(Shared $account, array $input): array
     {
-        $planId = $input['planId'] ?? null;
-        $targetPlan = $input['targetPlan'] ?? null;
-        $country = $input['checkoutCountry'] ?? null;
-        if (!is_string($planId) || !is_string($targetPlan) || !is_string($country)) {
-            throw new JSONException('请选择有效的升级目标套餐');
+        if (($input['currency'] ?? null) !== Currency::code() || ($input['pricing'] ?? null) !== 'regional_20'
+            || ($input['autoRechargeCapUsd'] ?? null) !== MapleUpgrade::MAX_AUTO_RECHARGE_USD) {
+            throw new JSONException('请刷新后核对币种、总成本加价 20% 和单笔 600 美元上限');
         }
-        $country = strtoupper($country);
-        $code = MapleUpgrade::productCode($planId, $country, $targetPlan);
-        $name = is_string($input['title'] ?? null) ? trim($input['title']) : '';
-        $category = $input['category'] ?? null;
-        if ($name === '' || mb_strlen($name) > 128 || strip_tags($name) !== $name || !is_int($category) || $category < 1) {
-            throw new JSONException('请填写升级商品名称并选择分类');
+        $result = MapleUpgradeDraft::save($account);
+        if ($result['created']) {
+            ManageLog::log($this->getManage(), "MaplePass 保存未上架的升级商品草稿 #{$result['id']}");
         }
-        if (($input['currency'] ?? null) !== Currency::code()) {
-            throw new JSONException('本站币种已变更，请刷新并重新定价');
-        }
-        if (($input['pricing'] ?? null) !== 'regional_20') {
-            throw new JSONException('请刷新并确认按账单地区报价及总成本加价 20%');
-        }
-        $cap = MapleUpgrade::autoRechargeCap($input['autoRechargeCapUsd'] ?? null);
-        $remote = MaplePlans::read($account)[$planId] ?? null;
-        if (empty($remote['regions']) || ($country !== MapleUpgrade::AUTO
-            && !in_array($country, array_column($remote['regions'], 'code'), true))) {
-            throw new JSONException('该升级套餐或地区当前不可用，请刷新后重试');
-        }
-        Schema::ensureMapleUpgrade();
-        $product = DB::transaction(function () use ($account, $planId, $country, $code, $targetPlan, $category, $name, $cap): Commodity {
-            $locked = Shared::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
-            MaplePass::forStore($locked);
-            if (Commodity::query()->where('shared_id', $locked->id)->where('shared_code', $code)->lockForUpdate()->exists()) {
-                throw new JSONException('该升级套餐和地区已入库，请到商品管理查看或修改');
-            }
-            if (!in_array($category, array_column($this->categories(true), 'id'), true)) {
-                throw new JSONException('分类已隐藏、停用或不存在，请刷新并重新选择');
-            }
-            $product = new Commodity();
-            $product->forceFill([
-                'category_id' => $category, 'owner' => 0, 'name' => $name,
-                'description' => '检测账号账单地区后选择可升级的套餐，确认报价并付款。升级结果可在订单中查看，完成后关闭自动续费。',
-                'cover' => '/favicon.ico', 'status' => 1, 'hide' => 0, 'create_time' => Date::current(),
-                'code' => strtoupper(Str::generateRandStr(16)), 'delivery_way' => 1, 'api_status' => 0,
-                'shared_id' => $locked->id, 'shared_code' => $code, 'shared_premium_type' => 0,
-                'shared_premium' => 0, 'factory_price' => 0, 'price' => 0, 'user_price' => 0,
-                'minimum' => 1, 'maximum' => 1, 'coupon' => 0, 'inventory_hidden' => 1, 'stock' => 1,
-                'widget' => '[]', 'shared_sync' => 0, 'shared_amount_sync' => 0, 'shared_config_sync' => 0,
-                'maple_upgrade' => json_encode([
-                    'planId' => $planId, 'checkoutCountry' => $country,
-                    'targetPlan' => $targetPlan, 'autoOpenCard' => true, 'autoRechargeCard' => true,
-                    'autoRechargeCapUsd' => (string)$cap,
-                ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
-            ]);
-            if (!$product->save()) {
-                throw new JSONException('升级商品保存失败，请刷新后重试');
-            }
-            ManageLog::log($this->getManage(), "MaplePass 升级商品 #{$product->id} {$code}");
-            return $product;
-        });
-        $ids = [(int)$product->id];
-        $action = 'create';
-        $before = null;
-        hook(\App\Consts\Hook::COMMODITY_CHANGE_AFTER, $ids, $action, $before);
-        return ['id' => (int)$product->id, 'pricing' => 'regional_20', 'listed' => true];
+        return $result;
     }
 }

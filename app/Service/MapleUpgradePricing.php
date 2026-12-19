@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Model\Commodity;
+use App\Model\Shared;
 use App\Util\Currency;
 use App\Util\SharedCurrency;
 use Kernel\Exception\JSONException;
@@ -16,9 +17,9 @@ final class MapleUpgradePricing
         'pro20x' => 'pro20x-direct-monthly', 'promax' => 'promax-monthly',
     ];
 
-    public static function factor(Commodity $item): string
+    public static function factor(Shared $store): string
     {
-        $factor = SharedCurrency::resolveFactor('USDT', (string)$item->shared->currency_rate, Currency::code(), Currency::rate());
+        $factor = SharedCurrency::resolveFactor('USDT', (string)$store->currency_rate, Currency::code(), Currency::rate());
         if (!$factor || bccomp($factor, '0', 6) <= 0) {
             throw new JSONException('店铺结算汇率不可用，请联系商家');
         }
@@ -37,14 +38,19 @@ final class MapleUpgradePricing
     /** 仅取账单或卡台检测的账号地区，不按浏览器、IP 或店铺所在国推断。 */
     private static function country(array $data): ?string
     {
-        $code = $data['billingCountry'] ?? $data['billingAddress']['country'] ?? $data['country'] ?? null;
-        if ($code === null) {
-            return null;
+        $fields = [$data['billingCountry'] ?? null, $data['billingAddress']['country'] ?? null, $data['country'] ?? null];
+        $code = null;
+        foreach ($fields as $field) {
+            if ($field === null) {
+                continue;
+            }
+            if (!is_string($field) || !preg_match('/^[a-zA-Z]{2}$/D', $field)
+                || ($code !== null && strtoupper($field) !== $code)) {
+                throw new JSONException('账号账单地区不一致或无效，请重新查询');
+            }
+            $code = strtoupper($field);
         }
-        if (!is_string($code) || !preg_match('/^[a-zA-Z]{2}$/D', $code)) {
-            throw new JSONException('无法识别账号账单地区，请检查账号后重试');
-        }
-        return strtoupper($code);
+        return $code;
     }
 
     public static function account(array $result, array $settings): array
@@ -74,6 +80,9 @@ final class MapleUpgradePricing
         }
         $paths = [];
         foreach ((array)($config['upgradePaths'] ?? []) as $path) {
+            if (!is_array($path)) {
+                continue;
+            }
             $choice = $path['targetPlan'] ?? null;
             if (!is_string($choice) || !isset(self::PLANS[$choice]) || ($path['sourcePlan'] ?? null) !== $account['source']
                 || ($target !== MapleUpgrade::AUTO && $choice !== $target) || ($path['enabled'] ?? true) !== true
@@ -101,15 +110,12 @@ final class MapleUpgradePricing
             throw new JSONException('该账号当前套餐无法升级到所选套餐');
         }
         $quote = $result['quote'] ?? $result;
-        if (!is_array($quote) || ($quote['targetPlan'] ?? $target) !== $target
-            || ($quote['sourcePlan'] ?? $account['source']) !== $account['source']
-            || ($quote['upgradePath'] ?? $path) !== $path
-            || (self::country($quote) ?? $country) !== $country
+        if (!is_array($quote) || ($quote['targetPlan'] ?? null) !== $target
+            || ($quote['sourcePlan'] ?? null) !== $account['source']
+            || ($quote['upgradePath'] ?? null) !== $path
+            || self::country($quote) !== $country
             || ($quote['checkoutCountry'] ?? $country) !== $country) {
             throw new JSONException('卡台报价与账号账单地区或套餐不一致，请重新查询');
-        }
-        if (($config['currency'] ?? null) !== 'USDT' || ($wallet['currency'] ?? null) !== 'USDT') {
-            throw new JSONException('卡台结算币种不可用，请联系商家');
         }
         $amount = self::number($quote['amount'] ?? null);
         $currency = $quote['currency'] ?? null;
@@ -118,7 +124,7 @@ final class MapleUpgradePricing
         }
         $sku = self::PLANS[$target];
         $local = $config['planLocalPrices'][$sku][$country] ?? null;
-        if (isset($local['currency']) && $currency !== $local['currency'] && !in_array($currency, ['USD', 'USDT'], true)) {
+        if (!in_array($currency, ['USD', 'USDT'], true) && $currency !== ($local['currency'] ?? null)) {
             throw new JSONException('实时报价币种与账单地区不符，请重新查询');
         }
         $usd = in_array($currency, ['USD', 'USDT'], true) ? $amount : null;
@@ -135,23 +141,50 @@ final class MapleUpgradePricing
         if ($usd === null) {
             throw new JSONException('卡台未提供本次升级的美元结算金额，暂时无法报价');
         }
-        if (bccomp($usd, '0', 6) <= 0 || bccomp($usd, $settings['autoRechargeCapUsd'], 6) > 0) {
+        return [
+            'country' => $country, 'source' => $account['source'], 'target' => $target, 'path' => $path,
+            'localAmount' => $amount, 'localCurrency' => $currency,
+        ] + self::totals($item->shared, self::principal($usd, $settings['autoRechargeCapUsd']), $settings, $config, $wallet);
+    }
+
+    /** 后台仅按输入的补差金额试算，不读取任何买家信息，不签发报价。 */
+    public static function preview(Shared $store, mixed $principal): array
+    {
+        $client = MaplePass::forDesk($store, true);
+        $usd = self::principal($principal, MapleUpgrade::MAX_AUTO_RECHARGE_USD);
+        $config = $client->card('config');
+        $wallet = $client->card('wallet');
+        $wallet = $wallet['data'] ?? $wallet;
+        return self::totals($store, $usd, MapleUpgrade::draftSettings(), $config['data'] ?? $config, $wallet['wallet'] ?? $wallet);
+    }
+
+    private static function principal(mixed $principal, string $cap): string
+    {
+        $usd = self::number($principal);
+        if (bccomp($usd, $cap, 6) > 0) {
             throw new JSONException('升级金额超出该商品的自动充值范围，请联系商家');
         }
+        return $usd;
+    }
+
+    private static function totals(Shared $store, string $usd, array $settings, array $config, array $wallet): array
+    {
+        if (($config['currency'] ?? null) !== 'USDT' || ($wallet['currency'] ?? null) !== 'USDT') {
+            throw new JSONException('卡台结算币种不可用，请联系商家');
+        }
         $fee = self::number($config['serviceFeeUsdt'] ?? null, true);
-        $opening = $settings['autoOpenCard'] ? self::number($wallet['openFeeUsdt'] ?? null, true) : '0';
         $rate = $settings['autoRechargeCard'] ? self::number($wallet['cardRechargeFeeRate'] ?? null, true) : '0';
         if (bccomp($rate, '1', 6) >= 0) {
             throw new JSONException('卡台充值费率无效，请联系商家');
         }
-        $total = bcadd(bcadd($usd, bcmul($usd, $rate, 6), 6), bcadd($fee, $opening, 6), 6);
-        // 连同通道费、开卡预留一起加价 20%，只在换算本站金额时舍入到分。
-        $factor = self::factor($item);
+        $factor = self::factor($store);
+        $opening = $settings['autoOpenCard'] ? self::number($wallet['openFeeUsdt'] ?? null, true) : '0';
+        // 本金和充值费率各有 6 位小数。保留乘积的 12 位，换算本站币种后再分别舍入到分。
+        $total = bcadd(bcadd($usd, bcmul($usd, $rate, 12), 12), bcadd($fee, $opening, 6), 12);
         $cost = SharedCurrency::amount($total, $factor);
-        $base = SharedCurrency::amount(bcmul($total, '1.20', 6), $factor);
-        return $account + [
-            'target' => $target, 'path' => $path, 'cost' => $cost, 'base' => $base,
-            'currency' => Currency::code(), 'localAmount' => $amount, 'localCurrency' => $currency,
+        $base = SharedCurrency::amount(bcmul($total, '1.20', 14), $factor);
+        return [
+            'cost' => $cost, 'base' => $base, 'currency' => Currency::code(),
             'principal' => $usd, 'serviceFee' => $fee, 'openingFee' => $opening, 'rechargeRate' => $rate, 'factor' => $factor,
         ];
     }

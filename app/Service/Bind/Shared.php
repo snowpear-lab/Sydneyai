@@ -941,7 +941,7 @@ class Shared implements \App\Service\Shared
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
             if (MapleUpgrade::isProduct($commodity)) {
-                return $num === 1 && (int)$commodity->status === 1;
+                return $num === 1 && MapleUpgrade::available($commodity);
             }
             $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
             return $num >= $item['minimum'] && $num <= $item['stock'];
@@ -973,7 +973,7 @@ class Shared implements \App\Service\Shared
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
             if (str_starts_with((string)$commodity->shared_code, MapleUpgrade::PREFIX)) {
-                throw new JSONException('会员升级仅支持按账号报价付款后提交');
+                throw new JSONException(MapleUpgrade::UNAVAILABLE);
             }
             if (str_starts_with((string)$commodity->shared_code, 'cdk:')) {
                 throw new JSONException('自助兑换卡密只允许在付款确认后生成');
@@ -1460,7 +1460,7 @@ class Shared implements \App\Service\Shared
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
             if (MapleUpgrade::isProduct($commodity)) {
-                $stock = (int)((int)$commodity->status === 1);
+                $stock = (int)MapleUpgrade::available($commodity);
                 return ['stock' => $stock, 'count' => $stock, 'minimum' => 1, 'maximum' => 1];
             }
             $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
@@ -1527,7 +1527,7 @@ class Shared implements \App\Service\Shared
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
             if (MapleUpgrade::isProduct($commodity)) {
-                return (int)$commodity->status === 1 ? '1' : '0';
+                return MapleUpgrade::available($commodity) ? '1' : '0';
             }
             return (string)$this->mapleProduct($shared, $code)['stock'];
         }

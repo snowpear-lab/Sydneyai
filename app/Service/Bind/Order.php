@@ -730,7 +730,7 @@ class Order implements \App\Service\Order
         $widget = [];
 
         $upgrade = null;
-        if ($commodity->maple_upgrade && !MapleUpgrade::isProduct($commodity)) {
+        if (MapleUpgrade::marked($commodity) && !MapleUpgrade::isProduct($commodity)) {
             throw new JSONException('会员升级商品的卡台配置不可用');
         }
         if (MapleUpgrade::isProduct($commodity)) {
@@ -976,8 +976,7 @@ class Order implements \App\Service\Order
             \App\Util\Schema::ensureOrderInvoice();
         }
         DB::connection()->getPdo()->exec("set session transaction isolation level serializable");
-        $upgradeCache = null;
-        $checkout = function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource, $upgrade, $expectedPayable, &$upgradeCache) {
+        $checkout = function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource, $upgrade, $expectedPayable) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
 
             if ((int)$lockedCommodity->status !== 1) {
@@ -1085,7 +1084,7 @@ class Order implements \App\Service\Order
                 if (bccomp($payable, $expectedPayable, 2) !== 0) {
                     throw new JSONException('支付方式或实付金额已变化，请重新确认');
                 }
-                $upgradeCache = MapleUpgradeQuote::bind($upgrade, $lockedCommodity, $order, $payable);
+                MapleUpgradeQuote::bind($upgrade, $lockedCommodity, $order, $payable);
             }
 
             $url = "";
@@ -1198,21 +1197,12 @@ class Order implements \App\Service\Order
                 $notice,
             ];
         };
-        try {
-            [$result, $notice] = Db::transaction($checkout);
-        } catch (\Throwable $error) {
-            if ($upgradeCache !== null) {
-                MapleUpgradeQuote::forget($upgradeCache);
-            }
-            throw $error;
-        }
+        [$result, $notice] = Db::transaction($checkout);
         if ($upgrade !== null) {
-            \Kernel\Util\Session::remove('maple_quote_' . $commodity->id);
+            MapleUpgradeQuote::forget($commodity);
         }
-        if ($notice && ($notice[0]->maple_cdk_target || $notice[0]->maple_upgrade_target)) {
-            $notice = $notice[0]->maple_cdk_target
-                ? $this->finishMapleDelivery($notice)
-                : $this->finishMapleUpgradeDelivery($notice);
+        if ($notice && $notice[0]->maple_cdk_target) {
+            $notice = $this->finishMapleDelivery($notice);
             $result['delivery_pending'] = (int)$notice[0]->delivery_status === 0;
             $result['secret'] = (string)$notice[0]->secret;
         }
@@ -1365,35 +1355,6 @@ class Order implements \App\Service\Order
         return [$order, false];
     }
 
-    /** 付款后提交升级任务，只有上游明确成功才算已交付。 */
-    private function finishMapleUpgradeDelivery(array $notice): array
-    {
-        [$order, $held] = $notice;
-        if ($held || !$order->maple_upgrade_target || $order->shared_error !== MapleUpgrade::PENDING) {
-            return $notice;
-        }
-        try {
-            $order = MapleUpgrade::submitForOrder($order);
-        } catch (\Throwable $error) {
-            $reason = $error instanceof JSONException ? self::sharedFailureReason($error) : '升级结果未确认，请核对 MaplePass 任务记录';
-            $uncertain = DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->exists();
-            $failure = $uncertain ? MapleUpgrade::RUNNING : mb_substr('MaplePass upgrade: ' . $reason, 0, 255);
-            $message = $uncertain ? MapleUpgrade::WAITING : self::SHARED_HOLD_SECRET;
-            try {
-                \App\Model\Order::query()->whereKey($order->id)->where('status', 1)
-                    ->where('refund_status', \App\Model\Order::REFUND_NONE)->where('delivery_status', 0)
-                    ->where('shared_error', MapleUpgrade::PENDING)->update([
-                        'shared_error' => $failure,
-                        'secret' => $message,
-                    ]);
-                $order->refresh();
-            } catch (\Throwable) {
-                $order->secret = self::SHARED_HOLD_SECRET;
-            }
-        }
-        return [$order, false];
-    }
-
     public function orderSuccess(\App\Model\Order $order, ?bool &$deliveryHeld = null): string
     {
         $commodity = $order->commodity;
@@ -1407,10 +1368,23 @@ class Order implements \App\Service\Order
         //也就是手动发货商品在付款到发货之间的既有形态。
         $risk = new \App\Entity\RiskContext('delivery');
         hook(Hook::USER_API_ORDER_DELIVERY_BEGIN, $risk, $order, $commodity);
-        $deliveryHeld = $risk->held();
+        // 即使收款前已切换货源，旧升级回调也必须入账并挂起，不能发码、分账或代扣。
+        $upgradeHeld = $order->maple_upgrade_target || (!$order->maple_cdk_target && $commodity && MapleUpgrade::marked($commodity));
+        $deliveryHeld = $risk->held() || $upgradeHeld;
         if ($deliveryHeld) {
             $order->delivery_status = 0;
             $order->secret = $risk->message("订单正在人工审核中，通过后会立即发货，请耐心等待。");
+            if ($upgradeHeld) {
+                $order->secret = '升级未提交，已记录付款。请联系商家核对退款。';
+                $order->shared_error = '会员升级未提交，请核对订单并处理退款';
+                if ($order->maple_upgrade_target && DB::schema()->hasTable('maple_upgrade_quote')) {
+                    try {
+                        MapleUpgradeQuote::forOrder($order);
+                    } catch (JSONException $e) {
+                        $order->shared_error = self::sharedFailureReason($e);
+                    }
+                }
+            }
             $order->save();
             //告诉订阅方「这次是发货被挂起」：审核放行时会重跑本方法、同一笔订单再触发一次。
             //通知类照常发「已付款」；向上游下单 / 交付类插件这次要跳过，否则审核没过就把货交出去、放行后再重复下单（#976）。
@@ -1436,18 +1410,6 @@ class Order implements \App\Service\Order
                 MapleCdk::assertTarget($order, $commodity);
                 $order->shared_error = MapleCdk::PENDING;
                 $order->secret = '已付款，正在生成兑换码，请稍后刷新订单。';
-            } catch (JSONException $e) {
-                $order->shared_error = self::sharedFailureReason($e);
-                $order->secret = self::SHARED_HOLD_SECRET;
-            }
-        } elseif ($order->maple_upgrade_target || MapleUpgrade::isProduct($commodity)) {
-            $order->delivery_status = 0;
-            try {
-                if ($order->maple_upgrade_target !== MapleUpgrade::target($commodity, (int)$order->card_num)) {
-                    throw new JSONException('升级店铺、套餐或数量与原订单不符');
-                }
-                $order->shared_error = MapleUpgrade::PENDING;
-                $order->secret = '已付款，正在提交会员升级任务，请稍后刷新订单。';
             } catch (JSONException $e) {
                 $order->shared_error = self::sharedFailureReason($e);
                 $order->secret = self::SHARED_HOLD_SECRET;
@@ -1805,9 +1767,7 @@ class Order implements \App\Service\Order
             //钱已经到账：向上游下单出什么错都不能让这笔付款回滚成「未支付」（#1172）
             return $this->payWithNotice($order, self::SHARED_FAIL_HOLD_ALL);
         });
-        $notice = $notice[0]->maple_upgrade_target
-            ? $this->finishMapleUpgradeDelivery($notice)
-            : $this->finishMapleDelivery($notice);
+        $notice = $this->finishMapleDelivery($notice);
         FeishuOrder::notifyAfterPayment($notice);
         return $callback['success'];
     }

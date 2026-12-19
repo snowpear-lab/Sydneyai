@@ -65,7 +65,7 @@ class Index extends User
 
         $invoiceCommodity = \App\Model\Commodity::with(['shared'])->find((int)$_GET['mid']);
         $item['invoice_supported'] = $invoiceCommodity && \App\Util\DujiaoInvoice::supported($invoiceCommodity);
-        if ($invoiceCommodity && \App\Service\MapleUpgrade::isProduct($invoiceCommodity)) {
+        if ($invoiceCommodity && \App\Service\MapleUpgrade::marked($invoiceCommodity)) {
             $item['maple_upgrade'] = true;
             $item['minimum'] = $item['maximum'] = 1;
             $item['widget'] = [];

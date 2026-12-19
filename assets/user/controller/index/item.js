@@ -1,6 +1,8 @@
 !function () {
     if (typeof window.__itemStockDestroy === 'function') window.__itemStockDestroy();
     const _item = getVar("_var_item");
+    // 兼容页面缓存。升级暂停期间不请求价格、库存或支付方式。
+    if (_item?.maple_upgrade) return;
     let stockRequestSeq = 0;
     let stockPageActive = true;
 
@@ -11,123 +13,6 @@
     //抢购结束后付款区被收起，切换SKU重新查库存时不能把它又打开
     let _seckillEnded = false;
     const $vstack = $(`.vstack`), $cashPay = $(`.cash-pay`);
-    const upgrade = _item?.maple_upgrade === true;
-    let quote = null, quoteConfirmed = false, quoteSequence = 0, quoteExpiry = 0;
-    let upgradePolling, upgradeTimer, upgradeRequest;
-    const planNames = {go: 'Go', plus: 'Plus', pro5x: 'Pro 5x', pro20x: 'Pro 20x', promax: 'Pro Max'};
-
-    function _QuoteValid() {
-        return quote && Date.now() < quoteExpiry && $('#maple-agree').prop('checked') && quote.target === $('#maple-target').val();
-    }
-
-    function _ResetQuote(resetAccount = true) {
-        ++quoteSequence;
-        upgradeRequest?.abort();
-        clearTimeout(upgradePolling);
-        upgradePolling = null;
-        clearTimeout(upgradeTimer);
-        quote = null;
-        quoteConfirmed = _available = false;
-        _price = 0;
-        $('.abacus .price, .item-checkout__price').text(i18n('按账号报价'));
-        $('.item-checkout__next').prop('disabled', true);
-        $cashPay.hide();
-        $('#maple-status').text('').removeAttr('data-state');
-        $('#maple-price, #maple-check, #maple-target').prop('disabled', false);
-        if (resetAccount) {
-            $('#maple-account').text('');
-            $('#maple-target').empty();
-            $('.maple-quote__row').prop('hidden', true);
-        }
-        if ($('.item-page').hasClass('is-checkout')) $('.item-checkout__back').trigger('click');
-        _PaintPayLimits();
-    }
-
-    function _UpgradeQuote() {
-        if (!upgrade) return;
-        const input = document.getElementById('maple-session');
-        const agree = document.getElementById('maple-agree');
-        const target = document.getElementById('maple-target');
-        const $status = $('#maple-status');
-        let token;
-        const countryName = code => {
-            try { return new Intl.DisplayNames(['zh-CN'], {type: 'region'}).of(code) + ' (' + code + ')'; }
-            catch (_) { return code; }
-        };
-        const error = text => $status.attr('data-state', 'error').text(text);
-        const request = async (params, seq) => {
-            upgradePolling = null;
-            const controller = upgradeRequest = new AbortController();
-            $('#maple-check, #maple-price, #maple-target').prop('disabled', true);
-            try {
-                const response = await fetch('/user/api/maple/upgradeQuote', {
-                    method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
-                    headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
-                    body: new URLSearchParams({item_id: String(_item.id), ...params})
-                });
-                const result = await response.json();
-                if (seq !== quoteSequence || !stockPageActive) return;
-                if (!response.ok || result.code !== 200) {
-                    error(result.msg || i18n('查询失败，请重新检测账号'));
-                    return;
-                }
-                const data = result.data;
-                token = data.token;
-                if (data.status === 'checking' || data.status === 'quoting') {
-                    $status.text(i18n(data.status === 'checking' ? '正在检测账号和账单地区…' : '正在查询升级价格…'));
-                    upgradePolling = setTimeout(() => request({maple_quote_token: token}, seq), 2000);
-                    return;
-                }
-                if (data.status === 'select') {
-                    input.value = '';
-                    input.placeholder = i18n('已检测账号，粘贴新会话可更换账号');
-                    $('#maple-account').text(countryName(data.country) + ' · ' + i18n('当前套餐') + ' ' + planNames[data.source]);
-                    target.replaceChildren(...data.targets.map(key => new Option(planNames[key], key)));
-                    $('.maple-quote__row').prop('hidden', false);
-                    $status.text('');
-                    target.focus();
-                } else if (data.status === 'ready' && data.target === target.value && +data.amount > 0 && data.remaining > 0) {
-                    quote = data;
-                    quoteExpiry = Date.now() + data.remaining * 1000;
-                    _price = data.amount;
-                    _available = true;
-                    $('.abacus .price, .item-checkout__price').text(_money(_price));
-                    $('.item-checkout__next').prop('disabled', false);
-                    const until = new Date(quoteExpiry).toLocaleTimeString('zh-CN', {hour12: false});
-                    $status.text(i18n('升级至') + ' ' + planNames[quote.target] + ' · ' + _money(_price) + ' · ' + i18n('报价有效至') + ' ' + until);
-                    _PaintPayLimits();
-                } else {
-                    throw new Error();
-                }
-                upgradeTimer = setTimeout(() => {
-                    _ResetQuote();
-                    error(i18n('报价或授权已过期，请重新检测账号'));
-                }, data.remaining * 1000);
-            } catch (err) {
-                if (seq === quoteSequence && err.name !== 'AbortError') error(i18n('查询失败，请稍后重试'));
-            } finally {
-                if (seq === quoteSequence && !upgradePolling) $('#maple-check, #maple-price, #maple-target').prop('disabled', false);
-            }
-        };
-        input.addEventListener('input', () => _ResetQuote());
-        agree.addEventListener('change', () => _ResetQuote());
-        target.addEventListener('change', () => _ResetQuote(false));
-        $('#maple-check').on('click', () => {
-            const session = input.value.trim();
-            if (!session) { error(i18n('请先填写本人授权会话')); input.focus(); return; }
-            if (!agree.checked) { error(i18n('请先确认账号授权')); agree.focus(); return; }
-            _ResetQuote();
-            $status.text(i18n('正在检测账号和账单地区…'));
-            request({secret_payload: session, authorized: '1'}, quoteSequence);
-        });
-        $('#maple-price').on('click', () => {
-            if (!token || !target.value || !agree.checked) return;
-            _ResetQuote(false);
-            $status.text(i18n('正在查询升级价格…'));
-            request({maple_quote_token: token, targetPlan: target.value}, quoteSequence);
-        });
-        _ResetQuote();
-    }
     //单笔限额(#1129)：只登记有限额的支付方式；询价进行中(_pricing)不拦，交给服务端判断
     const _payLimits = {};
     const _payFees = {};
@@ -160,6 +45,10 @@
 
     function _getPostData() {
         let post = util.arrayToObject($vstack.serializeArray());
+        // 旧控件定义可能暂留在浏览器缓存中，不能随普通商品请求上传。
+        for (const name of Object.keys(post)) {
+            if (/^auth[_-]?session(?:[_-]?json)?$/i.test(name)) delete post[name];
+        }
         post["item_id"] = _item.id;
 
         if (!util.isEmptyOrNotJson(_item?.config?.category)) {
@@ -182,7 +71,7 @@
     function _publicPostData(includeInvoiceType = false) {
         const post = _getPostData();
         Object.keys(post).forEach(key => {
-            if (key === 'password' || key === 'authSessionJson' || (key.startsWith('dj_invoice_') && (!includeInvoiceType || key !== 'dj_invoice_type'))) {
+            if (key === 'password' || (key.startsWith('dj_invoice_') && (!includeInvoiceType || key !== 'dj_invoice_type'))) {
                 delete post[key];
             }
         });
@@ -207,7 +96,6 @@
 
     //算盘
     function _Abacus(error = null) {
-        if (upgrade) return;
         //商品默认价格
         const $price = $(`.abacus .price`);
         //远程加载价格
@@ -382,7 +270,6 @@
     }
 
     function _GetStock() {
-        if (upgrade) return;
         const $itemStock = $(`.item-stock`);
         const seq = ++stockRequestSeq;
         util.post({
@@ -422,10 +309,6 @@
         if (!$checkout.length) return;
         $vstack.on('submit', event => event.preventDefault());
         $('.item-checkout__next').on('click', function () {
-            if (upgrade && !_QuoteValid()) {
-                message.error(i18n('请先查询有效的升级报价'));
-                return;
-            }
             if (!_validateRequiredWidgets()) return;
             const invalid = $vstack.find('input, select, textarea').not($checkout.find('input, select, textarea'))
                 .filter(function () { return this.willValidate && !this.checkValidity(); }).get(0);
@@ -437,11 +320,6 @@
             const selections = $('.switch-race.is-primary, .switch-sku.is-primary').map(function () {
                 return $(this).clone().children().remove().end().text().trim();
             }).get();
-            if (upgrade) {
-                quoteConfirmed = true;
-                $cashPay.show();
-                selections.push(quote.country + ' · ' + planNames[quote.source] + ' → ' + planNames[quote.target]);
-            }
             $('.item-checkout__sku').text(selections.join(' / '));
             $('.item-checkout__price').text(_available ? _money(_price) : i18n('正在计算'));
             $checkout.prop('hidden', false);
@@ -450,7 +328,6 @@
             $('.item-checkout__back').trigger('focus');
         });
         $('.item-checkout__back').on('click', function () {
-            quoteConfirmed = false;
             $checkout.prop('hidden', true);
             $('.item-page').removeClass('is-checkout');
             $('.item-checkout__next').trigger('focus');
@@ -493,13 +370,6 @@
 
     const _money = v => format.currencySymbol() + format.amountRemoveTrailingZeros(v);
     const _fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => vars.hasOwnProperty(k) ? vars[k] : m);
-
-    function _UpgradePayable(fee) {
-        const base = Number(_price);
-        const cost = !fee || fee.system ? 0 : fee.percent
-            ? Math.trunc(Math.round(base * fee.cost * 1e6) / 1e4) / 100 : fee.cost;
-        return (Math.round((base + cost) * 100) / 100).toFixed(2);
-    }
 
     function _PayFeeHint(fee) {
         if (!fee || fee.system || fee.cost <= 0) {
@@ -562,9 +432,7 @@
                 .attr("aria-disabled", breach ? "true" : null)
                 .attr("title", breach ? _PayReason(limit, breach) : null)
                 .find(".acg-pay-limit").text(limit ? _PayHint(limit, breach) : "");
-            const fee = _payFees[$(this).attr("data-id")];
-            $(this).find(".acg-pay-fee").text(upgrade && _available
-                ? i18n('实付') + ' ' + _money(_UpgradePayable(fee)) + ' · ' + _PayFeeHint(fee) : _PayFeeHint(fee));
+            $(this).find(".acg-pay-fee").text(_PayFeeHint(_payFees[$(this).attr("data-id")]));
         });
     }
 
@@ -599,10 +467,6 @@
         });
 
         $(document).off('click.itemPayment').on('click.itemPayment', '.pay-list .pay', function () {
-            if (upgrade && (!quoteConfirmed || !_QuoteValid())) {
-                message.error(i18n('升级报价失效，请重新查询并确认'));
-                return;
-            }
             if (!_validateRequiredWidgets()) return;
             const invalid = $('.item-checkout').find('input, select, textarea')
                 .filter(function () { return this.willValidate && !this.checkValidity(); }).get(0);
@@ -624,13 +488,6 @@
 
             let post = _getPostData();
             post["pay_id"] = $(this).data("id");
-            if (upgrade) {
-                Object.assign(post, {
-                    maple_quote_token: quote.token, maple_confirmed: '1', maple_expected: quote.amount,
-                    maple_target: quote.target, maple_country: quote.country,
-                    maple_payable: _UpgradePayable(_payFees[String(post.pay_id)])
-                });
-            }
             util.post("/user/api/order/trade", post, res => {
                 // 待发货时 secret 是等待提示，优先打开本单的购买记录或查单页。
                 if (res.data.delivery_pending) {
@@ -744,7 +601,6 @@
     _Coupon();//优惠券
     _Invoice();
     _Checkout();
-    _UpgradeQuote();
     //自动询价
     _Abacus();
     //自动更新库存
@@ -754,10 +610,6 @@
     }, 30000);
     function destroyItemStock() {
         stockPageActive = false;
-        ++quoteSequence;
-        upgradeRequest?.abort();
-        clearTimeout(upgradeTimer);
-        clearTimeout(upgradePolling);
         $(document).off('click.itemPayment');
         stockRequestSeq++;
         window.clearInterval(stockTimer);

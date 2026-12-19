@@ -48,7 +48,6 @@ class PurchaseRecord extends User
         });
         //发货留言以下单时的快照为准，老订单（3.5.9 之前）回退到商品当前留言（issue #813）
         foreach ($data['list'] as &$item) {
-            MapleUpgrade::refreshRow($item);
             $item['password_required'] = !empty($item['password']);
             unset($item['password']);
             if ($item['password_required']) {
@@ -67,6 +66,7 @@ class PurchaseRecord extends User
                 }
                 continue;
             }
+            MapleUpgrade::refreshRow($item);
             $resolved = \App\Model\Order::resolveLeaveMessage(
                 $item['leave_message'] ?? null,
                 $item['commodity']['leave_message'] ?? null

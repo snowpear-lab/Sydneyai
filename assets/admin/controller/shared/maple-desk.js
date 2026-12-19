@@ -7,7 +7,7 @@
     const field = name => form.elements.namedItem(name);
     const ctrl = new AbortController();
     const text = (name, value = '') => { get(name).textContent = value; };
-    let account = 0, currency = '', categories = [], plans = [], selected, pending, mode = 'cdk';
+    let account = 0, currency = '', categories = [], plans = [], selected, pending, upgradeWallet = false;
     let busy = false, publishing = false;
 
     async function request(action, payload = {}) {
@@ -99,13 +99,21 @@
             const title = document.createElement('h3');
             title.textContent = plan.name + ' · 会员升级';
             const summary = document.createElement('p');
-            summary.textContent = i18n('按账号账单地区报价，买家选择可升级的套餐。付款后自动开卡并按需充值。');
+            summary.textContent = i18n(upgradeWallet
+                ? '暂未上架。可按补差金额试算售价或保存隐藏草稿。'
+                : '试算和保存升级草稿需要卡台钱包授权。');
+            if (!upgradeWallet) {
+                details.append(title, summary);
+                row.append(details);
+                list.append(row);
+                continue;
+            }
             details.append(title, summary);
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = i18n('上架升级商品');
+            button.textContent = i18n('试算与草稿');
             button.setAttribute('aria-label', button.textContent + ' ' + plan.name);
-            button.addEventListener('click', () => openUpgradeOffer(plan, plan.regions));
+            button.addEventListener('click', openCalculator);
             row.append(details, button);
             list.append(row);
         }
@@ -137,6 +145,7 @@
             text('status', i18n('正在获取卡台套餐和结算地区…'));
             const data = await request('plans', {account});
             plans = data.plans;
+            upgradeWallet = data.upgradeWallet === true;
             currency = data.currency;
             categories = data.categories;
             text('status', i18n('已获取最新套餐。付款后按订单制码，上架不会扣款。'));
@@ -197,11 +206,6 @@
         field('title').value = configured?.name || selected.name + (region ? ' · ' + region.name : '');
         get('quote').hidden = !region;
         get('estimate').hidden = !region?.estimate || !!configured;
-        if (mode === 'upgrade') {
-            field('title').value = 'ChatGPT 会员升级';
-            text('reference', i18n('补差金额、通道费和开卡预留合计后加 20%，按店铺汇率换算。每单升级一个账号。'));
-            return;
-        }
         if (!region) return;
         const lines = [];
         if (region.quote) lines.push(i18n('当地参考价') + ' ' + region.quote);
@@ -210,25 +214,10 @@
         text('reference', lines.join(' · '));
     }
 
-    function setUpgradeFields(show) {
-        get('upgradeTarget').hidden = !show;
-        get('upgradeCap').hidden = !show;
-        field('targetPlan').required = show;
-        field('autoRechargeCapUsd').required = show;
-        for (const name of ['cost', 'price', 'maximum']) {
-            field(name).closest('label').hidden = show;
-            field(name).required = !show;
-        }
-        text('costLabel', i18n('单张完整成本') + ' (' + currency + ')');
-        text('priceLabel', i18n('单张售价') + ' (' + currency + ')');
-    }
-
     function openOffer(plan, regions) {
         if (busy || publishing) return;
         selected = plan;
-        mode = 'cdk';
         form.reset();
-        setUpgradeFields(false);
         text('progress');
         text('problem');
         text('costLabel', i18n('单张完整成本') + ' (' + currency + ')');
@@ -242,25 +231,62 @@
         field('region').focus();
     }
 
-    function openUpgradeOffer(plan, regions) {
-        if (busy || publishing) return;
-        selected = {...plan, regions: [{code: 'AUTO', name: i18n('自动识别账单地区')}, ...regions]};
-        mode = 'upgrade';
-        form.reset();
-        setUpgradeFields(true);
-        text('progress');
-        text('problem');
-        host.querySelector('#desk-product-title').textContent = plan.name + ' · 会员升级';
-        field('targetPlan').replaceChildren(new Option(i18n('买家选择可升级的套餐'), 'AUTO'),
-            ...[['plus','ChatGPT Plus'],['pro5x','ChatGPT Pro 5x'],['pro20x','ChatGPT Pro 20x'],['promax','ChatGPT Pro Max']]
-                .map(([id, name]) => new Option(name, id)));
-        field('region').replaceChildren(...selected.regions.map(r => new Option(r.code === 'AUTO' ? r.name : r.name + ' (' + r.code + ')', r.code)));
-        field('category').replaceChildren(new Option(i18n('请选择分类'), ''), ...categories.map(c => new Option(c.name, c.id)));
-        review(false);
-        chooseRegion();
-        dialog.showModal();
-        field('targetPlan').focus();
+    const upgrade = get('upgrade'), principal = get('principal');
+    function openCalculator() {
+        if (busy || publishing || !upgradeWallet) return;
+        get('calculator').reset();
+        for (const key of ['totals', 'receipt', 'upgradeError']) text(key);
+        upgrade.showModal();
+        principal.focus();
     }
+
+    function displayTotals(data) {
+        const price = document.createElement('strong');
+        price.textContent = i18n('参考售价') + ' ' + data.base + ' ' + data.currency;
+        const cost = document.createElement('p');
+        cost.textContent = i18n('总成本') + ' ' + data.cost + ' ' + data.currency
+            + ' · ' + i18n('汇率') + ' ' + Number(data.factor);
+        const fees = document.createElement('p');
+        fees.textContent = i18n('通道费') + ' ' + data.serviceFee + ' USDT · '
+            + i18n('开卡预留') + ' ' + data.openingFee + ' USDT · '
+            + i18n('充值费率') + ' ' + Number((Number(data.rechargeRate) * 100).toFixed(4)) + '%';
+        get('totals').replaceChildren(price, cost, fees);
+    }
+
+    async function upgradeAction(save) {
+        if (busy || publishing || !upgradeWallet) return;
+        if (!save && !get('calculator').reportValidity()) return;
+        publishing = true;
+        text('upgradeError');
+        text(save ? 'receipt' : 'totals', i18n(save ? '正在保存草稿…' : '正在读取卡台费用…'));
+        principal.readOnly = true;
+        for (const key of ['calculate', 'draft', 'dismiss']) get(key).disabled = true;
+        try {
+            if (save) {
+                const saved = await request('saveUpgradeDraft', {
+                    account, currency, confirm: true, pricing: 'regional_20', autoRechargeCapUsd: '600.00'
+                });
+                text('receipt', i18n(saved.created ? '已保存草稿' : '已有草稿') + ' #' + saved.id + ' · ' + i18n('未上架'));
+            } else {
+                displayTotals(await request('previewUpgrade', {account, principal: principal.value}));
+            }
+        } catch (err) {
+            text(save ? 'receipt' : 'totals');
+            text('upgradeError', err.hint || i18n('未能确认操作结果，请刷新后核对。'));
+        } finally {
+            principal.readOnly = publishing = false;
+            for (const key of ['calculate', 'draft', 'dismiss']) get(key).disabled = false;
+        }
+    }
+
+    get('calculator').addEventListener('submit', event => {
+        event.preventDefault();
+        upgradeAction(false);
+    });
+    principal.addEventListener('input', () => { text('totals'); text('upgradeError'); });
+    get('draft').addEventListener('click', () => upgradeAction(true));
+    get('dismiss').addEventListener('click', () => { if (!publishing) upgrade.close(); });
+    upgrade.addEventListener('cancel', event => { if (publishing) event.preventDefault(); });
 
     field('region').addEventListener('change', chooseRegion);
     for (const name of ['cost', 'price']) field(name).addEventListener('input', () => field('price').setCustomValidity(''));
@@ -282,33 +308,20 @@
             return;
         }
         pending = {
-            action: mode === 'upgrade' ? 'publishUpgrade' : 'publish',
+            action: 'publish',
             account, currency, planId: selected.id, checkoutCountry: region.code,
             category: Number(field('category').value), maximum: Number(field('maximum').value),
             title: field('title').value.trim(), cost: field('cost').value, price: field('price').value, confirm: true
         };
-        if (mode === 'upgrade') {
-            pending.targetPlan = field('targetPlan').value;
-            pending.autoRechargeCapUsd = field('autoRechargeCapUsd').value;
-            pending.pricing = 'regional_20';
-            delete pending.cost;
-            delete pending.price;
-        }
         text('problem');
-        text('summary', (mode === 'upgrade' ? [
-            pending.title + ' · ' + field('category').selectedOptions[0].textContent,
-            field('targetPlan').selectedOptions[0].textContent + ' · ' + region.name,
-            i18n('按升级总成本加价 20%，含通道费和开卡预留。'),
-            i18n('单笔自动充值上限') + ' ' + pending.autoRechargeCapUsd + ' USD',
-            i18n('确认后立即上架，付款后自动提交升级。')
-        ] : [
+        text('summary', [
             i18n('商品') + ' ' + pending.title,
             i18n('发码套餐') + ' ' + selected.name + ' · ' + region.name + ' (' + region.code + ')',
             i18n('分类') + ' ' + field('category').selectedOptions[0].textContent,
             i18n('成本') + ' ' + pending.cost + ' ' + currency + ' · ' + i18n('售价') + ' ' + pending.price + ' ' + currency,
             i18n('单次限购量') + ' ' + pending.maximum,
             i18n('确认后立即上架，游客与会员售价相同。')
-        ]).join('\n'));
+        ].join('\n'));
         review(true);
     });
 
@@ -323,7 +336,7 @@
             dialog.close();
             showPlans();
             text('status', i18n('已上架') + ' #' + product.id + ' ' + pending.title + ' · ' +
-                (mode === 'upgrade' ? i18n('按账号报价') : product.price + ' ' + currency));
+                product.price + ' ' + currency);
             get('status').tabIndex = -1;
             get('status').focus();
             pending = null;
@@ -359,6 +372,7 @@
         ctrl.abort();
         get('key').value = '';
         dialog.close();
+        upgrade.close();
         window.MaplePassPanel?.close();
     });
     load();

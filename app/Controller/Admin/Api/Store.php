@@ -1124,9 +1124,9 @@ class Store extends Manage
             ManageLog::log($this->getManage(), "MaplePass 店铺 {$store->id} 请求 {$action}");
         }
         if ($action === 'recharge' && array_key_exists('amountUsd', $input)) {
-            $input['amountUsd'] = MapleUpgrade::autoRechargeCap($input['amountUsd']);
+            $input['amountUsd'] = MapleUpgrade::manualCardAmount($input['amountUsd']);
         } elseif (in_array($action, ['open', 'batchOpen'], true) && array_key_exists('initialAmount', $input)) {
-            $input['initialAmount'] = MapleUpgrade::autoRechargeCap($input['initialAmount']);
+            $input['initialAmount'] = MapleUpgrade::manualCardAmount($input['initialAmount']);
         }
         try {
             if ($action === 'catalog') {

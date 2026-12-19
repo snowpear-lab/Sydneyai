@@ -63,6 +63,10 @@
     .maple-desk .desk-extras p { margin-bottom: 12px; }
     .maple-desk .desk-quote { display: grid; gap: 8px; justify-items: start; }
     .maple-desk .desk-confirm { white-space: pre-line; }
+    .maple-desk .desk-upgrade { width: min(36rem, calc(100% - 24px)); }
+    .maple-desk .desk-totals:not(:empty) { display: grid; gap: 6px; margin-top: 16px; }
+    .maple-desk .desk-totals strong { font-size: 1.25rem; }
+    .maple-desk .desk-draft { border-top: 1px solid var(--md-on-surface-med); padding-top: 16px; }
     .maple-desk .desk-credentials { margin-block: 20px 0; }
     @media (hover: hover) {
         .maple-desk button:not(:disabled):hover { border-color: var(--md-primary); box-shadow: var(--md-e2); }
@@ -112,6 +116,34 @@
                         <button type="button" data-desk="change">#{t("更新授权")}</button>
                     </div>
                 </div>
+                <dialog class="maple-panel desk-upgrade" data-desk="upgrade" aria-labelledby="desk-upgrade-title">
+                    <div class="mp-body">
+                        <div class="mp-header">
+                            <h2 id="desk-upgrade-title">#{t("会员升级试算")}</h2>
+                            <button type="button" data-desk="dismiss">#{t("关闭")}</button>
+                        </div>
+                        <p>#{t("仅供商家核算。试算会读取卡台费用和店铺汇率，不会查询买家账号或扣款。")}</p>
+                        <form method="post" class="mp-section" data-desk="calculator" autocomplete="off">
+                            <label>#{t("升级补差金额（USD）")}
+                                <input data-desk="principal" inputmode="decimal" type="number" min="0.000001" max="600" step="0.000001"
+                                       required aria-describedby="desk-upgrade-rule">
+                            </label>
+                            <p id="desk-upgrade-rule">#{t("单笔上限 600 美元。补差、通道费、开卡预留和充值手续费合计后加价 20%。")}</p>
+                            <div class="desk-actions">
+                                <button type="submit" class="desk-primary" data-desk="calculate">#{t("试算售价")}</button>
+                            </div>
+                        </form>
+                        <div class="desk-totals" data-desk="totals" role="status" aria-atomic="true"></div>
+                        <div class="mp-section desk-draft">
+                            <p>#{t("商城暂未开放升级。保存后将创建隐藏的「ChatGPT 会员升级」分类和一个未上架商品，重复保存不会新增商品。")}</p>
+                            <div class="desk-actions">
+                                <button type="button" data-desk="draft">#{t("保存升级草稿")}</button>
+                            </div>
+                        </div>
+                        <p class="desk-info" data-desk="receipt" role="status"></p>
+                        <p class="desk-error" data-desk="upgradeError" role="alert"></p>
+                    </div>
+                </dialog>
                 <dialog class="maple-panel" data-desk="dialog" aria-labelledby="desk-product-title">
                     <div class="mp-body">
                         <div class="mp-header">
@@ -120,7 +152,6 @@
                         </div>
                         <form method="post" class="mp-section" data-desk="form" autocomplete="off">
                             <div class="mp-fields">
-                                <label class="mp-wide" data-desk="upgradeTarget" hidden>#{t("升级目标套餐")}<select name="targetPlan"></select></label>
                                 <label>#{t("结算地区")}<select name="region" required></select></label>
                                 <label>#{t("商品分类")}<select name="category" required></select></label>
                                 <div class="mp-wide mp-note desk-quote" data-desk="quote" hidden>
@@ -131,7 +162,6 @@
                                 <label><span data-desk="costLabel"></span><input type="number" name="cost" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
                                 <label><span data-desk="priceLabel"></span><input type="number" name="price" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
                                 <label>#{t("单次限购量")}<input type="number" name="maximum" inputmode="numeric" min="1" max="1000" required value="1"></label>
-                                <label data-desk="upgradeCap" hidden>#{t("自动充值上限（USD）")}<input type="number" name="autoRechargeCapUsd" inputmode="decimal" min="0.01" max="1000" step="0.01" value="600"></label>
                                 <p class="mp-wide">#{t("完整成本要计入订阅费、制码费和其他支出。兑换时由卡台从可用虚拟卡扣取订阅费。")}</p>
                             </div>
                             <div class="desk-actions" data-desk="actions">
@@ -154,5 +184,5 @@
     </div>
 </div>
 #{ready("/assets/admin/controller/shared/maple.js?rev=20261219-desk1")}
-#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261220-regional")}
+#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261220-draft")}
 #{include file="../Footer.html"}

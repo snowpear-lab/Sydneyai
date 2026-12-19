@@ -48,11 +48,19 @@ final class MapleCardRequest
 
     public static function plan(array $input): array
     {
-        $country = $input['checkoutCountry'] ?? '';
+        $id = self::id($input, 'planId');
+        if (strcasecmp($id, MapleUpgrade::PLAN_ID) === 0) {
+            throw new JSONException('会员升级暂未开放，不支持自动发码或直接提交');
+        }
+        return ['planId' => $id, 'checkoutCountry' => self::country($input['checkoutCountry'] ?? null)];
+    }
+
+    public static function country(mixed $country): string
+    {
         if (!is_string($country) || !preg_match('/^[a-zA-Z]{2}$/D', $country)) {
             throw new JSONException('结算国家请填两位国家代码');
         }
-        return ['planId' => self::id($input, 'planId'), 'checkoutCountry' => strtoupper($country)];
+        return strtoupper($country);
     }
 
     private static function session(array $input): array
@@ -76,11 +84,7 @@ final class MapleCardRequest
 
     private static function upgrade(array $input): array
     {
-        $plan = self::plan($input);
-        if (isset($input['targetPlan'])) {
-            $plan += self::quote($input) + ['upgradePath' => self::id($input, 'upgradePath')];
-        }
-        return $plan + self::session($input) + self::payment($input, true) + [
+        return self::plan($input) + self::session($input) + self::payment($input, true) + [
             'clientOrderId' => self::id($input, 'clientOrderId'),
             'cancelAutoRenew' => self::flag($input, 'cancelAutoRenew'),
         ];
