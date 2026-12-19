@@ -7,7 +7,7 @@
     const field = name => form.elements.namedItem(name);
     const ctrl = new AbortController();
     const text = (name, value = '') => { get(name).textContent = value; };
-    let account = 0, currency = '', categories = [], plans = [], selected, pending;
+    let account = 0, currency = '', categories = [], plans = [], selected, pending, mode = 'cdk';
     let busy = false, publishing = false;
 
     async function request(action, payload = {}) {
@@ -52,13 +52,11 @@
         const list = get('list');
         list.replaceChildren();
         const direct = plans.filter(plan => plan.direct);
-        const others = plans.filter(plan => !plan.direct);
-        get('extras').hidden = !others.length;
+        const upgradePlans = plans.filter(plan => !plan.direct && plan.id === 'subscription-upgrade');
+        const others = plans.filter(plan => !plan.direct && plan.id !== 'subscription-upgrade');
+        get('extras').hidden = !upgradePlans.length && !others.length;
         text('other', others.map(plan => plan.name).join('、'));
-        if (!direct.length) {
-            text('status', i18n('当前没有可自动发码的套餐。请检查卡台权限或稍后刷新。'));
-            return;
-        }
+        if (!direct.length) text('status', i18n('当前没有可自动发码的套餐，请查看下方会员升级业务。'));
         for (const plan of direct) {
             const row = document.createElement('article');
             row.className = 'desk-row';
@@ -92,6 +90,23 @@
             } else if (!existing.length) {
                 summary.textContent = i18n(categories.length ? '暂无可用地区，请核对套餐状态后刷新。' : '请先启用一个可见的主站分类。');
             }
+            list.append(row);
+        }
+        for (const plan of upgradePlans) {
+            const row = document.createElement('article');
+            row.className = 'desk-row';
+            const details = document.createElement('div');
+            const title = document.createElement('h3');
+            title.textContent = plan.name + ' · 会员升级';
+            const summary = document.createElement('p');
+            summary.textContent = i18n('升级商品需要客户提供已授权的 MaplePass 会话，付款后由卡台自动开卡并充值。');
+            details.append(title, summary);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = i18n('上架升级商品');
+            button.setAttribute('aria-label', button.textContent + ' ' + plan.name);
+            button.addEventListener('click', () => openUpgradeOffer(plan, plan.regions));
+            row.append(details, button);
             list.append(row);
         }
         if (!categories.length) {
@@ -185,15 +200,26 @@
         if (!region) return;
         const lines = [];
         if (region.quote) lines.push(i18n('当地参考价') + ' ' + region.quote);
-        if (region.estimate && !configured) lines.push(i18n('含制码费的参考成本') + ' ' + Number(region.estimate).toFixed(2) + ' ' + currency);
+        if (region.estimate && !configured) lines.push(i18n(mode === 'upgrade' ? '上游参考成本' : '含制码费的参考成本') + ' ' + Number(region.estimate).toFixed(2) + ' ' + currency);
         lines.push(i18n(configured ? '沿用已有套餐的完整成本和限购量。' : '实际扣款以兑换时为准，请核对完整成本。'));
         text('reference', lines.join(' · '));
+    }
+
+    function setUpgradeFields(show) {
+        get('upgradeTarget').hidden = !show;
+        get('upgradeCap').hidden = !show;
+        field('targetPlan').required = show;
+        field('autoRechargeCapUsd').required = show;
+        text('costLabel', i18n(show ? '预留完整成本' : '单张完整成本') + ' (' + currency + ')');
+        text('priceLabel', i18n('单张售价') + ' (' + currency + ')');
     }
 
     function openOffer(plan, regions) {
         if (busy || publishing) return;
         selected = plan;
+        mode = 'cdk';
         form.reset();
+        setUpgradeFields(false);
         text('progress');
         text('problem');
         text('costLabel', i18n('单张完整成本') + ' (' + currency + ')');
@@ -205,6 +231,26 @@
         chooseRegion();
         dialog.showModal();
         field('region').focus();
+    }
+
+    function openUpgradeOffer(plan, regions) {
+        if (busy || publishing) return;
+        selected = plan;
+        mode = 'upgrade';
+        form.reset();
+        setUpgradeFields(true);
+        text('progress');
+        text('problem');
+        host.querySelector('#desk-product-title').textContent = plan.name + ' · 会员升级';
+        field('targetPlan').replaceChildren(new Option(i18n('请选择目标套餐'), ''),
+            ...[['plus','ChatGPT Plus'],['pro5x','ChatGPT Pro 5x'],['pro20x','ChatGPT Pro 20x'],['promax','ChatGPT Pro Max']]
+                .map(([id, name]) => new Option(name, id)));
+        field('region').replaceChildren(new Option(i18n('请选择地区'), ''), ...regions.map(r => new Option(r.name + ' (' + r.code + ')', r.code)));
+        field('category').replaceChildren(new Option(i18n('请选择分类'), ''), ...categories.map(c => new Option(c.name, c.id)));
+        review(false);
+        chooseRegion();
+        dialog.showModal();
+        field('targetPlan').focus();
     }
 
     field('region').addEventListener('change', chooseRegion);
@@ -227,10 +273,15 @@
             return;
         }
         pending = {
+            action: mode === 'upgrade' ? 'publishUpgrade' : 'publish',
             account, currency, planId: selected.id, checkoutCountry: region.code,
             category: Number(field('category').value), maximum: Number(field('maximum').value),
             title: field('title').value.trim(), cost: field('cost').value, price: field('price').value, confirm: true
         };
+        if (mode === 'upgrade') {
+            pending.targetPlan = field('targetPlan').value;
+            pending.autoRechargeCapUsd = field('autoRechargeCapUsd').value;
+        }
         text('problem');
         text('summary', [
             i18n('商品') + ' ' + pending.title,
@@ -249,7 +300,7 @@
         get('back').disabled = get('close').disabled = get('publish').disabled = true;
         text('progress', i18n('正在复核套餐并上架…'));
         try {
-            const product = await request('publish', pending);
+            const product = await request(pending.action, pending);
             currentRegion().product = product;
             dialog.close();
             showPlans();

@@ -107,6 +107,9 @@ final class MapleCardRequest
         if ($upgrade) {
             $fields['autoOpenCard'] = self::flag($input, 'autoOpenCard');
             $fields['autoRechargeCard'] = self::flag($input, 'autoRechargeCard');
+            if (array_key_exists('autoRechargeCapUsd', $input)) {
+                $fields['autoRechargeCapUsd'] = self::amount($input['autoRechargeCapUsd']);
+            }
         }
         if (($input['cardId'] ?? '') !== '' || empty($fields['autoOpenCard'])) {
             $id = self::id($input, 'cardId');

@@ -6,6 +6,7 @@ namespace App\Service\Bind;
 use App\Model\Commodity;
 use App\Model\PriceTemplate;
 use App\Service\MapleCdk;
+use App\Service\MapleUpgrade;
 use App\Service\MaplePass;
 use App\Util\Http;
 use App\Util\Ini;
@@ -1248,6 +1249,9 @@ class Shared implements \App\Service\Shared
         $reason = trim((string)$order->shared_error);
         if ($order->maple_cdk_target || MapleCdk::isProduct($commodity)) {
             return MapleCdk::delivery($order, $commodity);
+        }
+        if ($order->maple_upgrade_target || MapleUpgrade::isProduct($commodity)) {
+            throw new JSONException('会员升级任务已提交或结果未确认，请先在 MaplePass 卡台查询任务，勿重复提交');
         }
         if ((int)$shared->type === self::TYPE_MAPLE_PASS || str_starts_with($reason, 'maple_order_id:')) {
             if ((int)$shared->type !== self::TYPE_MAPLE_PASS

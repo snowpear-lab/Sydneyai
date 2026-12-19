@@ -41,6 +41,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $request_no
  * @property string|null $shared_error 向上游下单失败的原因，非空=已付款等待重新取货（#1172）
  * @property string|null $maple_cdk_target 付款前绑定的制码店铺、套餐和数量
+ * @property string|null $maple_upgrade_target 付款前绑定的升级店铺、套餐和数量
  * @property string|null $supply_source 订单货源快照，仅用于内部查询
  * @property array $sku
  * @property int $refund_status 0=未退款，1=已退款到会员余额（#1145）
@@ -49,7 +50,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  */
 class Order extends Model
 {
-    protected $hidden = ['invoice_info', 'maple_cdk_target', 'supply_source'];
+    protected $hidden = ['invoice_info', 'maple_cdk_target', 'maple_upgrade_target', 'supply_source'];
 
     /**
      * @var string

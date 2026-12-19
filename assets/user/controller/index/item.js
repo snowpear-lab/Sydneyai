@@ -11,6 +11,50 @@
     //抢购结束后付款区被收起，切换SKU重新查库存时不能把它又打开
     let _seckillEnded = false;
     const $vstack = $(`.vstack`), $cashPay = $(`.cash-pay`);
+    // MaplePass 会员升级商品：先用客户授权会话查询上游实时金额，再进入付款。
+    (function setupMapleUpgradeQuote() {
+        let config = _item?.maple_upgrade;
+        if (typeof config === 'string') {
+            try { config = JSON.parse(config); } catch (_) { config = null; }
+        }
+        if (!config || !config.targetPlan) return;
+        const input = $vstack.find('[name="authSessionJson"]')[0];
+        if (!input) return;
+        const wrap = input.closest('div');
+        if (!wrap) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline-primary mt-2 maple-upgrade-quote';
+        button.textContent = i18n('查询升级所需价格');
+        const status = document.createElement('div');
+        status.className = 'form-text maple-upgrade-quote-status';
+        status.setAttribute('aria-live', 'polite');
+        wrap.append(button, status);
+        button.addEventListener('click', async () => {
+            const session = input.value.trim();
+            if (!session) {
+                status.textContent = i18n('请先粘贴已授权的 authSessionJson');
+                input.focus();
+                return;
+            }
+            button.disabled = true;
+            status.textContent = i18n('正在查询 MaplePass 实时升级价格…');
+            try {
+                const response = await fetch('/user/api/maple/upgradeQuote', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                    body: new URLSearchParams({item_id: String(_item.id), targetPlan: config.targetPlan, authSessionJson: session})
+                });
+                const result = await response.json();
+                if (!response.ok || result.code !== 200) throw new Error(result.msg || i18n('查询失败'));
+                status.textContent = i18n('上游实时升级价格') + '：' + JSON.stringify(result.data);
+            } catch (error) {
+                status.textContent = error.message || i18n('查询失败，请核对授权会话后重试');
+            } finally {
+                button.disabled = false;
+            }
+        });
+    })();
     //单笔限额(#1129)：只登记有限额的支付方式；询价进行中(_pricing)不拦，交给服务端判断
     const _payLimits = {};
     const _payFees = {};

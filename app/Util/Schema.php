@@ -627,6 +627,36 @@ final class Schema
         });
     }
 
+    /** 会员升级商品保存卡台升级参数。 */
+    public static function ensureMapleUpgrade(): void
+    {
+        if (Manager::connection()->transactionLevel() !== 0) {
+            throw new \Kernel\Exception\JSONException('请在交易外初始化 MaplePass 升级商品');
+        }
+        self::ensureColumn('commodity', 'maple_upgrade', static function (Blueprint $table): void {
+            $table->text('maple_upgrade')->nullable()->comment('MaplePass 会员升级商品参数');
+        });
+        self::ensureColumn('order', 'maple_upgrade_target', static function (Blueprint $table): void {
+            $table->string('maple_upgrade_target', 96)->nullable()->comment('付款前绑定的升级店铺、套餐和数量');
+        });
+        $schema = Manager::schema();
+        if (!$schema->hasColumn('commodity', 'maple_upgrade') || !$schema->hasColumn('order', 'maple_upgrade_target')) {
+            throw new \Kernel\Exception\JSONException('MaplePass 升级商品字段初始化失败，请检查数据库权限');
+        }
+        if (!Manager::schema()->hasTable('maple_upgrade_issue')) {
+            Manager::schema()->create('maple_upgrade_issue', static function (Blueprint $table): void {
+                $table->engine = 'InnoDB';
+                $table->charset = 'utf8mb4';
+                $table->string('reference', 80)->primary();
+                $table->unsignedInteger('shared_id');
+                $table->string('product', 64);
+                $table->string('task_id', 128)->nullable();
+                $table->longText('result')->nullable();
+                $table->dateTime('created_at');
+            });
+        }
+    }
+
     /** 支付接口单笔限额：含手续费的实付金额超出范围时拒绝下单/充值（#1129，3.8.6） */
     public static function ensurePayAmountLimit(): void
     {

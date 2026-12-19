@@ -22,6 +22,7 @@ use App\Model\UserGroup;
 use App\Service\Email;
 use App\Service\FeishuOrder;
 use App\Service\MapleCdk;
+use App\Service\MapleUpgrade;
 use App\Service\Shared;
 use App\Util\CardFile\Link;
 use App\Util\Client;
@@ -946,6 +947,9 @@ class Order implements \App\Service\Order
         if (MapleCdk::isProduct($commodity)) {
             \App\Util\Schema::ensureMapleCdk();
         }
+        if (MapleUpgrade::isProduct($commodity)) {
+            \App\Util\Schema::ensureMapleUpgrade();
+        }
         if ($invoice !== null) {
             \App\Util\Schema::ensureOrderInvoice();
         }
@@ -1009,6 +1013,9 @@ class Order implements \App\Service\Order
             }
             if (MapleCdk::isProduct($lockedCommodity)) {
                 $order->maple_cdk_target = MapleCdk::target($lockedCommodity, $num);
+            }
+            if (MapleUpgrade::isProduct($lockedCommodity)) {
+                $order->maple_upgrade_target = MapleUpgrade::target($lockedCommodity, $num);
             }
             $order->user_id = (int)$lockedCommodity->owner;
             $order->rent = $rent;
@@ -1161,8 +1168,10 @@ class Order implements \App\Service\Order
             ];
         });
         [$result, $notice] = $result;
-        if ($notice && $notice[0]->maple_cdk_target) {
-            $notice = $this->finishMapleDelivery($notice);
+        if ($notice && ($notice[0]->maple_cdk_target || $notice[0]->maple_upgrade_target)) {
+            $notice = $notice[0]->maple_cdk_target
+                ? $this->finishMapleDelivery($notice)
+                : $this->finishMapleUpgradeDelivery($notice);
             $result['delivery_pending'] = (int)$notice[0]->delivery_status === 0;
             $result['secret'] = (string)$notice[0]->secret;
         }
@@ -1315,6 +1324,43 @@ class Order implements \App\Service\Order
         return [$order, false];
     }
 
+    /** 付款后提交 MaplePass 升级任务。升级没有 CDK，任务受理后作为已交付并保留任务编号。 */
+    private function finishMapleUpgradeDelivery(array $notice): array
+    {
+        [$order, $held] = $notice;
+        if ($held || !$order->maple_upgrade_target || $order->shared_error !== MapleUpgrade::PENDING) {
+            return $notice;
+        }
+        try {
+            $secret = MapleUpgrade::submitForOrder($order);
+            $order = DB::transaction(function () use ($order, $secret) {
+                $locked = \App\Model\Order::query()->lockForUpdate()->findOrFail($order->id);
+                if ((int)$locked->refund_status !== \App\Model\Order::REFUND_NONE || (int)$locked->status !== 1) {
+                    return $locked;
+                }
+                $locked->secret = $secret;
+                $locked->delivery_status = 1;
+                $locked->shared_error = null;
+                $locked->save();
+                return $locked;
+            });
+        } catch (\Throwable $error) {
+            $reason = $error instanceof JSONException ? self::sharedFailureReason($error) : '升级结果未确认，请核对 MaplePass 任务记录';
+            try {
+                \App\Model\Order::query()->whereKey($order->id)->where('status', 1)
+                    ->where('refund_status', \App\Model\Order::REFUND_NONE)->where('delivery_status', 0)
+                    ->where('shared_error', MapleUpgrade::PENDING)->update([
+                        'shared_error' => mb_substr('MaplePass 升级：' . $reason, 0, 255),
+                        'secret' => self::SHARED_HOLD_SECRET,
+                    ]);
+                $order->refresh();
+            } catch (\Throwable) {
+                $order->secret = self::SHARED_HOLD_SECRET;
+            }
+        }
+        return [$order, false];
+    }
+
     public function orderSuccess(\App\Model\Order $order, ?bool &$deliveryHeld = null): string
     {
         $commodity = $order->commodity;
@@ -1357,6 +1403,18 @@ class Order implements \App\Service\Order
                 MapleCdk::assertTarget($order, $commodity);
                 $order->shared_error = MapleCdk::PENDING;
                 $order->secret = '已付款，正在生成兑换码，请稍后刷新订单。';
+            } catch (JSONException $e) {
+                $order->shared_error = self::sharedFailureReason($e);
+                $order->secret = self::SHARED_HOLD_SECRET;
+            }
+        } elseif ($order->maple_upgrade_target || MapleUpgrade::isProduct($commodity)) {
+            $order->delivery_status = 0;
+            try {
+                if ($order->maple_upgrade_target !== MapleUpgrade::target($commodity, (int)$order->card_num)) {
+                    throw new JSONException('升级店铺、套餐或数量与原订单不符');
+                }
+                $order->shared_error = MapleUpgrade::PENDING;
+                $order->secret = '已付款，正在提交会员升级任务，请稍后刷新订单。';
             } catch (JSONException $e) {
                 $order->shared_error = self::sharedFailureReason($e);
                 $order->secret = self::SHARED_HOLD_SECRET;
@@ -1714,7 +1772,10 @@ class Order implements \App\Service\Order
             //钱已经到账：向上游下单出什么错都不能让这笔付款回滚成「未支付」（#1172）
             return $this->payWithNotice($order, self::SHARED_FAIL_HOLD_ALL);
         });
-        FeishuOrder::notifyAfterPayment($this->finishMapleDelivery($notice));
+        $notice = $notice[0]->maple_upgrade_target
+            ? $this->finishMapleUpgradeDelivery($notice)
+            : $this->finishMapleDelivery($notice);
+        FeishuOrder::notifyAfterPayment($notice);
         return $callback['success'];
     }
 
@@ -1831,8 +1892,8 @@ class Order implements \App\Service\Order
     {
         return DB::transaction(function () use ($race, $widget, $contact, $password, $num, $cardId, $commodity, $userId) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
-            if (MapleCdk::isProduct($lockedCommodity)) {
-                throw new JSONException('自助兑换套餐仅支持付款后发货，不能作为赠品');
+            if (MapleCdk::isProduct($lockedCommodity) || MapleUpgrade::isProduct($lockedCommodity)) {
+                throw new JSONException('MaplePass 自助兑换和会员升级商品仅支持付款后处理，不能作为赠品');
             }
             //赠品送的就是这张卡：订单的种类与规格以卡为准，发货前的规格复核才对得上
             $giftCard = $this->lockDraftCard($lockedCommodity, (int)$cardId);

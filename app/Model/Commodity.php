@@ -34,6 +34,7 @@ use Kernel\Exception\JSONException;
  * @property int $coupon
  * @property int $shared_id
  * @property string $shared_code
+ * @property string|null $maple_upgrade
  * @property float $shared_premium
  * @property int $shared_premium_type
  * @property int $shared_premium_template
