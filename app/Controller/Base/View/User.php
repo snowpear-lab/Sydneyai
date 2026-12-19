@@ -59,7 +59,7 @@ abstract class User extends \App\Controller\Base\User
 
             $data['title'] = lang($title, "tpl");
             $data['app']['version'] = \config("app")['version'];
-            $data['favicon'] = "/favicon.ico";
+            $data['favicon'] = \App\Util\SiteLogo::url();
 
             $cfg = Config::list();
 
@@ -158,6 +158,7 @@ abstract class User extends \App\Controller\Base\User
                 require(BASE_PATH . '/app/View/' . $path);
                 $result = ob_get_contents();
                 ob_end_clean();
+                $result = \App\Util\SiteLogo::replaceReferences($result);
                 if (\App\Util\Csp::enabled()) {
                     $result = \App\Util\Csp::injectNonce($result);
                 }
