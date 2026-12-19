@@ -1,0 +1,156 @@
+#{include file="../Header.html"}
+#{include file="./MaplePanel.html"}
+<style>
+    .maple-desk {
+        width: 100%;
+        min-width: 0;
+        color: var(--md-on-surface);
+        font: 400 1.075rem/1.55 var(--md-font);
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+        container-type: inline-size;
+    }
+    .maple-desk [hidden] { display: none !important; }
+    .maple-desk .desk-sheet {
+        padding: clamp(16px, 3vw, 28px);
+        border-radius: var(--md-radius-lg);
+        background: var(--md-surface);
+        box-shadow: var(--md-e1);
+    }
+    .maple-desk :is(p, h2, h3, label) { margin: 0; color: inherit; }
+    .maple-desk h2 { font-size: 1.45rem; font-weight: 650; line-height: 1.4; }
+    .maple-desk h3 { font-size: 1.16rem; font-weight: 600; line-height: 1.5; }
+    .maple-desk :is(button, input, select) {
+        min-width: 0;
+        min-height: 44px;
+        max-width: 100%;
+        padding: 9px 14px;
+        border: 1px solid var(--md-on-surface-med);
+        border-radius: var(--md-radius);
+        background: var(--md-surface);
+        font: inherit;
+        color: inherit;
+    }
+    .maple-desk button { cursor: pointer; font-weight: 600; }
+    .maple-desk button:disabled { opacity: .65; cursor: default; }
+    .maple-desk .desk-primary {
+        background: var(--md-primary-hover);
+        color: var(--md-on-primary);
+        border-color: transparent;
+    }
+    .maple-desk :is(input, select) { width: 100%; font-size: max(1rem, 16px); }
+    .maple-desk :focus-visible { outline: 3px solid var(--md-primary) !important; outline-offset: 3px; }
+    .maple-desk a { color: inherit; text-decoration: underline; text-underline-offset: .2em; }
+    .maple-desk label { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: inherit; font-weight: 550; }
+    .maple-desk .desk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .maple-desk .desk-header { justify-content: space-between; gap: 16px; }
+    .maple-desk .desk-header > div:first-child { min-width: 0; display: grid; gap: 6px; }
+    .maple-desk :is(.desk-info, .desk-error, .desk-connect, .desk-list, .desk-extras):not(:empty) { margin-top: 20px; }
+    .maple-desk .desk-error:not(:empty) { border-inline-start: 4px solid var(--md-error); padding-inline-start: 12px; }
+    .maple-desk .desk-connect { display: grid; gap: 16px; max-width: 40rem; }
+    .maple-desk .desk-list { display: grid; gap: 12px; }
+    .maple-desk .desk-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 14px;
+        padding: 16px;
+        border-radius: var(--md-radius);
+        background: var(--md-bg);
+    }
+    .maple-desk .desk-row > div { display: grid; gap: 6px; }
+    .maple-desk summary { padding-block: 12px; cursor: pointer; font-weight: 600; }
+    .maple-desk .desk-extras p { margin-bottom: 12px; }
+    .maple-desk .desk-quote { display: grid; gap: 8px; justify-items: start; }
+    .maple-desk .desk-confirm { white-space: pre-line; }
+    .maple-desk .desk-credentials { margin-block: 20px 0; }
+    @media (hover: hover) {
+        .maple-desk button:not(:disabled):hover { border-color: var(--md-primary); box-shadow: var(--md-e2); }
+    }
+    @container (max-width: 540px) {
+        .maple-desk .desk-row { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+        .maple-desk .desk-actions > button { flex: 1 1 auto; }
+    }
+</style>
+<div class="content d-flex flex-column flex-column-fluid">
+    #{include file="../Toolbar.html"}
+    <div class="post d-flex flex-column-fluid">
+        <div id="kt_content_container" class="container-fluid">
+            <section class="maple-desk" id="maple-desk" aria-labelledby="desk-heading" data-admin-mobile-action-placement="inline">
+                <div class="desk-sheet">
+                    <div class="desk-actions desk-header">
+                        <div>
+                            <h2 id="desk-heading">#{t("卡台商品")}</h2>
+                            <p>#{t("选择套餐和结算地区，定价后即可上架。买家付款后会收到 CDK 和兑换链接。")}</p>
+                        </div>
+                        <div class="desk-actions">
+                            <button type="button" data-desk="refresh">#{t("刷新套餐")}</button>
+                            <button type="button" data-desk="tools" hidden>#{t("卡台工具")}</button>
+                        </div>
+                    </div>
+                    <p class="desk-info" data-desk="status" role="status"></p>
+                    <p class="desk-error" data-desk="error" role="alert"></p>
+                    <form method="post" class="desk-connect" data-desk="connect" autocomplete="off" hidden>
+                        <p data-desk="hint"></p>
+                        <label>#{t("MaplePass API Key")}
+                            <input type="password" data-desk="key" required maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="mp_live_\S+" placeholder="mp_live_…">
+                        </label>
+                        <div class="desk-actions">
+                            <button type="submit" class="desk-primary" data-desk="save">#{t("连接卡台")}</button>
+                            <button type="button" data-desk="cancel" hidden>#{t("取消")}</button>
+                        </div>
+                    </form>
+                    <div class="desk-list" data-desk="list"></div>
+                    <details class="desk-extras" data-desk="extras" hidden>
+                        <summary>#{t("其他卡台业务")}</summary>
+                        <p data-desk="other"></p>
+                        <p>#{t("这些业务需要额外信息，请在卡台工具里核对直充条件。")}</p>
+                        <button type="button" data-desk="upgrades">#{t("查看直充与续费")}</button>
+                    </details>
+                    <div class="desk-actions desk-credentials" data-desk="account" hidden>
+                        <a href="/admin/commodity/index">#{t("查看商品管理")}</a>
+                        <button type="button" data-desk="change">#{t("更新授权")}</button>
+                    </div>
+                </div>
+                <dialog class="maple-panel" data-desk="dialog" aria-labelledby="desk-product-title">
+                    <div class="mp-body">
+                        <div class="mp-header">
+                            <h2 id="desk-product-title"></h2>
+                            <button type="button" data-desk="close">#{t("关闭")}</button>
+                        </div>
+                        <form method="post" class="mp-section" data-desk="form" autocomplete="off">
+                            <div class="mp-fields">
+                                <label>#{t("结算地区")}<select name="region" required></select></label>
+                                <label>#{t("商品分类")}<select name="category" required></select></label>
+                                <div class="mp-wide mp-note desk-quote" data-desk="quote" hidden>
+                                    <p data-desk="reference"></p>
+                                    <button type="button" data-desk="estimate" hidden>#{t("填入参考成本")}</button>
+                                </div>
+                                <label class="mp-wide">#{t("商品名称")}<input name="title" required maxlength="128"></label>
+                                <label><span data-desk="costLabel"></span><input type="number" name="cost" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
+                                <label><span data-desk="priceLabel"></span><input type="number" name="price" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
+                                <label>#{t("单次限购量")}<input type="number" name="maximum" inputmode="numeric" min="1" max="1000" required value="1"></label>
+                                <p class="mp-wide">#{t("完整成本要计入订阅费、制码费和其他支出。兑换时由卡台从可用虚拟卡扣取订阅费。")}</p>
+                            </div>
+                            <div class="desk-actions" data-desk="actions">
+                                <button class="desk-primary" type="submit">#{t("核对上架信息")}</button>
+                            </div>
+                            <div class="mp-confirm" data-desk="review" hidden>
+                                <p class="desk-confirm" data-desk="summary"></p>
+                                <div class="mp-bar">
+                                    <button type="button" data-desk="back">#{t("返回修改")}</button>
+                                    <button type="button" class="desk-primary" data-desk="publish">#{t("确认上架")}</button>
+                                </div>
+                            </div>
+                        </form>
+                        <p class="desk-info" data-desk="progress" role="status"></p>
+                        <p class="desk-error" data-desk="problem" role="alert"></p>
+                    </div>
+                </dialog>
+            </section>
+        </div>
+    </div>
+</div>
+#{ready("/assets/admin/controller/shared/maple.js?rev=20261219-desk1")}
+#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261219-desk1")}
+#{include file="../Footer.html"}

@@ -70,108 +70,6 @@
             grid-row: 1 !important;
         }
     }
-    .maple-open:focus-visible, .maple-panel :focus-visible {
-        outline: 3px solid var(--md-primary) !important;
-        outline-offset: 2px;
-    }
-    .maple-panel {
-        width: min(760px, calc(100% - 24px));
-        max-width: none;
-        max-height: calc(100vh - 32px);
-        max-height: calc(100dvh - 32px);
-        margin: auto;
-        padding: 0;
-        border: none;
-        border-radius: var(--md-radius-lg);
-        background: var(--md-surface);
-        color: var(--md-on-surface);
-        box-shadow: var(--md-e16);
-        font: 400 1.075rem/1.55 var(--md-font);
-        font-variant-numeric: tabular-nums;
-        overflow-wrap: anywhere;
-        overscroll-behavior: contain;
-        container-type: inline-size;
-    }
-    .maple-panel::backdrop { background: var(--md-scrim); }
-    .maple-panel [hidden] { display: none !important; }
-    .maple-panel .mp-body { padding: clamp(16px, 4vw, 28px); }
-    .maple-panel .mp-header, .maple-panel .mp-bar {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 10px;
-    }
-    .maple-panel .mp-header { justify-content: space-between; margin-bottom: 18px; }
-    .maple-panel h2, .maple-panel h3 { margin: 0; color: inherit; font-weight: 650; line-height: 1.4; }
-    .maple-panel h2 { font-size: 1.45rem; }
-    .maple-panel h3 { font-size: 1.15rem; }
-    .maple-panel p { margin: 0; }
-    .maple-panel :is(button, input, textarea, select) {
-        min-width: 0;
-        min-height: 42px;
-        max-width: 100%;
-        padding: 8px 12px;
-        font: inherit;
-        border-radius: var(--md-radius);
-        border: 1px solid var(--md-on-surface-med);
-        background: var(--md-surface);
-        color: inherit;
-    }
-    .maple-panel :is(input, textarea, select) { width: 100%; font-size: max(16px, 1rem); }
-    .maple-panel :is(input, textarea)::placeholder { color: var(--md-on-surface-med); opacity: 1; }
-    .maple-panel textarea { resize: vertical; overflow-wrap: anywhere; }
-    .maple-panel button { font-weight: 600; cursor: pointer; }
-    .maple-panel button:disabled { opacity: .65; cursor: wait; }
-    .maple-panel button.mp-submit {
-        background: var(--md-primary-hover);
-        color: var(--md-on-primary);
-        border-color: transparent;
-    }
-    .maple-panel .mp-groups { gap: 4px; padding: 4px; background: var(--md-bg); border-radius: var(--md-radius-lg); }
-    .maple-panel .mp-groups button {
-        flex: 1 1 auto;
-        background: transparent;
-        border-color: transparent;
-        padding-inline: 8px;
-    }
-    .maple-panel .mp-groups [aria-pressed="true"] {
-        background: var(--md-surface-2);
-        box-shadow: var(--md-e1);
-        border-color: var(--md-primary);
-    }
-    @media (hover: hover) {
-        .maple-panel button:not(:disabled):hover { border-color: var(--md-primary); box-shadow: var(--md-e2); }
-    }
-    .maple-panel .mp-section, .maple-panel .mp-fields { display: grid; gap: 16px; margin-top: 20px; }
-    .maple-panel .mp-feedback > :not(:empty) { margin-top: 16px; }
-    .maple-panel .mp-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
-    .maple-panel .mp-fields:empty { display: none; }
-    .maple-panel :is(label, .mp-section > *) { min-width: 0; margin: 0; color: inherit; font-size: inherit; }
-    .maple-panel label { display: grid; gap: 6px; align-content: start; font-weight: 550; }
-    .maple-panel .mp-wide { grid-column: 1 / -1; }
-    .maple-panel label.mp-check { display: flex; align-items: center; gap: 10px; min-height: 36px; }
-    .maple-panel input[type=checkbox] { flex: none; width: 20px; height: 20px; min-height: 0; accent-color: var(--md-primary); }
-    .maple-panel .mp-note, .maple-panel .mp-confirm, .maple-panel .mp-entry {
-        padding: 12px 14px;
-        background: var(--md-bg);
-        border-radius: var(--md-radius);
-    }
-    .maple-panel .mp-confirm { border-inline-start: 4px solid var(--md-warning); }
-    .maple-panel .mp-confirm .mp-bar { margin-top: 14px; }
-    .maple-panel .mp-error:not(:empty) { padding-inline-start: 12px; border-inline-start: 4px solid var(--md-error); }
-    .maple-panel .mp-results { min-width: 0; }
-    .maple-panel .mp-results > * + * { margin-top: 12px; }
-    .maple-panel .mp-result-list { display: grid; gap: 10px; }
-    .maple-panel .mp-entry { display: grid; gap: 8px; min-width: 0; }
-    .maple-panel dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px 16px; margin: 0; }
-    .maple-panel :is(dt, dd) { min-width: 0; margin: 0; white-space: pre-wrap; }
-    .maple-panel summary { cursor: pointer; padding-block: 8px; }
-    .maple-panel pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: inherit; font-size: 1rem; }
-    @container (max-width: 500px) {
-        .maple-panel .mp-fields, .maple-panel dl { grid-template-columns: minmax(0, 1fr); }
-        .maple-panel dd { margin-bottom: 6px; }
-        .maple-panel .mp-bar > button { min-height: 44px; }
-    }
 </style>
 <!--begin::Content-->
 <div class="content d-flex flex-column flex-column-fluid" id="kt_content" data-manage-id="#{$user.id}">
@@ -209,39 +107,8 @@
 </div>
 <!--end::Content-->
 
-<template id="maple-panel-template">
-    <dialog class="maple-panel" aria-labelledby="mp-title">
-        <div class="mp-body">
-            <div class="mp-header">
-                <h2 id="mp-title">#{t("MaplePass 卡台")}</h2>
-                <button type="button" class="mp-close">#{t("关闭")}</button>
-            </div>
-            <div class="mp-bar mp-groups" role="group" aria-label="#{t('业务类型')}"></div>
-            <form class="mp-section" autocomplete="off">
-                <label>#{t("选择操作")}<select name="operation"></select></label>
-                <p class="mp-note" id="mp-note"></p>
-                <div class="mp-fields"></div>
-                <div class="mp-bar mp-actions">
-                    <button class="mp-submit" type="submit" aria-describedby="mp-note"></button>
-                    <button class="mp-reset" type="button" hidden>#{t("新建一笔")}</button>
-                </div>
-                <div class="mp-confirm" hidden>
-                    <p id="mp-summary"></p>
-                    <div class="mp-bar">
-                        <button type="button" class="mp-back">#{t("返回修改")}</button>
-                        <button type="button" class="mp-submit mp-accept" aria-describedby="mp-summary"></button>
-                    </div>
-                </div>
-            </form>
-            <div class="mp-feedback">
-                <p role="status"></p>
-                <p class="mp-error" role="alert"></p>
-                <div class="mp-results" hidden></div>
-            </div>
-        </div>
-    </dialog>
-</template>
+#{include file="./MaplePanel.html"}
 
-#{ready("/assets/admin/controller/shared/maple.js?rev=20261219-card1")}
+#{ready("/assets/admin/controller/shared/maple.js?rev=20261219-desk1")}
 #{ready("/assets/admin/controller/shared/store.js?rev=20261219-card1")}
 #{include file="../Footer.html"}

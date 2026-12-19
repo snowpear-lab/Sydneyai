@@ -11,22 +11,30 @@ root = Path(__file__).resolve().parents[1]
 out = Path(os.environ["MAPLE_TEST_OUTPUT"]) if os.environ.get("MAPLE_TEST_OUTPUT") else None
 header = (root / "app/View/Admin/Header.html").read_text("utf8")
 footer = (root / "app/View/Admin/Footer.html").read_text("utf8")
-view = (root / "app/View/Admin/Shared/Store.html").read_text("utf8")
-body = re.sub(r"""#\{t\(["']([^"']+)["']\)\}""", r"\1", view)
-body = re.sub(r"#\{[^}]+\}", "", body)
-css = re.findall(r'"(/assets/[^"]+\.css)"', header.split("],")[0])
-js = ["/assets/common/js/ready.js"] + re.findall(r'"(/assets/[^"]+\.js(?:\?[^"]+)?)"', footer.split("],")[0])
-controllers = re.findall(r'#\{ready\("([^"]+)"\)\}', view)
-html = (
-    '<!doctype html><html lang="zh-cn" data-theme="light"><head><meta charset="utf-8">'
-    '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    + "".join('<link rel="stylesheet" href="' + path + '">' for path in css)
-    + '</head><body id="kt_body"><main id="pjax-container">' + body + '</main>'
-    + '<script>document.documentElement.dataset.adminLayout=innerWidth<992?"mobile":"desktop";</script>'
-    + "".join('<script src="' + path + '"></script>' for path in js)
-    + "<script>setVar('MANAGE_OWNER', true);"
-    + "".join('ready("' + path + '");' for path in controllers) + "</script></body></html>"
-)
+
+
+def render_view(filename):
+    view = (root / "app/View/Admin/Shared" / filename).read_text("utf8")
+    view = view.replace('#{include file="./MaplePanel.html"}', (root / "app/View/Admin/Shared/MaplePanel.html").read_text("utf8"))
+    body = re.sub(r"""#\{t\(["']([^"']+)["']\)\}""", r"\1", view)
+    body = re.sub(r"#\{[^}]+\}", "", body)
+    css = re.findall(r'"(/assets/[^"]+\.css)"', header.split("],")[0])
+    js = ["/assets/common/js/ready.js"] + re.findall(r'"(/assets/[^"]+\.js(?:\?[^"]+)?)"', footer.split("],")[0])
+    controllers = re.findall(r'#\{ready\("([^"]+)"\)\}', view)
+    return (
+        '<!doctype html><html lang="zh-cn" data-theme="light"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        + "".join('<link rel="stylesheet" href="' + path + '">' for path in css)
+        + '</head><body id="kt_body"><main id="pjax-container">' + body + '</main>'
+        + '<script>document.documentElement.dataset.adminLayout=innerWidth<992?"mobile":"desktop";</script>'
+        + "".join('<script src="' + path + '"></script>' for path in js)
+        + "<script>setVar('MANAGE_OWNER', true);"
+        + "".join('ready("' + path + '");' for path in controllers) + "</script></body></html>"
+    )
+
+
+html = render_view("Store.html")
+desk_html = render_view("Maple.html")
 store = dict(id=1, name="MaplePass 卡台", type=7, domain="https://maple1189ai.com",
              app_id="maple_card", currency="USDT", currency_rate="7.25", balance=88.66)
 product = dict(planId="plus-monthly", checkoutCountry="PH", unit_price_usdt="20.10",
@@ -282,6 +290,191 @@ def check_page(page, width):
         raise
 
 
+def check_desk(page, width):
+    errors, posts = [], []
+    account = 0 if width == 390 else 7
+    state = "normal"
+    page.on("pageerror", lambda error: errors.append(str(error)[:130]))
+    plans = [
+        dict(id="plus-monthly", name="ChatGPT Plus", direct=True,
+             regions=[dict(name="菲律宾", code="PH", quote="982.14 PHP", estimate="112.16"),
+                      dict(name="日本", code="JP", quote="3200 JPY", estimate=None),
+                      dict(name="美区", code="US", product=dict(id=11, price="199.00", listed=False))]),
+        dict(id="pro5x-monthly", name="ChatGPT Pro 5x", direct=True,
+             regions=[dict(name="日本", code="JP", configured=dict(name="Pro", cost="200.00", enabled=True, maximum=2))]),
+        dict(id="pro20x-direct-monthly", name="ChatGPT 直付 Pro 20x", direct=True, regions=[dict(name="瑞典", code="SE")]),
+        dict(id="promax-monthly", name="ChatGPT Pro Max", direct=True, regions=[dict(name="美国", code="US")]),
+        dict(id="go-monthly", name="ChatGPT Go", direct=True, regions=[dict(name="德国", code="DE")]),
+        dict(id="credits", name="ChatGPT Credits", direct=False, regions=[]),
+    ]
+
+    def respond(route):
+        nonlocal account
+        request = route.request
+        url = urlparse(request.url)
+        if url.hostname != "local.test":
+            return route.abort()
+        if url.path == "/admin/maple/index":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=desk_html)
+        if url.path.startswith("/assets/"):
+            asset = (root / url.path[1:]).resolve()
+            if root in asset.parents and asset.is_file():
+                return route.fulfill(path=str(asset))
+        data = {}
+        if url.path == "/admin/api/app/latest":
+            data = {"local": "test", "latest": True}
+        if url.path == "/admin/api/maple/desk":
+            params = parse_qs(request.post_data)
+            assert set(params) == {"action", "secret_payload"} and request.headers["x-requested-with"] == "XMLHttpRequest"
+            action = params["action"][0]
+            payload = json.loads(params["secret_payload"][0])
+            posts.append((action, payload))
+            if action == "connect":
+                assert payload["confirm"] is True and payload["account"] == 0
+                if payload["api_key"] == "mp_live_bad":
+                    return route.fulfill(json={"code": 0, "msg": "请核对密钥后重试"})
+                account = 7
+            if action in ["status", "connect"]:
+                data = dict(account=account, currency="CNY")
+            if action == "plans":
+                assert payload == {"account": 7}
+                if state == "error":
+                    return route.fulfill(json={"code": 0, "msg": "读取错误，请刷新套餐"})
+                data = dict(plans=[] if state == "empty" else plans, currency="CNY",
+                            categories=[] if state == "no_category" else [dict(id=2, name="平台 / AI 订阅")])
+            if action == "publish":
+                assert payload["confirm"] and payload["account"] == 7 and payload["category"] == 2
+                if state == "unavailable":
+                    return route.fulfill(json={"code": 0, "msg": "地区暂不可用，请重新选择"})
+                data = dict(id=12, price="150.55", listed=True)
+        if url.path == "/admin/api/store/maple":
+            assert parse_qs(request.post_data)["id"] == ["7"]
+            data = {"walletBalanceUsdt": "22.40"}
+        return route.fulfill(json=dict(code=200, data=data))
+
+    def snap(name):
+        if out:
+            page.screenshot(path=str(out / f"desk-{name}-{width}.png"))
+
+    def check_layout():
+        issues = page.locator("#maple-desk").evaluate("""host => {
+            const issues = [];
+            for (const node of host.querySelectorAll('button, select, input, label, p, summary, h2, h3, a')) {
+                const r = node.getBoundingClientRect();
+                if (!r.width || !r.height) continue;
+                const style = getComputedStyle(node);
+                if (r.left < -1 || r.right > innerWidth + 1) issues.push('clipped: ' + node.tagName + node.className);
+                if (node.matches('input,select') && (!node.labels.length || parseFloat(style.fontSize) < 16)) issues.push(node.name);
+                if (node.matches('button,a,summary') && !node.textContent.trim()) issues.push('unnamed');
+                if (node.matches('input,select,button') && r.height < 40) issues.push('small: ' + node.tagName);
+            }
+            if (host.scrollWidth > host.clientWidth + 1) issues.push('overflow');
+            return issues;
+        }""")
+        assert not issues, issues
+
+    page.route("**/*", respond)
+    page.set_default_timeout(5500)
+    page.goto("https://local.test/admin/maple/index")
+    host = page.locator("#maple-desk")
+
+    def get(name):
+        return host.locator(f'[data-desk="{name}"]')
+
+    def field(name):
+        return host.locator(f'[name="{name}"]')
+
+    def wait_text(name, value):
+        page.wait_for_function("([n,t]) => document.querySelector('[data-desk='+n+']').textContent.includes(t)", arg=[name, value])
+        get(name).wait_for(state="visible")
+
+    try:
+        if width == 390:
+            get("key").wait_for(state="visible")
+            check_layout()
+            snap("connect")
+            get("key").fill("mp_live_bad")
+            get("save").click()
+            wait_text("error", "核对密钥")
+            assert not get("key").input_value()
+            get("key").fill("mp_live_fixture")
+            get("save").click()
+        wait_text("list", "ChatGPT Plus")
+        assert not get("connect").is_visible() and not get("key").input_value()
+        assert "未上架或已隐藏" in get("list").inner_text()
+        assert "Credits" not in get("list").inner_text()
+        assert len([x for x in posts if x[0] == "connect"]) == (2 if width == 390 else 0)
+        check_layout()
+        snap("plans")
+        get("tools").click()
+        panel = page.locator('dialog[aria-labelledby="mp-title"]')
+        panel.wait_for(state="visible")
+        panel.get_by_role("button", name="查询钱包余额", exact=True).click()
+        panel.get_by_text("22.40", exact=True).first.wait_for()
+        page.keyboard.press("Escape")
+        get("extras").locator("summary").click()
+        get("upgrades").click()
+        assert panel.locator("select[name=operation]").input_value() == "config"
+        page.keyboard.press("Escape")
+        first = host.get_by_role("button", name="选择上架 ChatGPT Plus")
+        first.focus()
+        page.keyboard.press("Enter")
+        assert field("region").evaluate("s => s === document.activeElement && getComputedStyle(s).outlineStyle !== 'none'")
+        assert field("region").locator("option").count() == 3
+        field("region").select_option("PH")
+        field("category").select_option("2")
+        get("estimate").click()
+        assert field("cost").input_value() == "112.16"
+        field("price").fill("100")
+        get("actions").locator("button").click()
+        assert not get("review").is_visible()
+        field("region").select_option("JP")
+        assert not field("cost").input_value() and not field("price").input_value() and get("estimate").is_hidden()
+        field("region").select_option("PH")
+        get("estimate").click()
+        field("price").fill("150.55")
+        check_layout()
+        snap("form")
+        get("actions").locator("button").click()
+        assert "150.55" in get("summary").inner_text() and not any(p[0] == "publish" for p in posts)
+        page.keyboard.press("Escape")
+        assert get("dialog").is_visible() and get("review").is_hidden()
+        get("actions").locator("button").click()
+        state = "unavailable"
+        get("publish").click()
+        wait_text("problem", "暂不可用")
+        assert not field("price").is_disabled()
+        state = "normal"
+        get("actions").locator("button").click()
+        check_layout()
+        snap("confirm")
+        get("publish").evaluate("b => {b.click(); b.click()}")
+        get("dialog").wait_for(state="hidden")
+        wait_text("status", "#12")
+        assert len([p for p in posts if p[0] == "publish"]) == 2
+        assert posts[-1][1]["planId"] == "plus-monthly" and posts[-1][1]["checkoutCountry"] == "PH"
+        assert "#12" in get("list").inner_text()
+        page.evaluate("document.documentElement.dataset.theme='dark'")
+        host.get_by_role("button", name="选择上架 ChatGPT Pro 5x").click()
+        field("region").select_option("JP")
+        assert field("cost").input_value() == "200.00" and not field("maximum").is_editable()
+        check_layout()
+        snap("dark")
+        page.keyboard.press("Escape")
+        for state, target, message in [("error", "error", "读取错误"), ("empty", "status", "没有可自动发码"),
+                                       ("no_category", "list", "前往分类管理"), ("normal", "list", "ChatGPT Plus")]:
+            get("refresh").click()
+            wait_text(target, message)
+            check_layout()
+        assert not errors, errors
+        assert not page.evaluate("()=>[...Object.values(localStorage), ...Object.values(sessionStorage)].join().includes('mp_live_')")
+        print(f"{width}px: standalone desk, existing account, category, price, confirmation, stale offer, dialogs and recovery passed")
+    except Exception:
+        snap("failed")
+        print("Desk check failed", width, errors, [p[0] for p in posts], host.inner_text()[:300])
+        raise
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True,
@@ -289,6 +482,8 @@ if __name__ == "__main__":
         for size in [(1366, 900), (390, 844), (320, 690)]:
             context = browser.new_context(viewport={"width": size[0], "height": size[1]},
                 is_mobile=size[0] < 600, has_touch=size[0] < 600, reduced_motion="reduce", service_workers="block")
-            check_page(context.new_page(), size[0])
+            check_desk(context.new_page(), size[0])
+            if not os.environ.get("MAPLE_DESK_ONLY"):
+                check_page(context.new_page(), size[0])
             context.close()
         browser.close()

@@ -407,5 +407,139 @@ namespace {
     check($order->refresh()->delivery_status === 1 && str_contains($order->secret, 'MPC-GATEWAY-001')
         && count(Http::$requests) === $before + 1 && lastHttp()[3] === 0, 'Payment callback replay');
     echo "Gateway amount, acknowledgement and duplicate callback passed.\n";
+
+    // The independent desk reuses an existing account, including wholesale accounts.
+    $desk = new \App\Controller\Admin\Api\Maple();
+    (new ReflectionProperty($desk, 'shared'))->setValue($desk, $stores);
+    $call = static function (string $action, array $input = []) use ($desk): array {
+        $_POST = ['action' => $action, 'secret_payload' => json_encode($input, JSON_THROW_ON_ERROR)];
+        return $desk->desk()['data'];
+    };
+    foreach (['category_id int', 'name text', 'description text', 'cover text', 'hide int default 0',
+        'create_time text', 'code text', 'api_status int', 'inventory_hidden int'] as $column) {
+        $connection->statement('ALTER TABLE fixture_commodity ADD COLUMN ' . $column);
+    }
+    $connection->statement('CREATE TABLE fixture_category(id integer primary key, owner int, status int, hide int, name text, pid int)');
+    $connection->statement("INSERT INTO fixture_category VALUES (1,0,1,0,'Main',null),(2,0,1,0,'AI',1),(3,0,1,1,'Hidden',null),
+        (4,0,1,0,'Child',3),(5,2,1,0,'Merchant',null),(6,0,1,0,'Cycle',6),(7,0,0,0,'Off',null)");
+    $store->app_id = 'maple';
+    $store->save();
+    $account = ['account' => 1];
+    $catalogResponse = [
+        'currency' => 'USDT', 'serviceFeeUsdt' => 0.10, 'apiKey' => $key,
+        'plans' => [
+            ['id' => 'plus-monthly', 'taskType' => 'purchase', 'productType' => 'subscription', 'name' => 'ChatGPT Plus'],
+            ['id' => 'go-upgrade', 'taskType' => 'upgrade', 'productType' => 'subscription', 'name' => 'Upgrade'],
+            ['id' => 'credits', 'taskType' => 'credits', 'productType' => 'credits', 'name' => 'Credits'],
+            ['id' => 'disabled', 'taskType' => 'purchase', 'productType' => 'subscription', 'enabled' => false],
+        ],
+        'planRegions' => [
+            'plus-monthly' => [['code' => 'PH', 'label' => 'Philippines'], ['code' => 'JP', 'label' => 'Japan'],
+                ['code' => 'US', 'label' => 'USA', 'disabled' => true], ['code' => 'JP'], ['code' => '../bad']],
+            'go-upgrade' => [['code' => 'PH']], 'credits' => [['code' => 'PH']],
+        ],
+        'planPrices' => ['plus-monthly' => ['PH' => 15.37, 'JP' => 16.88, 'CA' => 22.20]],
+        'planLocalPrices' => ['plus-monthly' => ['PH' => ['amount' => 982.14, 'currency' => 'PHP']]],
+    ];
+    $offer = $account + $confirmed + ['currency' => 'CNY', 'planId' => 'plus-monthly', 'checkoutCountry' => 'JP',
+        'title' => 'Plus (Japan)', 'price' => '155.05', 'cost' => '120.26', 'category' => 2, 'maximum' => 3];
+    $before = count(Http::$requests);
+    check($call('status') === $account + ['currency' => 'CNY'], 'Did not reuse authorization');
+    rejects(fn() => $call('plans', ['account' => 4]), '授权');
+    rejects(fn() => $call('publish', ['confirm' => false] + $offer), '确认');
+    rejects(fn() => $call('publish', ['title' => '<b>name</b>'] + $offer), '名称');
+    rejects(fn() => $call('publish', ['currency' => 'USDT'] + $offer), '币种');
+    rejects(fn() => $call('publish', ['maximum' => 1001] + $offer), '限购');
+    rejects(fn() => $call('publish', ['price' => '120.25'] + $offer), '售价');
+    rejects(fn() => $call('publish', ['cost' => '0.001'] + $offer), '成本');
+    rejects(fn() => $call('publish', ['cost' => '1e2'] + $offer), '成本');
+    check(count(Http::$requests) === $before, 'Local validation called upstream');
+    Http::$responses[] = ['data' => $catalogResponse];
+    $list = $call('plans', $account);
+    check(count($list['plans']) === 3 && count($list['categories']) === 2 && $list['categories'][1]['name'] === 'Main / AI',
+        'Hidden, orphaned, cyclic or merchant categories offered');
+    $regions = $list['plans'][0]['regions'];
+    check(count($regions) === 2 && $regions[0]['quote'] === '982.14 PHP' && $regions[0]['estimate'] === '112.16'
+        && isset($regions[0]['product']) && $regions[0]['configured']['cost'] === '145.73'
+        && !str_contains(json_encode($list), $key), 'Price or country data incorrect');
+    check(!$list['plans'][1]['direct'] && !$list['plans'][2]['direct'], 'Unsupported fulfillment enabled');
+    foreach ([['checkoutCountry' => 'CA'], ['checkoutCountry' => 'US'], ['planId' => 'go-upgrade', 'checkoutCountry' => 'PH'],
+        ['planId' => 'credits', 'checkoutCountry' => 'PH'], ['planId' => 'unknown']] as $change) {
+        Http::$responses[] = $catalogResponse;
+        rejects(fn() => $call('publish', $change + $offer), '套餐或地区');
+    }
+    Http::$responses[] = $catalogResponse;
+    rejects(fn() => $call('publish', ['category' => 4] + $offer), '分类');
+    $connection->statement("CREATE TRIGGER fail_publish BEFORE INSERT ON fixture_commodity BEGIN SELECT RAISE(ABORT,'failed'); END");
+    Http::$responses[] = $catalogResponse;
+    rejects(fn() => $call('publish', $offer), '核对');
+    check(count(MapleCdk::catalog($store->refresh())) === 1 && Commodity::count() === 1, 'Partial catalog write after rollback');
+    $connection->statement('DROP TRIGGER fail_publish');
+    Http::$responses[] = $catalogResponse;
+    $published = $call('publish', $offer);
+    $new = Commodity::findOrFail($published['id']);
+    check($new->status === 1 && $new->category_id === 2 && $new->shared_id === 1 && $new->shared_code === 'cdk:JP:plus-monthly'
+        && $new->price === 155.05 && $new->user_price === 155.05 && $new->factory_price === 120.26
+        && $new->shared_premium === 34.79 && $new->stock === 3 && $new->delivery_way === 1, 'New listing fields');
+    Http::$responses[] = $catalogResponse;
+    rejects(fn() => $call('publish', ['price' => '200'] + $offer), '已入库');
+    check(Commodity::count() === 2 && $new->refresh()->price === 155.05, 'Replay edited existing product');
+    check($store->refresh()->app_id === 'maple' && $store->currency_rate == 7.25 && $store->app_key === $key, 'Changed existing account');
+    foreach (array_slice(Http::$requests, $before) as [$req, , , $level]) {
+        check($req->getMethod() === 'GET' && str_ends_with($req->getUri()->getPath(), '/upgrades/config') && !$level, 'Publish sent a chargeable request or held a lock');
+    }
+    check($stores->inventory($store, $new)['price'] === '120.26', 'Converted local cost again');
+    $wholesale = ['currency' => 'USDT', 'products' => [
+        ['product' => 'gptplus', 'title' => 'Plus', 'unit_price_usdt' => '16.10', 'in_stock' => true, 'max_quantity' => 5],
+    ]];
+    Http::$responses[] = $wholesale;
+    $mixed = $stores->items($store);
+    check(count($mixed) === 2 && count($mixed[1]['children']) === 2
+        && $mixed[0]['children'][0]['price'] === '116.73' && $mixed[1]['children'][0]['price'] === '145.73'
+        && $mixed[1]['children'][1]['price'] === '120.26', 'Batch conversion changed a wholesale or local price');
+    Http::$responses[] = $wholesale;
+    check($stores->getValuation($new, $store, 'gptplus', 2) === '233.45', 'Wholesale valuation rounded too early');
+    Http::$responses[] = $catalogResponse;
+    $listed = $call('plans', $account)['plans'][0]['regions'][1];
+    check($listed['product'] === $published && $listed['configured']['cost'] === '120.26', 'Published item missing on refresh');
+    rejects(fn() => api($controller, 'configure', ['checkoutCountry' => 'JP'] + $config), '直接上架');
+    Http::$responses[] = $wallet;
+    check((float)$stores->getValuation($new, $store, $new->shared_code, 2) === 240.52, 'Incorrect domestic valuation');
+    Http::$responses[] = $wallet;
+    Http::$responses[] = ['cdks' => [['code' => 'MPC-DESK-001', 'planId' => 'plus-monthly', 'checkoutCountry' => 'JP']]];
+    $receipt = $orders->trade($buyer, null, ['item_id' => $new->id, 'request_no' => 'fixture-desk'] + $checkout);
+    check(str_contains($receipt['secret'], 'MPC-DESK-001') && $buyer->refresh()->balance === 94.22
+        && json_decode((string)lastHttp()[0]->getBody(), true) === ['planId' => 'plus-monthly', 'checkoutCountry' => 'JP', 'quantity' => 1],
+        'Direct listing did not fulfill the selected combination');
+    echo "Direct desk plans, regions, category visibility, atomic publish, replay and checkout passed.\n";
+
+    // First connection on a fresh site without any shared shop or exchange rate.
+    $store->delete();
+    $connection->statement('DELETE FROM fixture_commodity');
+    $fresh = ['account' => 0, 'api_key' => $key] + $confirmed;
+    check($call('status')['account'] === 0, 'Missing authorization state');
+    rejects(fn() => $call('connect', ['api_key' => 'invalid'] + $fresh), 'API Key');
+    Http::$responses[] = new Response(403, [], '{"error":"IP_NOT_ALLOWED"}');
+    rejects(fn() => $call('connect', $fresh), '出口 IP');
+    check(!Shared::count(), 'Failed connection saved credentials');
+    Http::$responses[] = $wallet;
+    $id = $call('connect', $fresh)['account'];
+    $direct = Shared::findOrFail($id);
+    check($direct->app_id === 'maple_card' && $direct->domain === MaplePass::DOMAIN && (float)$direct->currency_rate === 0.0
+        && !str_contains($direct->toJson(), $key), 'Fresh authorization');
+    rejects(fn() => $call('connect', $fresh), '刷新');
+    Http::$responses[] = $catalogResponse;
+    $result = $call('publish', ['account' => $id] + $offer);
+    $directItem = Commodity::findOrFail($result['id']);
+    check($stores->items($direct->refresh())[0]['children'][0]['factory_price'] === '120.26', 'Direct catalog requires FX');
+    Http::$responses[] = $wallet;
+    check((float)$stores->getValuation($directItem, $direct, $directItem->shared_code, 1) === 120.26, 'Direct sale requires FX');
+    $_POST = ['id' => $id, 'type' => 7, 'app_key' => '', 'currency_rate' => ''];
+    Http::$responses[] = $wallet;
+    check($controller->save()['data']['id'] === $id && $direct->refresh()->app_key === $key, 'Legacy account editor requires FX for local-only catalog');
+    $db->table('commodity')->insert(['shared_id' => $id, 'shared_code' => 'gptplus', 'owner' => 0]);
+    rejects(fn() => $controller->save(), '汇率');
+    check(Http::$responses === [] && !str_contains(json_encode($db->table('manage_log')->get()), $key), 'Credential in logs or unused response');
+    echo "New account, failed authorization, no exchange rate and credential privacy passed.\n";
     ob_end_flush();
 }

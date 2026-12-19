@@ -35,6 +35,9 @@
                         <button class="btn btn-sm btn-light-primary btn-app-create me-3"><i class="fa-duotone fa-regular fa-circle-plus"></i>
                             #{t("添加商品")}
                         </button>
+                        #{if $user.type == 0 || $user.type == 1}
+                        <a href="/admin/maple/index" class="btn btn-sm btn-light-dark me-3"><i class="fa-duotone fa-regular fa-credit-card" aria-hidden="true"></i>#{t("卡台上架")}</a>
+                        #{/if}
                         <button class="btn btn-sm btn-light-success listed me-3"><i class="fa-duotone fa-regular fa-up-from-bracket"></i>
                             #{t("上架选中商品")}
                         </button>

@@ -14,6 +14,7 @@ use Kernel\Exception\JSONException;
 final class MapleCdk
 {
     public const PENDING = 'MaplePass CDK 待制码';
+    public const ISSUE_FEE_USDT = '0.10';
 
     public static function catalog(Shared $shared): array
     {
@@ -27,13 +28,29 @@ final class MapleCdk
         return $catalog;
     }
 
-    private static function productCode(array $plan): string
+    public static function productCode(array $plan): string
     {
         $code = 'cdk:' . $plan['checkoutCountry'] . ':' . $plan['planId'];
         if (strlen($code) > 64) {
             throw new JSONException('自助兑换套餐编号过长');
         }
         return $code;
+    }
+
+    /** 没有批发商品或外币套餐时，编辑原卡台授权也无需补填汇率。 */
+    public static function usesOnlySiteCosts(Shared $account): bool
+    {
+        $catalog = self::catalog($account);
+        foreach ($catalog as $item) {
+            if (!isset($item['unit_price_local']) || ($item['local_currency'] ?? null) !== \App\Util\Currency::code()) {
+                return false;
+            }
+        }
+        $linked = Commodity::query()->where('shared_id', $account->id);
+        if ($catalog) {
+            $linked->where(static fn($query) => $query->whereNull('shared_code')->orWhereNotIn('shared_code', array_keys($catalog)));
+        }
+        return !$linked->exists();
     }
 
     /** 0.10 USDT 仅为制码费，兑换还会扣卡。必须由站长提供包含订阅费用的成本。 */
@@ -53,26 +70,52 @@ final class MapleCdk
         return DB::transaction(static function () use ($shared, $code, $plan, $cost, $maximum, $name, $input): array {
             $locked = Shared::query()->lockForUpdate()->findOrFail($shared->id);
             MaplePass::forStore($locked);
-            $catalog = self::catalog($locked);
-            foreach ($catalog as $existing => $item) {
-                if ($existing !== $code && strcasecmp($existing, $code) === 0) {
-                    throw new JSONException('套餐编号与已有套餐仅大小写不同');
-                }
+            if (isset(self::catalog($locked)[$code]['unit_price_local'])) {
+                throw new JSONException('该商品已从卡台直接上架，请在商品管理调整售价或下架');
             }
-            $catalog[$code] = $plan + [
+            return self::saveProduct($locked, $plan + [
                 'product' => $code, 'title' => $name, 'unit_price_usdt' => (string)$cost,
                 'max_quantity' => $maximum, 'in_stock' => $input['in_stock'],
-            ];
-            $json = json_encode($catalog, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-            if (strlen($json) > 65535) {
-                throw new JSONException('自助兑换套餐已超过配置容量');
-            }
-            $locked->maple_catalog = $json;
-            if (!$locked->save()) {
-                throw new JSONException('保存自助兑换套餐失败');
-            }
-            return $catalog[$code];
+            ]);
         });
+    }
+
+    /** 独立卡台按本站币种录入完整成本。调用方已在上架事务中锁定这条授权记录。 */
+    public static function addLocalProduct(Shared $locked, array $plan, string $name, string $cost, int $maximum): array
+    {
+        if (DB::connection()->transactionLevel() === 0) {
+            throw new JSONException('请在上架时保存套餐');
+        }
+        $plan = MapleCardRequest::plan($plan);
+        $code = self::productCode($plan);
+        if (isset(self::catalog($locked)[$code])) {
+            throw new JSONException('已有同一套餐的配置，请刷新后重试');
+        }
+        return self::saveProduct($locked, $plan + [
+            'product' => $code, 'title' => $name, 'unit_price_local' => $cost,
+            'local_currency' => \App\Util\Currency::code(), 'max_quantity' => $maximum, 'in_stock' => true,
+        ]);
+    }
+
+    private static function saveProduct(Shared $locked, array $product): array
+    {
+        $catalog = self::catalog($locked);
+        $code = $product['product'];
+        foreach (array_keys($catalog) as $existing) {
+            if ($existing !== $code && strcasecmp($existing, $code) === 0) {
+                throw new JSONException('套餐编号与已有套餐仅大小写不同');
+            }
+        }
+        $catalog[$code] = $product;
+        $json = json_encode($catalog, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        if (strlen($json) > 65535) {
+            throw new JSONException('自助兑换套餐已超过配置容量');
+        }
+        $locked->maple_catalog = $json;
+        if (!$locked->save()) {
+            throw new JSONException('保存自助兑换套餐失败');
+        }
+        return $product;
     }
 
     public static function product(Shared $shared, string $code): array

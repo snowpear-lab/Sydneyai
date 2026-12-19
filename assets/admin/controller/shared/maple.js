@@ -23,7 +23,7 @@
         subscriptionCancel: ['关闭自动续费', '关闭已授权账号的订阅自动续费。提交后请查看任务结果。', ['authSessionJson']],
         subscriptionRenew: ['绑定卡并开启续费', '为已授权的 Web 订阅绑定付款卡。续费时将自动扣款。', ['paymentMode', 'authSessionJson']],
         invoice: ['获取官方账单', '仅已成功的直充任务可查询账单链接。', ['taskId']],
-        catalog: ['查看自动发码套餐', '买家付款后，本站按订单生成 CDK 和兑换链接。首次使用请先配置套餐，再回到店铺选择「接入货源」。', []],
+        catalog: ['查看自动发码套餐', '买家付款后按订单生成 CDK 和兑换链接。要直接上架，请从「MaplePass 卡台」选择套餐和地区。', []],
         configure: ['配置自动发码套餐', '按套餐编号和国家新增或更新。单张成本须包含订阅费及制码费。启用后还需在「接入货源」入库和定价，已有商品请同步。', ['planId', 'checkoutCountry', 'title', 'unit_price_usdt', 'max_quantity', 'in_stock']],
         cdks: ['查询卡密列表', '查看已生成的 CDK、使用状态和兑换账号。卡密可直接兑换，请妥善保管。', []],
         createCdks: ['手动生成 CDK', '每张收取 0.10 USDT 制码费。用户在 maple11.app 兑换时，上游还会从可用虚拟卡扣取订阅费。每次最多 1000 张。', ['planId', 'checkoutCountry', 'quantity']],
@@ -44,6 +44,7 @@
         autoOpenCard: '允许自动开卡', autoRechargeCard: '允许自动充值', authSessionJson: '已授权账号的会话 JSON',
         number: '银行卡号', cvc: '安全码', expMonth: '有效月', expYear: '有效年',
         title: '商品名称', quantity: '数量', unit_price_usdt: '单张完整成本（USDT）', max_quantity: '单次限购量',
+        unit_price_local: '单张完整成本', local_currency: '成本币种',
         in_stock: '启用该套餐', code: '兑换码', initialAmount: '每张首充金额（USD）', amountUsd: '充值金额（USD）',
         page: '页码', pageSize: '每页条数', kind: '流水类型', startAt: '开始时间', endAt: '结束时间',
         status: '状态', feeStatus: '通道费状态', serviceFeeStatus: '服务费状态', email: '邮箱', amount: '金额',
@@ -205,7 +206,9 @@
                 list.append(element('dt', label), element('dd', text));
             }
             if (list.childElementCount) row.append(list);
-            if (action === 'catalog' && object.planId) {
+            if (action === 'catalog' && object.unit_price_local != null) {
+                row.append(element('p', i18n('卡台直接上架的商品，请在「商品管理」调整售价或下架。')));
+            } else if (action === 'catalog' && object.planId) {
                 row.append(button('编辑套餐', () => selectAction('configure', object)));
             }
             if (action === 'cardProducts' && (object.productCode || object.code)) {
@@ -255,7 +258,7 @@
     }
 
     let active;
-    function open(storeId) {
+    function open(storeId, initialAction = 'wallet') {
         active?.close();
         const panel = document.getElementById('maple-panel-template').content.firstElementChild.cloneNode(true);
         const find = selector => panel.querySelector(selector);
@@ -493,7 +496,7 @@
         });
         active = {close};
         document.body.append(panel);
-        selectAction('wallet');
+        selectAction(initialAction);
         panel.showModal();
         operation.focus();
     }

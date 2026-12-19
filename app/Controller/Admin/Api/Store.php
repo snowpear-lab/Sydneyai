@@ -966,7 +966,7 @@ class Store extends Manage
         //选了无法按站点汇率自动换算的货币组合，必须现在就把结算汇率补上——
         //否则拉商品/估价时才报错，页面上会显得莫名其妙
         $cardOnly = $type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS && $appId === MaplePass::CARD_ACCOUNT
-            && (!$existing || (!$existing->maple_catalog && !\App\Model\Commodity::query()->where('shared_id', $existing->id)->exists()));
+            && (!$existing || MapleCdk::usesOnlySiteCosts($existing));
         if (!$cardOnly && \App\Util\SharedCurrency::resolveFactor($currency, $currencyRate, \App\Util\Currency::code(), \App\Util\Currency::rate()) === null) {
             throw new JSONException(
                 "对方货币 {$currency} 与本站 " . \App\Util\Currency::code()

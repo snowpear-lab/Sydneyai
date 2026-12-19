@@ -289,23 +289,28 @@ class Shared implements \App\Service\Shared
         ];
     }
 
-    private function mapleProduct(\App\Model\Shared $shared, string $code): array
+    private function mapleProduct(\App\Model\Shared $shared, string $code, ?int $units = null): array
     {
         if (str_starts_with($code, 'cdk:')) {
-            return $this->mapleItem(MapleCdk::product($shared, $code));
+            return $this->mapleItem($shared, MapleCdk::product($shared, $code), $units);
         }
         foreach (MaplePass::forStore($shared)->products() as $product) {
             if ($product['product'] === $code) {
-                return $this->mapleItem($product);
+                return $this->mapleItem($shared, $product, $units);
             }
         }
         throw new JSONException('MaplePass 商品不存在');
     }
 
-    private function mapleItem(array $product): array
+    private function mapleItem(\App\Model\Shared $shared, array $product, ?int $units = null): array
     {
         $code = $product['product'];
-        $price = $product['unit_price_usdt'] ?? null;
+        // 仅本站创建的自助套餐可按本币计价。批发商品和原有 USDT 套餐仍按原汇率换算。
+        $local = str_starts_with($code, 'cdk:') && array_key_exists('unit_price_local', $product);
+        if ($local && ($product['local_currency'] ?? null) !== \App\Util\Currency::code()) {
+            throw new JSONException(SharedPayload::guardMessage('站点币种已变更，请核对卡台套餐成本和售价', '商品暂时无法购买，请稍后重试'));
+        }
+        $price = $product[$local ? 'unit_price_local' : 'unit_price_usdt'] ?? null;
         if (!is_numeric($price) || !preg_match('/^\d+(?:\.\d{1,6})?$/D', (string)$price) || (float)$price <= 0) {
             throw new JSONException('MaplePass 商品报价无效');
         }
@@ -314,6 +319,16 @@ class Shared implements \App\Service\Shared
         $maximum = $product['max_quantity'] ?? ($stars ? 50000 : 100);
         if (!is_bool($product['in_stock'] ?? null) || !is_int($maximum) || $maximum < $minimum) {
             throw new JSONException('MaplePass 商品库存或限购数量无效');
+        }
+        // 多件估价先合计再换算，避免逐件四舍五入造成偏差。
+        if ($units !== null) {
+            $price = bcmul((string)$price, (string)$units, $local ? 2 : 6);
+        }
+        if (!$local) {
+            $factor = SharedCurrency::factor($shared);
+            if ($units !== null || !SharedCurrency::isIdentity($factor)) {
+                $price = SharedCurrency::amount($price, $factor);
+            }
         }
         // 上游只公开有无库存，以单次限购量校验下单，前台不显示推算的库存数。
         $stock = $product['in_stock'] ? $maximum : 0;
@@ -698,8 +713,6 @@ class Shared implements \App\Service\Shared
             return [['id' => 0, 'name' => 'HeroSMS 服务（预览）', 'children' => $children]];
         }
         $this->requireHeroSmsReady($shared);
-        $factor = SharedCurrency::factor($shared);
-
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
             $groups = [];
             $seenIds = [];
@@ -711,12 +724,12 @@ class Shared implements \App\Service\Shared
             foreach ($catalogs as $name => $products) {
                 $children = [];
                 foreach ($products as $product) {
-                    $item = $this->mapleItem($product);
+                    $item = $this->mapleItem($shared, $product);
                     if ($item['id'] < 1 || isset($seenIds[$item['id']])) {
                         throw new JSONException('MaplePass 商品编号冲突，无法安全同步');
                     }
                     $seenIds[$item['id']] = true;
-                    $children[] = SharedCurrency::item($item, $factor);
+                    $children[] = $item;
                 }
                 if ($children) {
                     $groups[] = ['id' => count($groups), 'name' => $name, 'children' => $children];
@@ -725,6 +738,7 @@ class Shared implements \App\Service\Shared
             return $groups;
         }
 
+        $factor = SharedCurrency::factor($shared);
         if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
             $categories = [];
             $categoryResponse = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/categories');
@@ -833,10 +847,10 @@ class Shared implements \App\Service\Shared
             return $this->heroProduct($shared, $code);
         }
         $this->requireHeroSmsReady($shared);
-        $factor = SharedCurrency::factor($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
-            return SharedCurrency::item($this->mapleProduct($shared, $code), $factor);
+            return $this->mapleProduct($shared, $code);
         }
+        $factor = SharedCurrency::factor($shared);
         if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
             if (!ctype_digit($code) || (int)$code < 1) throw new JSONException('商品不存在');
             $data = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/products/' . (int)$code);
@@ -1434,12 +1448,12 @@ class Shared implements \App\Service\Shared
     public function inventory(\App\Model\Shared $shared, Commodity $commodity, string $race = ""): array
     {
         $this->requireHeroSmsReady($shared);
-        $factor = SharedCurrency::factor($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
             $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
             $item['count'] = (int)$item['stock'];
-            return SharedCurrency::item($item, $factor);
+            return $item;
         }
+        $factor = SharedCurrency::factor($shared);
         if ((int)$shared->type === self::TYPE_CCAI) {
             $item = $this->item($shared, (string)$commodity->shared_code);
             $item['count'] = (int)$this->getItemStock($commodity, $shared, (string)$commodity->shared_code, $race);
@@ -1588,9 +1602,8 @@ class Shared implements \App\Service\Shared
     public function getValuation(Commodity $commodity, \App\Model\Shared $shared, string $code, int $num, ?string $race = null, ?array $sku = [], ?int $cardId = 0): string|float|int
     {
         $this->requireHeroSmsReady($shared);
-        $factor = SharedCurrency::factor($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
-            $item = $this->mapleProduct($shared, $code);
+            $item = $this->mapleProduct($shared, $code, $num);
             if ($num < $item['minimum'] || $num > $item['maximum']) {
                 throw new JSONException("本商品单次可购买 {$item['minimum']} 至 {$item['maximum']} 件");
             }
@@ -1603,12 +1616,13 @@ class Shared implements \App\Service\Shared
                 } catch (JSONException $error) {
                     throw new JSONException(SharedPayload::guardMessage($error->getMessage(), '暂时无法确认库存，请稍后重试'));
                 }
-                if (bccomp($available, bcmul('0.10', (string)$num, 2), 6) < 0) {
+                if (bccomp($available, bcmul(MapleCdk::ISSUE_FEE_USDT, (string)$num, 2), 6) < 0) {
                     throw new JSONException('该兑换套餐暂不可售，请联系商家');
                 }
             }
-            return SharedCurrency::amount(bcmul($item['price'], (string)$num, 6), $factor);
+            return $item['price'];
         }
+        $factor = SharedCurrency::factor($shared);
         if ((int)$shared->type === self::TYPE_PANDA) {
             $data = $this->pandaRequest('https://xmkami.com/shared/commodity/valuation', (string)$shared->app_id, (string)$shared->app_key, [
                 'code' => $code,
