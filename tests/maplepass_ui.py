@@ -305,6 +305,7 @@ def check_desk(page, width):
         dict(id="pro20x-direct-monthly", name="ChatGPT 直付 Pro 20x", direct=True, regions=[dict(name="瑞典", code="SE")]),
         dict(id="promax-monthly", name="ChatGPT Pro Max", direct=True, regions=[dict(name="美国", code="US")]),
         dict(id="go-monthly", name="ChatGPT Go", direct=True, regions=[dict(name="德国", code="DE")]),
+        dict(id="subscription-upgrade", name="Plus / Pro 升级", direct=False, regions=[dict(name="菲律宾", code="PH")]),
         dict(id="credits", name="ChatGPT Credits", direct=False, regions=[]),
     ]
 
@@ -347,6 +348,11 @@ def check_desk(page, width):
                 if state == "unavailable":
                     return route.fulfill(json={"code": 0, "msg": "地区暂不可用，请重新选择"})
                 data = dict(id=12, price="150.55", listed=True)
+            if action == "publishUpgrade":
+                assert payload["pricing"] == "regional_20" and payload["category"] == 2
+                assert payload["targetPlan"] == payload["checkoutCountry"] == "AUTO"
+                assert payload["autoRechargeCapUsd"] == "600" and "price" not in payload and "cost" not in payload
+                data = dict(id=13, pricing="regional_20", listed=True)
         if url.path == "/admin/api/store/maple":
             assert parse_qs(request.post_data)["id"] == ["7"]
             data = {"walletBalanceUsdt": "22.40"}
@@ -416,6 +422,17 @@ def check_desk(page, width):
         get("upgrades").click()
         assert panel.locator("select[name=operation]").input_value() == "config"
         page.keyboard.press("Escape")
+        host.get_by_role("button", name="上架升级商品").click()
+        assert field("region").input_value() == "AUTO" and field("targetPlan").input_value() == "AUTO"
+        assert not field("price").is_visible() and not field("cost").is_visible()
+        field("category").select_option("2")
+        check_layout()
+        snap("regional")
+        get("actions").locator("button").click()
+        assert "20%" in get("summary").inner_text() and "600 USD" in get("summary").inner_text()
+        get("publish").click()
+        wait_text("status", "#13")
+        assert "按账号报价" in get("status").inner_text()
         first = host.get_by_role("button", name="选择上架 ChatGPT Plus")
         first.focus()
         page.keyboard.press("Enter")

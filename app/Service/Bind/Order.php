@@ -23,6 +23,7 @@ use App\Service\Email;
 use App\Service\FeishuOrder;
 use App\Service\MapleCdk;
 use App\Service\MapleUpgrade;
+use App\Service\MapleUpgradeQuote;
 use App\Service\Shared;
 use App\Util\CardFile\Link;
 use App\Util\Client;
@@ -65,6 +66,7 @@ class Order implements \App\Service\Order
         'coupon',
         'shared_id',
         'shared_code',
+        'maple_upgrade',
         'shared_premium',
         'shared_premium_type',
         'draft_status',
@@ -203,6 +205,9 @@ class Order implements \App\Service\Order
 
         if (!$commodity) {
             throw new JSONException("商品不存在#1");
+        }
+        if (MapleUpgrade::isProduct($commodity)) {
+            throw new JSONException('请先查询并确认会员升级报价');
         }
 
         //数量必须为正。虽然 trade() 已有 num<=0 守卫，但 valuation() 也被前台询价/插件下单等路径调用，
@@ -724,7 +729,16 @@ class Order implements \App\Service\Order
 
         $widget = [];
 
-        if ($commodity->widget) {
+        $upgrade = null;
+        if ($commodity->maple_upgrade && !MapleUpgrade::isProduct($commodity)) {
+            throw new JSONException('会员升级商品的卡台配置不可用');
+        }
+        if (MapleUpgrade::isProduct($commodity)) {
+            if ($num !== 1 || $cardId !== 0 || $race !== '' || $sku || $coupon !== '' || $invoice !== null) {
+                throw new JSONException('会员升级仅支持单件报价购买，不可叠加优惠券或其他规格');
+            }
+            $upgrade = MapleUpgradeQuote::confirmed($commodity, (int)$owner, $map);
+        } elseif ($commodity->widget) {
             $widgetList = (array)json_decode((string)$commodity->widget, true);
             foreach ($widgetList as $item) {
                 if (($item['type'] ?? '') === 'custom') {
@@ -817,7 +831,10 @@ class Order implements \App\Service\Order
 
         $rent = 0;
 
-        if ($commodity->shared) {
+        if ($upgrade !== null) {
+            $stock = 1;
+            $rent = $upgrade['price']['cost'];
+        } elseif ($commodity->shared) {
             $stock = $this->shared->getItemStock((clone $commodity), $commodity->shared, $commodity->shared_code, $race ?: null, $sku ?: []);
 
             $rent = $this->shared->getValuation((clone $commodity), $commodity->shared, $commodity->shared_code, $num, $race, $sku, $cardId);
@@ -837,7 +854,7 @@ class Order implements \App\Service\Order
 
         PurchaseLimit::assert($commodity, (int)$owner, (int)$num);
 
-        $amount = $this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $userGroup);
+        $amount = $upgrade['price']['base'] ?? $this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $userGroup);
         //对接商品的上游实时报价（询价失败为 0）；下面的 getCost 兜底只是本地估算，不能拿来判断亏本
         $quotedRent = $rent;
         $rent == 0 && $rent = $this->getCost($commodity, $num, $race, $sku, $cardId);
@@ -854,7 +871,7 @@ class Order implements \App\Service\Order
                 $amount = $shopService->getSubstationPrice($commodity, $amount, $num);
                 $_userGroup = UserGroup::get($_user->recharge);
 
-                $rebate = (new Decimal($amount))->sub($this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $_userGroup))->getAmount();
+                $rebate = (new Decimal($amount))->sub($upgrade['price']['base'] ?? $this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $_userGroup))->getAmount();
             }
         } else {
             if ($commodity->owner > 0) {
@@ -868,7 +885,7 @@ class Order implements \App\Service\Order
             $x_user = User::query()->find($from);
             $x_userGroup = UserGroup::get($x_user->recharge);
 
-            $x_amount = $this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $x_userGroup);
+            $x_amount = $upgrade['price']['base'] ?? $this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $x_userGroup);
 
             $fixed = null;
             if ((int)$commodity->owner === 0) {
@@ -947,14 +964,20 @@ class Order implements \App\Service\Order
         if (MapleCdk::isProduct($commodity)) {
             \App\Util\Schema::ensureMapleCdk();
         }
-        if (MapleUpgrade::isProduct($commodity)) {
+        $expectedPayable = null;
+        if ($upgrade !== null) {
             \App\Util\Schema::ensureMapleUpgrade();
+            $expectedPayable = $map['maple_payable'] ?? null;
+            if (!is_string($expectedPayable) || !preg_match('/^\d{1,10}\.\d{2}$/D', $expectedPayable)) {
+                throw new JSONException('请先确认本次升级实付金额');
+            }
         }
         if ($invoice !== null) {
             \App\Util\Schema::ensureOrderInvoice();
         }
         DB::connection()->getPdo()->exec("set session transaction isolation level serializable");
-        $result = Db::transaction(function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource) {
+        $upgradeCache = null;
+        $checkout = function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource, $upgrade, $expectedPayable, &$upgradeCache) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
 
             if ((int)$lockedCommodity->status !== 1) {
@@ -1056,6 +1079,14 @@ class Order implements \App\Service\Order
             $notice = null;
 
             hook(Hook::USER_API_ORDER_TRADE_PAY_BEGIN, $lockedCommodity, $order, $pay);
+
+            if ($upgrade !== null) {
+                $payable = $pay->handle === '#system' ? (string)$order->amount : \App\Util\PayLimit::payable($pay, (string)$order->amount);
+                if (bccomp($payable, $expectedPayable, 2) !== 0) {
+                    throw new JSONException('支付方式或实付金额已变化，请重新确认');
+                }
+                $upgradeCache = MapleUpgradeQuote::bind($upgrade, $lockedCommodity, $order, $payable);
+            }
 
             $url = "";
             if ((float)$order->amount <= 0) {
@@ -1166,8 +1197,18 @@ class Order implements \App\Service\Order
                 ],
                 $notice,
             ];
-        });
-        [$result, $notice] = $result;
+        };
+        try {
+            [$result, $notice] = Db::transaction($checkout);
+        } catch (\Throwable $error) {
+            if ($upgradeCache !== null) {
+                MapleUpgradeQuote::forget($upgradeCache);
+            }
+            throw $error;
+        }
+        if ($upgrade !== null) {
+            \Kernel\Util\Session::remove('maple_quote_' . $commodity->id);
+        }
         if ($notice && ($notice[0]->maple_cdk_target || $notice[0]->maple_upgrade_target)) {
             $notice = $notice[0]->maple_cdk_target
                 ? $this->finishMapleDelivery($notice)
@@ -1324,7 +1365,7 @@ class Order implements \App\Service\Order
         return [$order, false];
     }
 
-    /** 付款后提交 MaplePass 升级任务。升级没有 CDK，任务受理后作为已交付并保留任务编号。 */
+    /** 付款后提交升级任务，只有上游明确成功才算已交付。 */
     private function finishMapleUpgradeDelivery(array $notice): array
     {
         [$order, $held] = $notice;
@@ -1332,26 +1373,18 @@ class Order implements \App\Service\Order
             return $notice;
         }
         try {
-            $secret = MapleUpgrade::submitForOrder($order);
-            $order = DB::transaction(function () use ($order, $secret) {
-                $locked = \App\Model\Order::query()->lockForUpdate()->findOrFail($order->id);
-                if ((int)$locked->refund_status !== \App\Model\Order::REFUND_NONE || (int)$locked->status !== 1) {
-                    return $locked;
-                }
-                $locked->secret = $secret;
-                $locked->delivery_status = 1;
-                $locked->shared_error = null;
-                $locked->save();
-                return $locked;
-            });
+            $order = MapleUpgrade::submitForOrder($order);
         } catch (\Throwable $error) {
             $reason = $error instanceof JSONException ? self::sharedFailureReason($error) : '升级结果未确认，请核对 MaplePass 任务记录';
+            $uncertain = DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->exists();
+            $failure = $uncertain ? MapleUpgrade::RUNNING : mb_substr('MaplePass upgrade: ' . $reason, 0, 255);
+            $message = $uncertain ? MapleUpgrade::WAITING : self::SHARED_HOLD_SECRET;
             try {
                 \App\Model\Order::query()->whereKey($order->id)->where('status', 1)
                     ->where('refund_status', \App\Model\Order::REFUND_NONE)->where('delivery_status', 0)
                     ->where('shared_error', MapleUpgrade::PENDING)->update([
-                        'shared_error' => mb_substr('MaplePass 升级：' . $reason, 0, 255),
-                        'secret' => self::SHARED_HOLD_SECRET,
+                        'shared_error' => $failure,
+                        'secret' => $message,
                     ]);
                 $order->refresh();
             } catch (\Throwable) {
@@ -1808,6 +1841,9 @@ class Order implements \App\Service\Order
             throw new JSONException("当前商品已停售");
         }
 
+        if (MapleUpgrade::isProduct($commodity)) {
+            throw new JSONException('请先查询并确认会员升级报价');
+        }
         $data = [];
         $config = Ini::toArray((string)$commodity->config);
 

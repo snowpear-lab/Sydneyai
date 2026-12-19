@@ -940,6 +940,9 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            if (MapleUpgrade::isProduct($commodity)) {
+                return $num === 1 && (int)$commodity->status === 1;
+            }
             $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
             return $num >= $item['minimum'] && $num <= $item['stock'];
         }
@@ -969,6 +972,9 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            if (str_starts_with((string)$commodity->shared_code, MapleUpgrade::PREFIX)) {
+                throw new JSONException('会员升级仅支持按账号报价付款后提交');
+            }
             if (str_starts_with((string)$commodity->shared_code, 'cdk:')) {
                 throw new JSONException('自助兑换卡密只允许在付款确认后生成');
             }
@@ -1453,6 +1459,10 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            if (MapleUpgrade::isProduct($commodity)) {
+                $stock = (int)((int)$commodity->status === 1);
+                return ['stock' => $stock, 'count' => $stock, 'minimum' => 1, 'maximum' => 1];
+            }
             $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
             $item['count'] = (int)$item['stock'];
             return $item;
@@ -1516,6 +1526,9 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            if (MapleUpgrade::isProduct($commodity)) {
+                return (int)$commodity->status === 1 ? '1' : '0';
+            }
             return (string)$this->mapleProduct($shared, $code)['stock'];
         }
         if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
@@ -1607,6 +1620,9 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            if (str_starts_with($code, MapleUpgrade::PREFIX)) {
+                throw new JSONException('请先查询并确认会员升级报价');
+            }
             $item = $this->mapleProduct($shared, $code, $num);
             if ($num < $item['minimum'] || $num > $item['maximum']) {
                 throw new JSONException("本商品单次可购买 {$item['minimum']} 至 {$item['maximum']} 件");
@@ -1979,6 +1995,10 @@ class Shared implements \App\Service\Shared
             return false;
         }
 
+        // 升级按账号单独报价，批发商品目录没有对应 SKU。
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS && str_starts_with((string)$commodity->shared_code, MapleUpgrade::PREFIX)) {
+            return false;
+        }
         $remoteItem = $this->item($shared, $commodity->shared_code);
         $remoteConfig = Ini::toConfig($remoteItem['config'] ?: []);
         $_config = $remoteItem['config'] ?: [];

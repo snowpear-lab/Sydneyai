@@ -131,7 +131,7 @@
                                 <label><span data-desk="costLabel"></span><input type="number" name="cost" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
                                 <label><span data-desk="priceLabel"></span><input type="number" name="price" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
                                 <label>#{t("单次限购量")}<input type="number" name="maximum" inputmode="numeric" min="1" max="1000" required value="1"></label>
-                                <label data-desk="upgradeCap" hidden>#{t("自动充值上限（USD）")}<input type="number" name="autoRechargeCapUsd" inputmode="decimal" min="0.01" max="1000" step="0.01" value="1000"></label>
+                                <label data-desk="upgradeCap" hidden>#{t("自动充值上限（USD）")}<input type="number" name="autoRechargeCapUsd" inputmode="decimal" min="0.01" max="1000" step="0.01" value="600"></label>
                                 <p class="mp-wide">#{t("完整成本要计入订阅费、制码费和其他支出。兑换时由卡台从可用虚拟卡扣取订阅费。")}</p>
                             </div>
                             <div class="desk-actions" data-desk="actions">
@@ -154,5 +154,5 @@
     </div>
 </div>
 #{ready("/assets/admin/controller/shared/maple.js?rev=20261219-desk1")}
-#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261219-desk1")}
+#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261220-regional")}
 #{include file="../Footer.html"}

@@ -15,7 +15,11 @@ final class MaplePlans
     {
         $client = MaplePass::forStore($account);
         $response = $client->displayResult($client->card('config'), []);
-        $config = $response['data'] ?? $response;
+        return self::fromConfig($account, $response['data'] ?? $response);
+    }
+
+    public static function fromConfig(Shared $account, array $config): array
+    {
         if (!is_array($config['plans'] ?? null) || !is_array($config['planRegions'] ?? null)) {
             throw new JSONException('卡台未返回套餐和可用地区，请核对套餐查询权限后刷新');
         }

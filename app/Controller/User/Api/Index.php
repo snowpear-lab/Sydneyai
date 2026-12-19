@@ -219,7 +219,7 @@ class Index extends User
             ->select([
                 'id', 'name', 'cover',
                 'status', 'delivery_way', 'price',
-                'user_price', 'merchant_prices',
+                'user_price', 'merchant_prices', 'shared_code',
                 'level_disable', 'level_price', 'hide', 'owner', 'inventory_hidden', "recommend", 'category_id', 'stock', 'shared_id', 'shared_stock',
                 'tags',
                 //下面几列只用于算出 seckill_active / has_wholesale 两个展示字段，
@@ -254,6 +254,11 @@ class Index extends User
 
         //最终的商品数据遍历
         foreach ($data as $key => $val) {
+            $regional = $val['shared_id'] && str_starts_with((string)$val['shared_code'], MapleUpgrade::PREFIX);
+            unset($data[$key]['shared_code']);
+            if ($regional) {
+                $data[$key]['maple_upgrade'] = true;
+            }
             $data[$key]['merchant_display_prices'] = !MerchantPricing::isSubstation() && (int)($commodity[$key]->getAttributes()['owner'] ?? 0) === 0
                 ? MerchantPricing::displayPrices($commodity[$key])
                 : [];
@@ -296,7 +301,7 @@ class Index extends User
                     asort($options, SORT_NUMERIC);
                     $minimumSku[$name] = (string)array_key_first($options);
                 }
-                if ($races !== [] || $minimumSku !== [] || $user || MerchantPricing::isSubstation()) {
+                if (!$regional && ($races !== [] || $minimumSku !== [] || $user || MerchantPricing::isSubstation())) {
                     $tradeAmount = null;
                     foreach ($races ?: [null] as $race) {
                         $amount = $this->order->valuation(commodity: $commodity[$key], num: 1, race: $race === null ? null : (string)$race, sku: $minimumSku, group: $userGroup);
@@ -704,6 +709,7 @@ class Index extends User
 
         foreach ($data['list'] as &$item) {
             //发货留言统一在这里定版：优先订单快照，老订单回退商品表（issue #813）。
+            MapleUpgrade::refreshRow($item);
             //各主题读的都是 order.leave_message，这里给全了它们就都对
             $item['leave_message'] = \App\Model\Order::resolveLeaveMessage(
                 $item['leave_message'] ?? null,
@@ -776,6 +782,7 @@ class Index extends User
         //验证通过，重置该订单的失败计数，避免正常用户多次查看被误伤
         Throttle::clear("secret:no:{$tradeNo}:{$ip}");
 
+        MapleUpgrade::refreshTask($order);
         $widget = MapleUpgrade::redactWidget($order->widget);
 
         hook(Hook::USER_API_INDEX_QUERY_SECRET, $order);

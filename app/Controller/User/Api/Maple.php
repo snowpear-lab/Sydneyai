@@ -6,39 +6,40 @@ namespace App\Controller\User\Api;
 use App\Controller\Base\API\User;
 use App\Interceptor\UserVisitor;
 use App\Interceptor\Waf;
+use App\Model\Business;
 use App\Model\Commodity;
-use App\Service\MapleCardRequest;
-use App\Service\MaplePass;
+use App\Model\Config;
 use App\Service\MapleUpgrade;
+use App\Service\MapleUpgradeQuote;
+use App\Util\Client;
+use App\Util\Throttle;
 use Kernel\Annotation\Interceptor;
 use Kernel\Exception\JSONException;
 
 #[Interceptor([Waf::class, UserVisitor::class], Interceptor::TYPE_API)]
 class Maple extends User
 {
-    /** 查询升级所需金额。只返回脱敏结果，不保存客户会话。 */
+    /** 只向当前买家返回报价状态、地区、套餐和应付金额。 */
     public function upgradeQuote(): array
     {
         $id = is_scalar($_POST['item_id'] ?? null) ? (int)$_POST['item_id'] : 0;
-        $session = $_POST['authSessionJson'] ?? null;
-        $target = $_POST['targetPlan'] ?? null;
-        if ($id < 1 || !is_string($session) || !is_string($target)) {
-            throw new JSONException('请填写商品和已授权账号会话');
+        if ($id < 1 || ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
+            throw new JSONException('请从商品页查询升级报价');
+        }
+        $poll = isset($_POST['maple_quote_token']);
+        if (Throttle::tooMany('maple:quote:' . (int)$poll . ':' . Client::getAddress(), $poll ? 60 : 6, 60)) {
+            throw new JSONException('查询过于频繁，请稍后重试');
         }
         $commodity = Commodity::with('shared')->whereKey($id)->first();
-        if (!$commodity || !MapleUpgrade::isProduct($commodity)) {
-            throw new JSONException('该商品不是 MaplePass 会员升级商品');
+        $business = Business::get();
+        if (!$commodity || (int)$commodity->status !== 1 || !MapleUpgrade::isProduct($commodity)
+            || ($business && !$business->sells($commodity))) {
+            throw new JSONException('该升级商品暂不可用');
         }
-        $config = MapleUpgrade::config($commodity);
-        if ($config['targetPlan'] !== $target) {
-            throw new JSONException('升级目标与商品不匹配，请刷新商品后重试');
+        $owner = (int)($this->getUser()?->id ?? 0);
+        if (!$owner && (Config::get('force_login') == 1 || $commodity->only_user == 1 || $commodity->purchase_count > 0)) {
+            throw new JSONException('请登录后查询升级报价');
         }
-        [, , $payload] = MapleCardRequest::build('quote', [
-            'targetPlan' => $target, 'authSessionJson' => $session,
-        ]);
-        $result = MaplePass::forStore($commodity->shared)->card('quote', [
-            'targetPlan' => $target, 'authSessionJson' => $session,
-        ]);
-        return $this->json(data: MaplePass::forStore($commodity->shared)->displayResult($result, $payload));
+        return $this->json(data: MapleUpgradeQuote::query($commodity, $owner, $_POST));
     }
 }

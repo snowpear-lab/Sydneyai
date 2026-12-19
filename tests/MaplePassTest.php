@@ -541,5 +541,6 @@ namespace {
     rejects(fn() => $controller->save(), '汇率');
     check(Http::$responses === [] && !str_contains(json_encode($db->table('manage_log')->get()), $key), 'Credential in logs or unused response');
     echo "New account, failed authorization, no exchange rate and credential privacy passed.\n";
+    require __DIR__ . '/MapleUpgradeScenarios.php';
     ob_end_flush();
 }

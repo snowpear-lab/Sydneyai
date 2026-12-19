@@ -76,7 +76,11 @@ final class MapleCardRequest
 
     private static function upgrade(array $input): array
     {
-        return self::plan($input) + self::session($input) + self::payment($input, true) + [
+        $plan = self::plan($input);
+        if (isset($input['targetPlan'])) {
+            $plan += self::quote($input) + ['upgradePath' => self::id($input, 'upgradePath')];
+        }
+        return $plan + self::session($input) + self::payment($input, true) + [
             'clientOrderId' => self::id($input, 'clientOrderId'),
             'cancelAutoRenew' => self::flag($input, 'cancelAutoRenew'),
         ];

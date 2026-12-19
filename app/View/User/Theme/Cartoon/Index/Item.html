@@ -29,6 +29,16 @@
     .item-checkout .invoice-fields[hidden] { display: none; }
     .item-checkout__next { width: 100%; padding: 13px; border: 0; border-radius: 12px; color: var(--md-on-primary); background: var(--md-primary); font-weight: 700; cursor: pointer; }
     .item-checkout__next:disabled { opacity: .5; cursor: not-allowed; }
+    .maple-quote { display: grid; gap: 12px; min-width: 0; }
+    .maple-quote [hidden] { display: none !important; }
+    .maple-quote textarea { width: 100%; min-height: 90px; resize: vertical; overflow-wrap: anywhere; }
+    .maple-quote__consent { display: flex; align-items: flex-start; gap: 8px; font-size: .92rem; line-height: 1.55; }
+    .maple-quote__consent input { margin-top: .3em; flex: none; }
+    .maple-quote__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .maple-quote__row select { flex: 1 1 148px; min-width: 0; }
+    .maple-quote__status { font-weight: 600; overflow-wrap: anywhere; }
+    .maple-quote__status:empty { display: none; }
+    .maple-quote__status[data-state=error] { color: var(--bs-danger-text-emphasis, #b32727); }
     @media (max-width: 767px) { .item-checkout__grid { grid-template-columns: 1fr; } }
 </style>
 <main class="container py-4 item-page">
@@ -51,7 +61,7 @@
                             #{if $item.seckill_status == 1}
                                 <span class="badge-soft snap-up" style="display: none;"></span>
                             #{/if}
-                            <span class="badge-soft badge-soft-success">#{if $item.delivery_way == 0}#{t("自动发货")}#{else}#{t("在线发货")}#{/if}</span>
+                            <span class="badge-soft badge-soft-success">#{if !empty($item.maple_upgrade)}#{t("账号升级")}#{elseif $item.delivery_way == 0}#{t("自动发货")}#{else}#{t("在线发货")}#{/if}</span>
                             <span class="badge-soft badge-soft-danger item-stock" style="display: none;"></span>
                             <span class="badge-soft badge-soft-info shared-button"><i
                                         class="fa-duotone fa-regular fa-share-from-square"></i></span>
@@ -120,7 +130,26 @@
                                 </div>
                             #{/if}
 
-                            #{widget_render($item.widget)}
+                            #{if !empty($item.maple_upgrade)}
+                                <section class="maple-quote" aria-label="#{t('会员升级报价')}">
+                                    <label class="form-label mb-0" for="maple-session">#{t("账号授权会话")}</label>
+                                    <textarea class="form-control" id="maple-session" rows="3" autocomplete="off" spellcheck="false"
+                                              maxlength="131072" placeholder="#{t('粘贴本人已授权的 authSessionJson')}"></textarea>
+                                    <label class="maple-quote__consent">
+                                        <input type="checkbox" id="maple-agree">
+                                        <span>#{t("我授权本站将会话提交给 MaplePass 检测账单地区、查询价格，并在付款后为此账号升级。")}</span>
+                                    </label>
+                                    <button class="btn btn-outline-primary" id="maple-check" type="button">#{t("检测账号与账单地区")}</button>
+                                    <div class="maple-quote__status" id="maple-account" aria-live="polite"></div>
+                                    <div class="maple-quote__row" hidden>
+                                        <select class="form-select" id="maple-target" aria-label="#{t('升级目标套餐')}"></select>
+                                        <button type="button" class="btn btn-outline-primary" id="maple-price">#{t("查询升级价格")}</button>
+                                    </div>
+                                    <div class="maple-quote__status" id="maple-status" role="status"></div>
+                                </section>
+                            #{else}
+                                #{widget_render($item.widget)}
+                            #{/if}
 
                             <div>
                                 <label class="form-label mb-1">#{t("查询密码")}</label>
@@ -128,6 +157,9 @@
                                        required autocomplete="new-password" placeholder="#{t('设置6至32位查询密码，请妥善保存')}">
                             </div>
 
+                            #{if !empty($item.maple_upgrade)}
+                                <input type="hidden" name="num" value="1">
+                            #{else}
                             <div>
                                 <label class="form-label mb-1">#{t("购买数量")}</label>
                                 <div class="input-group qty-group">
@@ -141,6 +173,7 @@
                                 #{/if}
                             </div>
 
+                            #{/if}
                             #{if $item.trade_captcha == 1}
                                 <div>
                                     <label class="form-label mb-1">#{t("人机验证")}</label>
@@ -155,7 +188,7 @@
                                 </div>
                             #{/if}
 
-                            <button type="button" class="item-checkout__next" disabled>#{t("立即购买")}</button>
+                            <button type="button" class="item-checkout__next" disabled>#{if !empty($item.maple_upgrade)}#{t("确认报价并结算")}#{else}#{t("立即购买")}#{/if}</button>
                             <section class="item-checkout" hidden aria-label="#{t('订单结算')}">
                                 <div class="item-checkout__inner">
                                     <div class="item-checkout__head">
@@ -195,7 +228,7 @@
                                             #{/if}
                                             <div class="item-checkout__card">
                                                 <h3>#{t("提交订单")}</h3>
-                                                <div class="item-checkout__total"><span>#{t("应付金额（预估）")}</span><span class="item-checkout__price"></span></div>
+                                                <div class="item-checkout__total"><span>#{if !empty($item.maple_upgrade)}#{t("已确认报价")}#{else}#{t("应付金额（预估）")}#{/if}</span><span class="item-checkout__price"></span></div>
                                                 <div class="cash-pay" style="display: none;">
                                                     <label class="form-label mb-2">#{t("选择支付方式")}</label>
                                                     <div class="pay-list"></div>
@@ -227,5 +260,5 @@
 
 
 </main>
-#{ready("/assets/user/controller/index/item.js?order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1")}
+#{ready("/assets/user/controller/index/item.js?order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&regional=1")}
 #{include file="./Footer.html"}

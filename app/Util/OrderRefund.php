@@ -8,6 +8,8 @@ use App\Model\Bill;
 use App\Model\Order;
 use App\Model\Pay;
 use App\Model\User;
+use App\Service\MapleCdk;
+use App\Service\MapleUpgrade;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Exception\JSONException;
 use Kernel\Util\Decimal;
@@ -179,6 +181,9 @@ final class OrderRefund
         }
         if ((int)($order->refund_status ?? 0) !== Order::REFUND_NONE) {
             throw new JSONException("该订单已经退过款了");
+        }
+        if (in_array((string)$order->shared_error, [MapleCdk::PENDING, MapleUpgrade::PENDING, MapleUpgrade::RUNNING], true)) {
+            throw new JSONException('上游任务处理中，暂不能退款');
         }
         $buyer = (int)$order->owner > 0 ? User::query()->find((int)$order->owner) : null;
         if (!$buyer) {

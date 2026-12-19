@@ -655,6 +655,16 @@ final class Schema
                 $table->dateTime('created_at');
             });
         }
+        if (!$schema->hasTable('maple_upgrade_quote')) {
+            $schema->create('maple_upgrade_quote', static function (Blueprint $table): void {
+                $table->engine = 'InnoDB';
+                $table->charset = 'utf8mb4';
+                $table->string('reference', 64)->primary();
+                $table->string('trade_no', 64)->unique();
+                $table->text('snapshot');
+                $table->unsignedInteger('expires_at');
+            });
+        }
     }
 
     /** 支付接口单笔限额：含手续费的实付金额超出范围时拒绝下单/充值（#1129，3.8.6） */

@@ -14,10 +14,12 @@ use App\Model\Shared;
 use App\Service\Image;
 use App\Service\MapleCdk;
 use App\Service\MaplePass;
+use App\Service\MapleUpgrade;
 use App\Service\Query;
 use App\Util\Date;
 use App\Util\Ini;
 use App\Util\Str;
+use App\Util\Throttle;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Annotation\Inject;
 use Kernel\Annotation\Interceptor;
@@ -1099,6 +1101,9 @@ class Store extends Manage
         if (!$store) {
             throw new JSONException('未找到该店铺');
         }
+        if ((int)$store->type !== \App\Service\Bind\Shared::TYPE_MAPLE_PASS || $store->app_id !== MaplePass::CARD_ACCOUNT) {
+            throw new JSONException('MaplePass card account required');
+        }
         $client = MaplePass::forStore($store);
         $action = $_POST['action'] ?? '';
         // 整个表单作为一个 secret 字段提交，现有请求日志在序列化前会将它整体脱敏。
@@ -1111,11 +1116,20 @@ class Store extends Manage
             'upgrade', 'cancel', 'subscriptionCancel', 'subscriptionRenew', 'open', 'batchOpen',
             'recharge', 'createCdks', 'voidCdk', 'configure',
         ], true);
+        $manageId = (int)($this->getManage()?->id ?? 0);
+        if ($write && Throttle::tooMany('maple:admin:' . $manageId . ':' . $action, 10, 60)) {
+            throw new JSONException('卡台写操作过于频繁，请稍后重试');
+        }
         if ($write || in_array($action, ['quote', 'accountCheck'], true)) {
             if (($input['confirm'] ?? null) !== true) {
                 throw new JSONException('请确认本次卡台操作');
             }
             ManageLog::log($this->getManage(), "MaplePass 店铺 {$store->id} 请求 {$action}");
+        }
+        if ($action === 'recharge' && array_key_exists('amountUsd', $input)) {
+            $input['amountUsd'] = MapleUpgrade::autoRechargeCap($input['amountUsd']);
+        } elseif (in_array($action, ['open', 'batchOpen'], true) && array_key_exists('initialAmount', $input)) {
+            $input['initialAmount'] = MapleUpgrade::autoRechargeCap($input['initialAmount']);
         }
         try {
             if ($action === 'catalog') {

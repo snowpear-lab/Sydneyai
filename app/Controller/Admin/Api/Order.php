@@ -12,6 +12,7 @@ use App\Interceptor\ManageSession;
 use App\Interceptor\Owner;
 use App\Model\ManageLog;
 use App\Service\ManualOrderDelivery;
+use App\Service\MapleUpgrade;
 use App\Service\Query;
 use App\Util\CardFile\Link;
 use App\Util\Date;
@@ -361,6 +362,12 @@ class Order extends Manage
         // Display copy only: file links on the origin the admin is using; order.secret is untouched.
         // File ids let the admin preview through /admin/api/cardFile/download without counting a buyer download.
         if (is_array($data['list'] ?? null)) {
+            foreach ($data['list'] as &$row) {
+                if (array_key_exists('widget', $row)) {
+                    $row['widget'] = MapleUpgrade::redactWidget($row['widget']);
+                }
+            }
+            unset($row);
             $data['list'] = Link::decorateRows($data['list']);
             $tokens = [];
             foreach ($data['list'] as $row) {

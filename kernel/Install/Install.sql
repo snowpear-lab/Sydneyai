@@ -182,6 +182,7 @@ CREATE TABLE `__PREFIX__commodity`  (
                                         `coupon` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '优惠卷：0=关闭，1=启用',
                                         `shared_id` int UNSIGNED NULL DEFAULT NULL COMMENT '共享平台ID',
                                         `shared_code` varchar(64) CHARACTER SET utf8 COLLATE utf8_general_ci NULL DEFAULT NULL COMMENT '共享平台-商品代码',
+                                        `maple_upgrade` text NULL COMMENT 'MaplePass 会员升级商品参数',
                                         `shared_premium` float(10, 2) UNSIGNED NULL DEFAULT 0.00 COMMENT '商品加价',
                                         `shared_stock` json DEFAULT NULL COMMENT '库存信息',
                                         `stock` int(11) DEFAULT NULL COMMENT '库存',
@@ -445,6 +446,7 @@ CREATE TABLE `__PREFIX__order`  (
                                     `refund_time` datetime NULL DEFAULT NULL COMMENT '退款时间',
                                     `shared_error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '向上游下单失败的原因：非空=已付款但没取到货，等待重新向上游取货',
                                     `maple_cdk_target` varchar(96) NULL DEFAULT NULL COMMENT '建单时绑定的 MaplePass 店铺、套餐和数量',
+                                    `maple_upgrade_target` varchar(96) NULL DEFAULT NULL COMMENT '付款前绑定的升级店铺、套餐和数量',
                                     `supply_source` varchar(128) NULL DEFAULT NULL COMMENT '订单货源快照：店铺 ID、协议及发货方式',
                                     `invoice_info` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
                                     PRIMARY KEY (`id`) USING BTREE,
@@ -572,6 +574,24 @@ CREATE TABLE `__PREFIX__maple_cdk_issue` (
     `receipt` longtext NULL,
     `created_at` datetime NOT NULL,
     PRIMARY KEY (`reference`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+DROP TABLE IF EXISTS `__PREFIX__maple_upgrade_quote`;
+CREATE TABLE `__PREFIX__maple_upgrade_quote` (
+    `reference` varchar(64) NOT NULL PRIMARY KEY,
+    `trade_no` varchar(64) NOT NULL UNIQUE,
+    `snapshot` text NOT NULL,
+    `expires_at` int UNSIGNED NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+DROP TABLE IF EXISTS `__PREFIX__maple_upgrade_issue`;
+CREATE TABLE `__PREFIX__maple_upgrade_issue` (
+    `reference` varchar(80) NOT NULL PRIMARY KEY,
+    `shared_id` int UNSIGNED NOT NULL,
+    `product` varchar(64) NOT NULL,
+    `task_id` varchar(128) NULL,
+    `result` longtext NULL,
+    `created_at` datetime NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 DROP TABLE IF EXISTS `__PREFIX__shared`;

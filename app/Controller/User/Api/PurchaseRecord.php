@@ -9,6 +9,7 @@ use App\Entity\Query\Get;
 use App\Interceptor\UserSession;
 use App\Interceptor\Waf;
 use App\Service\Query;
+use App\Service\MapleUpgrade;
 use App\Util\CardFile\Link;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -47,6 +48,7 @@ class PurchaseRecord extends User
         });
         //发货留言以下单时的快照为准，老订单（3.5.9 之前）回退到商品当前留言（issue #813）
         foreach ($data['list'] as &$item) {
+            MapleUpgrade::refreshRow($item);
             $item['password_required'] = !empty($item['password']);
             unset($item['password']);
             if ($item['password_required']) {
