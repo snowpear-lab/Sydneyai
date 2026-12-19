@@ -81,7 +81,7 @@ final class MapleUpgrade
         return bcadd($value, '0', 2);
     }
 
-    /** Hide the customer authorization session in every order-information response. */
+    /** 只改查单和通知使用的副本，不改变其他商品的控件值或订单存储格式。 */
     public static function redactWidget(mixed $widget): ?array
     {
         if (is_string($widget)) {
@@ -96,15 +96,11 @@ final class MapleUpgrade
     private static function redactWidgetValue(array $value): array
     {
         foreach ($value as $key => $item) {
-            if (is_string($key) && strcasecmp($key, 'authSessionJson') === 0) {
-                if (is_array($item)) {
-                    if (array_key_exists('value', $item)) {
-                        $item['value'] = '[已隐藏]';
-                    }
-                    $value[$key] = $item;
-                } else {
-                    $value[$key] = '[已隐藏]';
-                }
+            if (is_string($key) && preg_match('/^(?:auth[_-]?session(?:[_-]?json)?|(?:access|session|refresh)[_-]?token|secret[_-]?payload)$/iD', $key)) {
+                // 旧控件的 value 也可能是数组。仅保留字段标题，丢弃其他附带数据。
+                $value[$key] = is_array($item) && array_key_exists('value', $item)
+                    ? ['cn' => is_string($item['cn'] ?? null) ? $item['cn'] : $key, 'value' => '[已隐藏]']
+                    : '[已隐藏]';
                 continue;
             }
             if (is_array($item)) {

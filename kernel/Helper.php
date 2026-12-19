@@ -375,16 +375,14 @@ if (!function_exists("maskSensitive")) {
         if (!is_array($data)) {
             return $data;
         }
-        // Keep bearer/session and payment fields out of request logs.  The
-        // widget values are stored as JSON strings, so the parent key must be
-        // treated as sensitive as well as the nested field names.
-        static $pattern = '/(pass|pwd|secret|token|cookie|authorization|salt|private_?key|public_?key|app_?secret|api_?key|mch_?key|md5_?key|auth_?session(?:_?json)?|widget|cvc|cvv|(^|_)pan$|(^|_)card_?(?:number|no)$|(^|_)number$|(^|_)key$|(^|_)sign$|^dj_invoice_(?:title|tax_no|email|registered_address|registered_phone|bank_name|bank_account)$)/i';
+        // 控件可能是 JSON 字符串或数组。命中敏感父字段时，子字段一并隐藏。
+        static $pattern = '/(pass|pwd|secret|token|cookie|authorization|salt|private_?key|public_?key|app_?secret|api_?key|mch_?key|md5_?key|auth[_-]?session|widget|cvc|cvv|(^|_)pan$|(^|_)card_?(?:number|no)$|(^|_)number$|(^|_)key$|(^|_)sign$|^dj_invoice_(?:title|tax_no|email|registered_address|registered_phone|bank_name|bank_account)$)/i';
         $masked = [];
         foreach ($data as $k => $v) {
-            if (is_array($v)) {
-                $masked[$k] = maskSensitive($v);
-            } elseif (is_string($k) && $v !== null && $v !== '' && preg_match($pattern, $k)) {
+            if (is_string($k) && $v !== null && $v !== '' && preg_match($pattern, $k)) {
                 $masked[$k] = '***';
+            } elseif (is_array($v)) {
+                $masked[$k] = maskSensitive($v);
             } else {
                 $masked[$k] = $v;
             }

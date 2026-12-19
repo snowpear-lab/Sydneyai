@@ -113,20 +113,23 @@ class RequestLogger
 
             self::ensureDirectory($baseDir);
 
+            $headers = maskSensitive($request->header());
+            // 来源地址还会在请求头中出现。只记录一份经过相同查询参数脱敏的地址。
+            unset($headers['Referer']);
             $data = [
                 'time' => Date::current(),
                 'ip' => Client::getAddress(),
                 'method' => $_SERVER['REQUEST_METHOD'] ?? '',
                 'uri' => self::maskUri((string)($_SERVER['REQUEST_URI'] ?? '')),
                 'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? '',
-                'referer' => self::maskDownloadTokens((string)($_SERVER['HTTP_REFERER'] ?? '')),
+                'referer' => self::maskUri((string)($_SERVER['HTTP_REFERER'] ?? '')),
                 // 敏感字段脱敏：避免明文密钥/密码/令牌/会话 Cookie 落盘（历史泄露根因）
                 'get' => self::maskDownloadTokensIn(maskSensitive($request->get())),
                 'post' => self::maskDownloadTokensIn(maskSensitive($request->post())),
                 'json' => self::maskDownloadTokensIn(maskSensitive($request->json())),
                 'raw_body' => '', // 原始请求体含明文密钥（如 key=xxx&private_key=xxx），不再记录
                 'cookies' => array_map(static fn($v) => '***', (array)$request->cookie()),
-                'headers' => self::maskDownloadTokensIn(maskSensitive($request->header()))
+                'headers' => self::maskDownloadTokensIn($headers)
             ];
 
             $json = json_encode(
@@ -182,8 +185,10 @@ class RequestLogger
             }
             $name = substr($pair, 0, $eq);
             $value = substr($pair, $eq + 1);
-            $masked = maskSensitive([$name => $value]);
-            $parts[] = $name . '=' . (string)($masked[$name] ?? $value);
+            // 仅解码用于判断的键名，保留原始查询串的编码和重复参数。
+            $key = trim(strtr(urldecode($name), ['[' => '_', ']' => '', '.' => '_', ' ' => '_']), '_');
+            $masked = maskSensitive([$key => $value]);
+            $parts[] = $name . '=' . (string)($masked[$key] ?? $value);
         }
 
         return $path . '?' . implode('&', $parts);
