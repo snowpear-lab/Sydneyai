@@ -26,6 +26,9 @@ final class ManualOrderDelivery
             if ((int)$order->status !== 1) {
                 throw new JSONException('仅已支付订单可以手动发货');
             }
+            if ($order->maple_cdk_target && (int)$order->refund_status !== Order::REFUND_NONE) {
+                throw new JSONException('该兑换订单已退款，不能发货');
+            }
 
             $commodity = Commodity::query()->where('id', (int)$order->commodity_id)->lockForUpdate()->first();
             if (!$commodity) {

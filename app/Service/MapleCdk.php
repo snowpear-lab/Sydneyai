@@ -1,0 +1,212 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\Model\Commodity;
+use App\Model\Order;
+use App\Model\Shared;
+use App\Util\Date;
+use App\Util\Schema;
+use Illuminate\Database\Capsule\Manager as DB;
+use Kernel\Exception\JSONException;
+
+final class MapleCdk
+{
+    public const PENDING = 'MaplePass CDK 待制码';
+
+    public static function catalog(Shared $shared): array
+    {
+        if ($shared->maple_catalog === null) {
+            return [];
+        }
+        $catalog = json_decode($shared->maple_catalog, true);
+        if (!is_array($catalog)) {
+            throw new JSONException('MaplePass 自助兑换套餐配置损坏');
+        }
+        return $catalog;
+    }
+
+    private static function productCode(array $plan): string
+    {
+        $code = 'cdk:' . $plan['checkoutCountry'] . ':' . $plan['planId'];
+        if (strlen($code) > 64) {
+            throw new JSONException('自助兑换套餐编号过长');
+        }
+        return $code;
+    }
+
+    /** 0.10 USDT 仅为制码费，兑换还会扣卡。必须由站长提供包含订阅费用的成本。 */
+    public static function configure(Shared $shared, array $input): array
+    {
+        $plan = MapleCardRequest::plan($input);
+        $code = self::productCode($plan);
+        $name = is_string($input['title'] ?? null) ? trim(strip_tags($input['title'])) : '';
+        $cost = $input['unit_price_usdt'] ?? null;
+        $maximum = filter_var($input['max_quantity'] ?? null, FILTER_VALIDATE_INT);
+        if ($name === '' || mb_strlen($name) > 128 || !is_numeric($cost)
+            || !preg_match('/^\d{1,9}(?:\.\d{1,6})?$/D', (string)$cost) || (float)$cost <= 0.10
+            || $maximum < 1 || $maximum > 1000 || !is_bool($input['in_stock'] ?? null)) {
+            throw new JSONException('请填写套餐名称、含订阅费的完整单张成本、启用状态及 1 至 1000 张限购量');
+        }
+        Schema::ensureMapleCdk();
+        return DB::transaction(static function () use ($shared, $code, $plan, $cost, $maximum, $name, $input): array {
+            $locked = Shared::query()->lockForUpdate()->findOrFail($shared->id);
+            MaplePass::forStore($locked);
+            $catalog = self::catalog($locked);
+            foreach ($catalog as $existing => $item) {
+                if ($existing !== $code && strcasecmp($existing, $code) === 0) {
+                    throw new JSONException('套餐编号与已有套餐仅大小写不同');
+                }
+            }
+            $catalog[$code] = $plan + [
+                'product' => $code, 'title' => $name, 'unit_price_usdt' => (string)$cost,
+                'max_quantity' => $maximum, 'in_stock' => $input['in_stock'],
+            ];
+            $json = json_encode($catalog, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            if (strlen($json) > 65535) {
+                throw new JSONException('自助兑换套餐已超过配置容量');
+            }
+            $locked->maple_catalog = $json;
+            if (!$locked->save()) {
+                throw new JSONException('保存自助兑换套餐失败');
+            }
+            return $catalog[$code];
+        });
+    }
+
+    public static function product(Shared $shared, string $code): array
+    {
+        return self::catalog($shared)[$code] ?? throw new JSONException('MaplePass 自助兑换套餐不存在');
+    }
+
+    public static function isProduct(Commodity $commodity): bool
+    {
+        return str_starts_with((string)$commodity->shared_code, 'cdk:')
+            && (int)$commodity->shared?->type === Bind\Shared::TYPE_MAPLE_PASS;
+    }
+
+    public static function target(Commodity $commodity, int $quantity): string
+    {
+        return $commodity->shared_id . '|' . $commodity->shared_code . '|' . $quantity;
+    }
+
+    public static function assertTarget(Order $order, Commodity $commodity): void
+    {
+        if (!self::isProduct($commodity) || $order->maple_cdk_target !== self::target($commodity, (int)$order->card_num)) {
+            throw new JSONException('制码店铺、套餐或数量与原订单不符，请人工核对');
+        }
+    }
+
+    public static function issueForOrder(Order $order): bool
+    {
+        $commodity = $order->commodity;
+        self::assertTarget($order, $commodity);
+        $shared = $commodity->shared;
+        $plan = self::product($shared, $commodity->shared_code);
+        return self::issue($shared, 'order:' . $order->trade_no, [
+            'planId' => $plan['planId'],
+            'checkoutCountry' => $plan['checkoutCountry'],
+            'quantity' => (int)$order->card_num,
+        ], $order) !== [];
+    }
+
+    /**
+     * 上游 /cdks 不提供幂等键。支付提交后在订单行锁内占用唯一请求号，
+     * 占用成功并提交事务后才允许发出 POST。挂起后的补查只读已核验的回执。
+     */
+    public static function issue(Shared $shared, string $reference, array $params, ?Order $order = null): array
+    {
+        if (DB::connection()->transactionLevel() !== 0) {
+            throw new JSONException('必须先完成付款事务才能制码');
+        }
+        [, , $payload] = MapleCardRequest::build('createCdks', $params);
+        $product = self::productCode($payload);
+        $quantity = $payload['quantity'];
+        if ($order ? $reference !== 'order:' . $order->trade_no : !preg_match('/^admin:[a-f0-9]{32}$/D', $reference)) {
+            throw new JSONException('制码请求与订单不匹配');
+        }
+        $client = DB::transaction(static function () use ($reference, $shared, $quantity, $product, $order): ?MaplePass {
+            if ($order) {
+                $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+                if (DB::table('maple_cdk_issue')->where('reference', $reference)->exists()) {
+                    return null;
+                }
+                if ((int)$locked->status !== 1 || (int)$locked->delivery_status !== 0
+                    || (int)$locked->refund_status !== Order::REFUND_NONE || $locked->shared_error !== self::PENDING
+                    || $locked->trade_no !== $order->trade_no
+                    || $locked->maple_cdk_target !== $shared->id . '|' . $product . '|' . $quantity) {
+                    throw new JSONException('当前订单状态不允许自动制码');
+                }
+                $commodity = Commodity::query()->lockForUpdate()->findOrFail($locked->commodity_id);
+                self::assertTarget($locked, $commodity);
+            }
+            $store = Shared::query()->lockForUpdate()->findOrFail($shared->id);
+            $client = MaplePass::forStore($store);
+            if ($order) {
+                $sku = self::product($store, $product);
+                if (!$sku['in_stock'] || $quantity > $sku['max_quantity']) {
+                    throw new JSONException('自助兑换套餐已停用或超出限购量');
+                }
+            }
+            try {
+                DB::table('maple_cdk_issue')->insert([
+                    'reference' => $reference, 'shared_id' => $shared->id, 'product' => $product,
+                    'quantity' => $quantity, 'created_at' => Date::current(),
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ((string)$e->getCode() !== '23000') {
+                    throw $e;
+                }
+                throw new JSONException('这笔制码请求已提交，请核对原有卡密记录');
+            }
+            return $client;
+        });
+
+        if (!$client) {
+            return [];
+        }
+        $response = $client->card('createCdks', $payload);
+        $data = $response['data'] ?? $response;
+        $items = $data['cdks'] ?? $data['codes'] ?? $data['items'] ?? $data;
+        if (!is_array($items) || count($items) !== $quantity || array_keys($items) !== range(0, $quantity - 1)) {
+            throw new JSONException('上游制码数量异常，请核对卡密列表，勿重复提交');
+        }
+        $codes = [];
+        foreach ($items as $item) {
+            $code = MapleCardRequest::code(is_array($item) ? ($item['code'] ?? $item['cdk'] ?? null) : $item);
+            if (is_array($item) && (($item['status'] ?? 'UNUSED') !== 'UNUSED'
+                || ($item['planId'] ?? $payload['planId']) !== $payload['planId']
+                || ($item['checkoutCountry'] ?? $payload['checkoutCountry']) !== $payload['checkoutCountry'])) {
+                throw new JSONException('上游返回的兑换卡状态或套餐不正确，请核对卡密列表');
+            }
+            if (isset($codes[strtoupper($code)])) {
+                throw new JSONException('上游返回了重复卡密，请核对卡密列表');
+            }
+            $codes[strtoupper($code)] = $code;
+        }
+        $values = array_values($codes);
+        if ($order && DB::table('maple_cdk_issue')->where('reference', $reference)->whereNull('receipt')
+            ->update(['receipt' => json_encode($values, JSON_THROW_ON_ERROR)]) !== 1) {
+            throw new JSONException('保存制码回执失败，请核对卡密列表');
+        }
+        return $values;
+    }
+
+    public static function delivery(Order $order, Commodity $commodity): string
+    {
+        self::assertTarget($order, $commodity);
+        $receipt = DB::table('maple_cdk_issue')->where('reference', 'order:' . $order->trade_no)
+            ->where('shared_id', $commodity->shared_id)->where('product', $commodity->shared_code)
+            ->where('quantity', $order->card_num)->value('receipt');
+        if (!$receipt) {
+            throw new JSONException('没有已核验的制码回执，请在卡台核对卡密后手动发货，不会重复制码');
+        }
+        $codes = json_decode($receipt, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($codes) || count($codes) !== (int)$order->card_num) {
+            throw new JSONException('制码回执数量异常');
+        }
+        return implode(PHP_EOL, array_map(static fn($code) => MapleCardRequest::code($code)
+            . PHP_EOL . 'https://maple11.app/?code=' . rawurlencode($code), $codes));
+    }
+}

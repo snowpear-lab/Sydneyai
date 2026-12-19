@@ -21,6 +21,7 @@ use App\Model\UserCommodity;
 use App\Model\UserGroup;
 use App\Service\Email;
 use App\Service\FeishuOrder;
+use App\Service\MapleCdk;
 use App\Service\Shared;
 use App\Util\CardFile\Link;
 use App\Util\Client;
@@ -941,6 +942,9 @@ class Order implements \App\Service\Order
 
         //挂起订单要写 shared_error；补列是 DDL，会隐式提交，必须在事务外做
         \App\Util\Schema::ensureOrderSharedError();
+        if (MapleCdk::isProduct($commodity)) {
+            \App\Util\Schema::ensureMapleCdk();
+        }
         if ($invoice !== null) {
             \App\Util\Schema::ensureOrderInvoice();
         }
@@ -999,6 +1003,9 @@ class Order implements \App\Service\Order
             $order->contact = trim((string)$contact);
             $order->delivery_status = 0;
             $order->card_num = $num;
+            if (MapleCdk::isProduct($lockedCommodity)) {
+                $order->maple_cdk_target = MapleCdk::target($lockedCommodity, $num);
+            }
             $order->user_id = (int)$lockedCommodity->owner;
             $order->rent = $rent;
 
@@ -1150,6 +1157,11 @@ class Order implements \App\Service\Order
             ];
         });
         [$result, $notice] = $result;
+        if ($notice && $notice[0]->maple_cdk_target) {
+            $notice = $this->finishMapleDelivery($notice);
+            $result['delivery_pending'] = (int)$notice[0]->delivery_status === 0;
+            $result['secret'] = (string)$notice[0]->secret;
+        }
         FeishuOrder::notifyAfterPayment($notice);
         $result["stock"] = $shopService->getItemStock($commodity, $race, $sku);
         return $this->presentDelivery($result);
@@ -1262,6 +1274,43 @@ class Order implements \App\Service\Order
         });
     }
 
+    /** 非幂等制码必须在付款提交之后进行。异常只挂起发货，不撤销已确认的付款。 */
+    private function finishMapleDelivery(array $notice): array
+    {
+        [$order, $held] = $notice;
+        if ($held || !$order->maple_cdk_target || $order->shared_error !== MapleCdk::PENDING) {
+            return $notice;
+        }
+        try {
+            if (!MapleCdk::issueForOrder($order)) {
+                return [$order->refresh(), false];
+            }
+            $order = DB::transaction(function () use ($order) {
+                $locked = \App\Model\Order::query()->lockForUpdate()->findOrFail($order->id);
+                if ($locked->shared_error !== MapleCdk::PENDING || (int)$locked->refund_status !== \App\Model\Order::REFUND_NONE
+                    || (int)$locked->delivery_status !== 0 || (int)$locked->status !== 1) {
+                    return $locked;
+                }
+                return $this->retrySharedDelivery($locked);
+            });
+        } catch (\Throwable $error) {
+            $reason = $error instanceof JSONException ? self::sharedFailureReason($error) : '制码结果未确认，请核对卡密列表和钱包流水';
+            try {
+                \App\Model\Order::query()->whereKey($order->id)->where('status', 1)
+                    ->where('refund_status', \App\Model\Order::REFUND_NONE)->where('delivery_status', 0)
+                    ->where('shared_error', MapleCdk::PENDING)->update([
+                        'shared_error' => mb_substr('MaplePass CDK：' . $reason, 0, 255),
+                        'secret' => self::SHARED_HOLD_SECRET,
+                    ]);
+                $order->refresh();
+            } catch (\Throwable) {
+                // 付款事务里已留下待处理标记。数据库恢复后站长可凭回执补发。
+                $order->secret = self::SHARED_HOLD_SECRET;
+            }
+        }
+        return [$order, false];
+    }
+
     public function orderSuccess(\App\Model\Order $order, ?bool &$deliveryHeld = null): string
     {
         $commodity = $order->commodity;
@@ -1296,7 +1345,18 @@ class Order implements \App\Service\Order
 
         $shared = $commodity->shared;
 
-        if ($shared) {
+        if ($order->maple_cdk_target || MapleCdk::isProduct($commodity)) {
+            // 即使收款前商品已被改绑也不得改走新店铺、本地卡库或其他批发协议。
+            $order->delivery_status = 0;
+            try {
+                MapleCdk::assertTarget($order, $commodity);
+                $order->shared_error = MapleCdk::PENDING;
+                $order->secret = '已付款，正在生成兑换码，请稍后刷新订单。';
+            } catch (JSONException $e) {
+                $order->shared_error = self::sharedFailureReason($e);
+                $order->secret = self::SHARED_HOLD_SECRET;
+            }
+        } elseif ($shared) {
             \App\Util\Context::set(Hook::CONTEXT_SHARED_TRADE, null);
             try {
                 $order->secret = $this->shared->trade($shared, $commodity, $order->contact, $order->card_num, (int)$order->card_id, $order->create_device, (string)$order->password, (string)$order->race, $order->sku ?: [], $order->widget, $order->trade_no, $order->invoice_info ? json_decode((string)$order->invoice_info, true) : null);
@@ -1361,7 +1421,7 @@ class Order implements \App\Service\Order
         $order->save();
 
         //对接单被插件接手（delivery_status 改回 0）时，货还没到，提醒邮件由接手方发
-        $deliveryDeferred = $shared && (int)$order->delivery_status !== 1;
+        $deliveryDeferred = ($shared || $order->maple_cdk_target) && (int)$order->delivery_status !== 1;
         if (!$deliveryDeferred) {
             $this->sendDeliveryEmail($order, $commodity);
         }
@@ -1571,7 +1631,7 @@ class Order implements \App\Service\Order
                 return $locked;
             }
             $commodity = $locked->commodity;
-            if (!$commodity || !$commodity->shared || !in_array((int)$commodity->shared->type, [\App\Service\Bind\Shared::TYPE_DUJIAO_NEXT, \App\Service\Bind\Shared::TYPE_CCAI], true)) {
+            if ($locked->maple_cdk_target || !$commodity || !$commodity->shared || !in_array((int)$commodity->shared->type, [\App\Service\Bind\Shared::TYPE_DUJIAO_NEXT, \App\Service\Bind\Shared::TYPE_CCAI], true)) {
                 throw new JSONException('订单不是该上游商品订单');
             }
             $locked->secret = $secret;
@@ -1648,7 +1708,7 @@ class Order implements \App\Service\Order
             //钱已经到账：向上游下单出什么错都不能让这笔付款回滚成「未支付」（#1172）
             return $this->payWithNotice($order, self::SHARED_FAIL_HOLD_ALL);
         });
-        FeishuOrder::notifyAfterPayment($notice);
+        FeishuOrder::notifyAfterPayment($this->finishMapleDelivery($notice));
         return $callback['success'];
     }
 
@@ -1765,6 +1825,9 @@ class Order implements \App\Service\Order
     {
         return DB::transaction(function () use ($race, $widget, $contact, $password, $num, $cardId, $commodity, $userId) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
+            if (MapleCdk::isProduct($lockedCommodity)) {
+                throw new JSONException('自助兑换套餐仅支持付款后发货，不能作为赠品');
+            }
             //赠品送的就是这张卡：订单的种类与规格以卡为准，发货前的规格复核才对得上
             $giftCard = $this->lockDraftCard($lockedCommodity, (int)$cardId);
             $giftSku = null;

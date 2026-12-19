@@ -444,6 +444,7 @@ CREATE TABLE `__PREFIX__order`  (
                                     `refund_amount` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '退回会员余额的金额',
                                     `refund_time` datetime NULL DEFAULT NULL COMMENT '退款时间',
                                     `shared_error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '向上游下单失败的原因：非空=已付款但没取到货，等待重新向上游取货',
+                                    `maple_cdk_target` varchar(96) NULL DEFAULT NULL COMMENT '建单时绑定的 MaplePass 店铺、套餐和数量',
                                     `invoice_info` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
                                     PRIMARY KEY (`id`) USING BTREE,
                                     UNIQUE INDEX `trade_no`(`trade_no` ASC) USING BTREE,
@@ -549,6 +550,17 @@ CREATE TABLE `__PREFIX__pay_config`  (
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
 
+DROP TABLE IF EXISTS `__PREFIX__maple_cdk_issue`;
+CREATE TABLE `__PREFIX__maple_cdk_issue` (
+    `reference` varchar(80) NOT NULL,
+    `shared_id` int UNSIGNED NOT NULL,
+    `product` varchar(64) NOT NULL,
+    `quantity` int UNSIGNED NOT NULL,
+    `receipt` longtext NULL,
+    `created_at` datetime NOT NULL,
+    PRIMARY KEY (`reference`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 DROP TABLE IF EXISTS `__PREFIX__shared`;
 CREATE TABLE `__PREFIX__shared`  (
                                      `id` int UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键id',
@@ -557,6 +569,7 @@ CREATE TABLE `__PREFIX__shared`  (
                                      `domain` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '店铺地址',
                                      `app_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '商户ID',
                                      `app_key` varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '密钥',
+                                     `maple_catalog` text NULL COMMENT 'MaplePass 自助兑换套餐及全成本报价',
                                      `create_time` datetime NOT NULL COMMENT '创建时间',
                                      `balance` decimal(14, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '余额(缓存)',
                                      `currency` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'CNY' COMMENT '上游站点货币代码',

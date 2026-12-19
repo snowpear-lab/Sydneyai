@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $domain
  * @property string $app_id
  * @property string $app_key
+ * @property string|null $maple_catalog 自助兑换套餐及成本
  * @property string $create_time
  * @property float $balance
  * @property string $currency 上游站点货币代码（默认 CNY；老库无此列时读到 null 同样按 CNY）
@@ -22,6 +23,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class Shared extends Model
 {
+    protected $hidden = ['app_key', 'maple_catalog'];
+
     /**
      * @var string
      */

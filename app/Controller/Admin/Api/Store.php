@@ -12,6 +12,8 @@ use App\Model\ManageLog;
 use App\Model\PriceTemplate;
 use App\Model\Shared;
 use App\Service\Image;
+use App\Service\MapleCdk;
+use App\Service\MaplePass;
 use App\Service\Query;
 use App\Util\Date;
 use App\Util\Ini;
@@ -950,7 +952,8 @@ class Store extends Manage
         };
         $appId = match ($type) {
             \App\Service\Bind\Shared::TYPE_HERO_SMS => 'hero',
-            \App\Service\Bind\Shared::TYPE_MAPLE_PASS => 'maple',
+            \App\Service\Bind\Shared::TYPE_MAPLE_PASS => ($raw['app_id'] ?? $existing?->app_id) === MaplePass::CARD_ACCOUNT
+                ? MaplePass::CARD_ACCOUNT : 'maple',
             default => $this->sharedAppId($raw['app_id'] ?? $existing?->app_id, $type),
         };
 
@@ -962,7 +965,9 @@ class Store extends Manage
         $factoryBase = $this->binaryFlag($raw['factory_base'] ?? ($existing ? (int)($existing->factory_base ?? 0) : 1), '成本价基准');
         //选了无法按站点汇率自动换算的货币组合，必须现在就把结算汇率补上——
         //否则拉商品/估价时才报错，页面上会显得莫名其妙
-        if (\App\Util\SharedCurrency::resolveFactor($currency, $currencyRate, \App\Util\Currency::code(), \App\Util\Currency::rate()) === null) {
+        $cardOnly = $type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS && $appId === MaplePass::CARD_ACCOUNT
+            && (!$existing || (!$existing->maple_catalog && !\App\Model\Commodity::query()->where('shared_id', $existing->id)->exists()));
+        if (!$cardOnly && \App\Util\SharedCurrency::resolveFactor($currency, $currencyRate, \App\Util\Currency::code(), \App\Util\Currency::rate()) === null) {
             throw new JSONException(
                 "对方货币 {$currency} 与本站 " . \App\Util\Currency::code()
                 . " 之间没有可用的自动汇率，请填写结算汇率（1 {$currency} = ? " . \App\Util\Currency::code() . '）'
@@ -973,9 +978,13 @@ class Store extends Manage
         if (!is_scalar($newAppKey)) {
             throw new JSONException('商户密钥格式不正确');
         }
+        if ($type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS) {
+            $newAppKey = trim((string)$newAppKey);
+        }
         // 旧密钥只能继续用于原店铺，不能随协议或商户变更转发给其他上游。
         if ((string)$newAppKey === '' && $existing
-            && ((int)$existing->type !== $type || (string)$existing->domain !== $domain || (string)$existing->app_id !== $appId)) {
+            && ((int)$existing->type !== $type || (string)$existing->domain !== $domain
+                || ((string)$existing->app_id !== $appId && $type !== \App\Service\Bind\Shared::TYPE_MAPLE_PASS))) {
             throw new JSONException('更换共享协议、店铺地址或商户 ID 时，请重新填写密钥');
         }
         $appKey = (string)$newAppKey === '' && $existing
@@ -997,6 +1006,11 @@ class Store extends Manage
             $connect = $this->shared->connect($domain, $appId, $appKey, $type);
         } catch (\App\Util\SharedTradeFailure $exception) {
             throw new JSONException('连接失败：' . trim(strip_tags($exception->getMessage())));
+        } catch (JSONException $exception) {
+            if ($type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS) {
+                throw new JSONException('连接失败：' . $exception->getMessage());
+            }
+            throw new JSONException('连接失败，请检查店铺地址、共享协议和商户凭据');
         } catch (\Throwable) {
             throw new JSONException('连接失败，请检查店铺地址、共享协议和商户凭据');
         }
@@ -1054,6 +1068,11 @@ class Store extends Manage
             $connect = $this->shared->connect($shared->domain, $shared->app_id, $shared->app_key, $shared->type);
         } catch (\App\Util\SharedTradeFailure $exception) {
             throw new JSONException('连接失败：' . trim(strip_tags($exception->getMessage())));
+        } catch (JSONException $exception) {
+            if ((int)$shared->type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS) {
+                throw new JSONException('连接失败：' . $exception->getMessage());
+            }
+            throw new JSONException('连接失败，请检查店铺地址、共享协议和商户凭据');
         } catch (\Throwable) {
             throw new JSONException('连接失败，请检查店铺地址、共享协议和商户凭据');
         }
@@ -1070,6 +1089,60 @@ class Store extends Manage
      * @return array
      * @throws JSONException
      */
+    public function maple(): array
+    {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
+            throw new JSONException('请从店铺共享后台操作');
+        }
+        header('Cache-Control: no-store');
+        $store = Shared::query()->find($this->sharedId($_POST['id'] ?? null));
+        if (!$store) {
+            throw new JSONException('未找到该店铺');
+        }
+        $client = MaplePass::forStore($store);
+        $action = $_POST['action'] ?? '';
+        // 整个表单作为一个 secret 字段提交，现有请求日志在序列化前会将它整体脱敏。
+        $raw = $_POST['secret_payload'] ?? '';
+        $input = is_string($raw) && strlen($raw) <= 524288 ? json_decode($raw, true, 16) : null;
+        if (!is_string($action) || !is_array($input)) {
+            throw new JSONException('卡台参数格式错误');
+        }
+        $write = in_array($action, [
+            'upgrade', 'cancel', 'subscriptionCancel', 'subscriptionRenew', 'open', 'batchOpen',
+            'recharge', 'createCdks', 'voidCdk', 'configure',
+        ], true);
+        if ($write || in_array($action, ['quote', 'accountCheck'], true)) {
+            if (($input['confirm'] ?? null) !== true) {
+                throw new JSONException('请确认本次卡台操作');
+            }
+            ManageLog::log($this->getManage(), "MaplePass 店铺 {$store->id} 请求 {$action}");
+        }
+        try {
+            if ($action === 'catalog') {
+                return $this->json(200, 'success', ['products' => array_values(MapleCdk::catalog($store))]);
+            }
+            if ($action === 'configure') {
+                \App\Util\SharedCurrency::factor($store);
+                return $this->json(200, '自助兑换套餐已保存', MapleCdk::configure($store, $input));
+            }
+            if ($action === 'createCdks') {
+                $requestId = $input['requestId'] ?? null;
+                if (!is_string($requestId) || !preg_match('/^[a-f0-9]{32}$/D', $requestId)) {
+                    throw new JSONException('制码请求编号无效');
+                }
+                \App\Util\Schema::ensureMapleCdk();
+                $codes = MapleCdk::issue($store, 'admin:' . $requestId, $input);
+                return $this->json(200, 'success', ['cdks' => $codes]);
+            }
+            $result = $client->card($action, $input);
+            return $this->json(200, 'success', $client->displayResult($result, $input));
+        } catch (JSONException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            throw new JSONException($write ? '操作结果未确认，请核对卡台记录，勿重复提交' : '读取卡台信息失败');
+        }
+    }
+
     public function items(): array
     {
         $id = $this->sharedId($_POST['id'] ?? null);
@@ -1080,6 +1153,10 @@ class Store extends Manage
 
         if (!$shared) {
             throw new JSONException("未找到该店铺");
+        }
+        if ((int)$shared->type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS
+            && $shared->app_id === MaplePass::CARD_ACCOUNT && !MapleCdk::catalog($shared)) {
+            return $this->json(200, 'success', []);
         }
         $skippedItems = 0;
         try {

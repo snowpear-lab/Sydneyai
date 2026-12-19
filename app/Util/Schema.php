@@ -547,6 +547,42 @@ final class Schema
         });
     }
 
+    /** 卡台开通时在交易外初始化，制码请求号必须先于上游扣费持久化。 */
+    public static function ensureMapleCdk(): void
+    {
+        if (Manager::connection()->transactionLevel() !== 0) {
+            throw new \Kernel\Exception\JSONException('请在交易外初始化 MaplePass');
+        }
+        self::ensureColumn('shared', 'maple_catalog', static function (Blueprint $table): void {
+            $table->text('maple_catalog')->nullable();
+        });
+        self::ensureColumn('order', 'maple_cdk_target', static function (Blueprint $table): void {
+            $table->string('maple_cdk_target', 96)->nullable();
+        });
+        $schema = Manager::schema();
+        if (!$schema->hasColumn('shared', 'maple_catalog') || !$schema->hasColumn('order', 'maple_cdk_target')) {
+            throw new \Kernel\Exception\JSONException('MaplePass 数据库字段初始化失败，请检查数据库权限');
+        }
+        if (!$schema->hasTable('maple_cdk_issue')) {
+            try {
+                $schema->create('maple_cdk_issue', static function (Blueprint $table): void {
+                    $table->engine = 'InnoDB';
+                    $table->charset = 'utf8mb4';
+                    $table->string('reference', 80)->primary();
+                    $table->unsignedInteger('shared_id');
+                    $table->string('product', 64);
+                    $table->unsignedInteger('quantity');
+                    $table->longText('receipt')->nullable();
+                    $table->dateTime('created_at');
+                });
+            } catch (\Throwable $e) {
+                if (!$schema->hasTable('maple_cdk_issue')) {
+                    throw new \Kernel\Exception\JSONException('MaplePass 制码记录表初始化失败');
+                }
+            }
+        }
+    }
+
     public static function ensureOrderInvoice(): void
     {
         self::ensureColumn('order', 'invoice_info', static function (Blueprint $table): void {

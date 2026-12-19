@@ -5,6 +5,7 @@ namespace App\Service\Bind;
 
 use App\Model\Commodity;
 use App\Model\PriceTemplate;
+use App\Service\MapleCdk;
 use App\Service\MaplePass;
 use App\Util\Http;
 use App\Util\Ini;
@@ -288,17 +289,12 @@ class Shared implements \App\Service\Shared
         ];
     }
 
-    private function mapleClient(\App\Model\Shared $shared): MaplePass
-    {
-        if ((string)$shared->domain !== MaplePass::DOMAIN) {
-            throw new JSONException('MaplePass 店铺地址不正确');
-        }
-        return new MaplePass((string)$shared->app_key);
-    }
-
     private function mapleProduct(\App\Model\Shared $shared, string $code): array
     {
-        foreach ($this->mapleClient($shared)->products() as $product) {
+        if (str_starts_with($code, 'cdk:')) {
+            return $this->mapleItem(MapleCdk::product($shared, $code));
+        }
+        foreach (MaplePass::forStore($shared)->products() as $product) {
             if ($product['product'] === $code) {
                 return $this->mapleItem($product);
             }
@@ -571,9 +567,14 @@ class Shared implements \App\Service\Shared
         }
         if ($type === self::TYPE_MAPLE_PASS) {
             $shared = new \App\Model\Shared();
+            $shared->type = $type;
             $shared->domain = $domain;
             $shared->app_key = $appKey;
-            $balance = $this->mapleClient($shared)->balance();
+            $client = MaplePass::forStore($shared);
+            if ($appId === MaplePass::CARD_ACCOUNT) {
+                return ['shopName' => 'MaplePass 卡台', 'balance' => (float)$client->walletBalance()];
+            }
+            $balance = $client->balance();
             $available = $balance['available'] ?? null;
             if (!is_numeric($available) || ($balance['currency'] ?? '') !== 'USDT') {
                 throw new JSONException('MaplePass 余额格式异常');
@@ -700,15 +701,26 @@ class Shared implements \App\Service\Shared
         $factor = SharedCurrency::factor($shared);
 
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
-            $groups = [['id' => 0, 'name' => 'MaplePass 商品', 'children' => []]];
+            $groups = [];
             $seenIds = [];
-            foreach ($this->mapleClient($shared)->products() as $product) {
-                $item = $this->mapleItem($product);
-                if ($item['id'] < 1 || isset($seenIds[$item['id']])) {
-                    throw new JSONException('MaplePass 商品编号冲突，无法安全同步');
+            $catalogs = [];
+            if ($shared->app_id !== MaplePass::CARD_ACCOUNT) {
+                $catalogs['MaplePass 商品'] = MaplePass::forStore($shared)->products();
+            }
+            $catalogs['MaplePass 自助兑换'] = MapleCdk::catalog($shared);
+            foreach ($catalogs as $name => $products) {
+                $children = [];
+                foreach ($products as $product) {
+                    $item = $this->mapleItem($product);
+                    if ($item['id'] < 1 || isset($seenIds[$item['id']])) {
+                        throw new JSONException('MaplePass 商品编号冲突，无法安全同步');
+                    }
+                    $seenIds[$item['id']] = true;
+                    $children[] = SharedCurrency::item($item, $factor);
                 }
-                $seenIds[$item['id']] = true;
-                $groups[0]['children'][] = SharedCurrency::item($item, $factor);
+                if ($children) {
+                    $groups[] = ['id' => count($groups), 'name' => $name, 'children' => $children];
+                }
             }
             return $groups;
         }
@@ -942,6 +954,9 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            if (str_starts_with((string)$commodity->shared_code, 'cdk:')) {
+                throw new JSONException('自助兑换卡密只允许在付款确认后生成');
+            }
             $payload = [
                 'product' => (string)$commodity->shared_code,
                 'quantity' => $num,
@@ -957,7 +972,7 @@ class Shared implements \App\Service\Shared
             // 详情接口支持按幂等键查单。绑定原店铺，避免商品改绑后补单向其他店铺采购。
             $reference = 'maple_order_id:' . $shared->id . ':';
             try {
-                $result = $this->mapleClient($shared)->order($payload);
+                $result = MaplePass::forStore($shared)->order($payload);
                 $delivery = MaplePass::delivery($result, $payload['product'], $num);
             } catch (SharedTradeFailure $exception) {
                 throw new SharedTradeFailure($exception->getMessage(), $exception->kind(),
@@ -1217,6 +1232,9 @@ class Shared implements \App\Service\Shared
     {
         $this->requireHeroSmsReady($shared);
         $reason = trim((string)$order->shared_error);
+        if ($order->maple_cdk_target || MapleCdk::isProduct($commodity)) {
+            return MapleCdk::delivery($order, $commodity);
+        }
         if ((int)$shared->type === self::TYPE_MAPLE_PASS || str_starts_with($reason, 'maple_order_id:')) {
             if ((int)$shared->type !== self::TYPE_MAPLE_PASS
                 || !preg_match('/^maple_order_id:(\d+):([A-Za-z0-9_-]{1,128})(?: |$)/D', $reason, $match)
@@ -1224,7 +1242,7 @@ class Shared implements \App\Service\Shared
                 throw new JSONException('原采购店铺与当前店铺不匹配，请人工核对');
             }
             $id = $match[2];
-            $result = $this->mapleClient($shared)->orderStatus($id);
+            $result = MaplePass::forStore($shared)->orderStatus($id);
             if ($id !== (string)$order->trade_no && !in_array($id, [$result['id'] ?? null, $result['order_number'] ?? null], true)) {
                 throw new JSONException('上游订单号不匹配，请人工核对');
             }
@@ -1575,6 +1593,19 @@ class Shared implements \App\Service\Shared
             $item = $this->mapleProduct($shared, $code);
             if ($num < $item['minimum'] || $num > $item['maximum']) {
                 throw new JSONException("本商品单次可购买 {$item['minimum']} 至 {$item['maximum']} 件");
+            }
+            if (str_starts_with($code, 'cdk:')) {
+                if ($item['stock'] < $num) {
+                    throw new JSONException('该兑换套餐暂不可售，请联系商家');
+                }
+                try {
+                    $available = MaplePass::forStore($shared)->walletBalance();
+                } catch (JSONException $error) {
+                    throw new JSONException(SharedPayload::guardMessage($error->getMessage(), '暂时无法确认库存，请稍后重试'));
+                }
+                if (bccomp($available, bcmul('0.10', (string)$num, 2), 6) < 0) {
+                    throw new JSONException('该兑换套餐暂不可售，请联系商家');
+                }
             }
             return SharedCurrency::amount(bcmul($item['price'], (string)$num, 6), $factor);
         }

@@ -1299,7 +1299,7 @@
             if (isMaple && !maplePrevious) {
                 maplePrevious = {currency: $currency.val(), rate: $rate.val(), placeholder: $key.attr('placeholder'), rateHint: $rate.attr('placeholder')};
                 $currency.val('USDT');
-                $rate.attr('placeholder', i18n('1 USDT 可兑换多少本站货币'));
+                $rate.attr('placeholder', i18n('销售商品前填写 1 USDT 可兑换的本站金额'));
                 if (!editing || Number(assign.type) !== 7) $rate.val('');
                 if (!editing) $key.attr('placeholder', 'mp_live_...');
             } else if (!isMaple && maplePrevious) {
@@ -1321,11 +1321,12 @@
                 $appId.val('hero');
             } else if (isPanda) {
                 $domain.val('https://xmkami.com');
-                if (['hero', 'maple'].includes($appId.val())) $appId.val(heroPrevious?.appId || '');
+                if (['hero', 'maple', 'maple_card'].includes($appId.val())) $appId.val(heroPrevious?.appId || '');
             } else if (isMaple) {
                 $domain.val('https://maple1189ai.com');
-                $appId.val('maple');
+                $appId.val($form.find('[name="maple_mode"]').val() || 'maple_card');
             }
+            $form.find('.block-maple_mode').toggle(isMaple);
             $form.find('.block-currency').toggle(!isMaple);
             $form.find('.block-domain').toggle(!isHero && !isPanda && !isMaple);
             $form.find('.block-app_id').toggle(!isHero && !isMaple);
@@ -1342,6 +1343,7 @@
             type: Number(assign.type),
             domain: String(assign.domain || ''),
             app_id: String(assign.app_id || ''),
+            maple_mode: Number(assign.type) === 7 && assign.app_id !== 'maple_card' ? 'maple' : 'maple_card',
             currency: String(assign.currency || 'CNY').toUpperCase(),
             //0 = 自动，回填成空串让占位提示可见
             currency_rate: Number(assign.currency_rate) > 0 ? String(Number(assign.currency_rate)) : '',
@@ -1350,6 +1352,11 @@
         component.popup({
             submit: (data, index) => {
                 if (!controllerActive || submitting) return;
+                if (Number(data.type) === 7) {
+                    data.app_id = data.maple_mode === 'maple' ? 'maple' : 'maple_card';
+                    data.app_key = String(data.app_key || '').trim();
+                }
+                delete data.maple_mode;
                 submitting = true;
                 util.post({
                     url: '/admin/api/store/save',
@@ -1386,6 +1393,17 @@
                                 $('.' + form.getUnique()).find('input[name="app_key"]').val('');
                                 updateHeroFields(form.getUnique(), value);
                             }
+                        },
+                        {
+                            title: "MaplePass 账户",
+                            name: "maple_mode",
+                            type: "select",
+                            dict: [
+                                {id: 'maple_card', name: i18n('卡台钱包 · 直充、虚拟卡和自助 CDK')},
+                                {id: 'maple', name: i18n('批发余额 · 同步批发商品并使用卡台')}
+                            ],
+                            default: 'maple_card',
+                            tips: "卡台钱包与批发余额分开结算。仅操作卡台可先不填汇率，销售商品前需设置汇率。"
                         },
                         {
                             title: "店铺地址",
@@ -1486,6 +1504,9 @@
             field: 'domain', title: '店铺地址', formatter: renderStoreLink
         }, {
             field: 'balance', title: '余额(缓存)', formatter: (v, row) => {
+                if (Number(row?.type) === 7) {
+                    return Number.isFinite(Number(v)) ? Number(v).toFixed(2) + ' USDT' : '—';
+                }
                 const money = format.money(v, "var(--md-success)");
                 const code = String(row?.currency || 'CNY').toUpperCase();
                 //余额是上游账户的原币数字，标注币种避免误读成本站货币
@@ -1647,6 +1668,10 @@
                                 return;
                             }
                             const remoteGroups = normalizeRemoteProductGroups(res.data);
+                            if (Number(row.type) === 7 && !remoteGroups.length && row.app_id === 'maple_card') {
+                                message.error(i18n('请先在「MaplePass 卡台」的「自助 CDK」中配置自动发码套餐，再接入货源。'));
+                                return;
+                            }
                             const items = new Map();
                             let creatingImportTask = false;
 
@@ -1920,6 +1945,19 @@
                     title: '访问店铺',
                     show: row => mobileAdminEnabled() && Boolean(row.domain),
                     click: (event, value, row) => openExternal(row.domain)
+                },
+                {
+                    title: 'MaplePass 卡台',
+                    icon: 'fa-duotone fa-regular fa-credit-card',
+                    class: 'text-primary maple-open',
+                    show: row => Number(row.type) === 7,
+                    click: (event, value, row) => {
+                        if (!window.MaplePassPanel || !storeId(row.id)) {
+                            message.error(i18n('卡台加载失败，请刷新页面后重试。'));
+                            return;
+                        }
+                        window.MaplePassPanel.open(storeId(row.id));
+                    }
                 }
             ]
         },
@@ -1985,6 +2023,7 @@
     function destroy() {
         if (!controllerActive) return;
         controllerActive = false;
+        window.MaplePassPanel?.close();
         connectGeneration++;
         _LogPid = null;
         clearTimeout(mobileRefreshTimer);
