@@ -6,6 +6,8 @@ namespace App\Service;
 use App\Model\Commodity;
 use App\Model\Config;
 use App\Model\Order;
+use App\Model\Ticket;
+use App\Model\TicketMessage;
 use App\Util\Currency;
 use App\Util\Http;
 use App\Util\Schema;
@@ -195,6 +197,83 @@ final class FeishuOrder
                 self::log('订单 ID ' . $order->id . ' 通知失败：' . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
             }
         });
+    }
+
+    public static function notifyTicketCreated(Ticket $ticket, TicketMessage $message): void
+    {
+        self::notifyTicket($ticket, $message, 'created');
+    }
+
+    public static function notifyTicketReply(Ticket $ticket, TicketMessage $message): void
+    {
+        self::notifyTicket($ticket, $message, 'reply');
+    }
+
+    private static function notifyTicket(Ticket $ticket, TicketMessage $message, string $event): void
+    {
+        register_shutdown_function(static function () use ($ticket, $message, $event): void {
+            try {
+                $settings = self::settings();
+                if (!$settings['enabled']) {
+                    return;
+                }
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                }
+
+                $title = $event === 'created' ? '新工单待处理' : '工单有新回复';
+                $lines = [
+                    '工单号：' . (string)$ticket->ticket_no,
+                    '类型：' . self::ticketTypeText((int)$ticket->type),
+                    '优先级：' . self::ticketPriorityText((int)$ticket->priority),
+                    '标题：' . self::plainText((string)$ticket->title, 200),
+                ];
+                if (trim((string)$ticket->order_trade_no) !== '') {
+                    $lines[] = '关联订单：' . (string)$ticket->order_trade_no;
+                }
+                if (trim((string)$message->sender_name) !== '') {
+                    $lines[] = '提交人：' . self::plainText((string)$message->sender_name, 80);
+                }
+                $content = self::plainText((string)$message->content, 1800);
+                if ($content !== '') {
+                    $lines[] = '内容：' . $content;
+                }
+                $card = self::card($title, implode("\n", $lines), $event === 'created' ? 'orange' : 'blue');
+                $uuid = 'ticket-' . $event . '-' . $ticket->id . '-' . $message->id;
+                self::send($settings, $card, $uuid);
+                self::log("工单 {$ticket->ticket_no} 飞书通知已发送");
+            } catch (\Throwable $exception) {
+                self::log('工单 ' . (string)$ticket->ticket_no . ' 飞书通知失败：'
+                    . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
+            }
+        });
+    }
+
+    private static function ticketTypeText(int $type): string
+    {
+        return match ($type) {
+            Ticket::TYPE_AFTER_SALE => '售后支持',
+            Ticket::TYPE_COMMODITY_REVIEW => '商品发布审核',
+            default => '售前咨询',
+        };
+    }
+
+    private static function ticketPriorityText(int $priority): string
+    {
+        return match ($priority) {
+            Ticket::PRIORITY_HIGH => '高',
+            Ticket::PRIORITY_LOW => '低',
+            default => '普通',
+        };
+    }
+
+    private static function plainText(string $content, int $limit): string
+    {
+        $content = html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $content = trim(preg_replace('/\s+/u', ' ', $content) ?? $content);
+        return mb_strlen($content, 'UTF-8') > $limit
+            ? mb_substr($content, 0, $limit, 'UTF-8') . '…'
+            : $content;
     }
 
     private static function fulfillmentDetails(Order $order): string

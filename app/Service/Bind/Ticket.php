@@ -1015,6 +1015,7 @@ class Ticket implements \App\Service\Ticket
         });
 
         $this->fireHook(\App\Consts\Hook::USER_API_TICKET_CREATE_AFTER, $ticket, $firstMessage);
+        \App\Service\FeishuOrder::notifyTicketCreated($ticket, $firstMessage);
 
         return [
             'id' => (int)$ticket->id,
@@ -1064,6 +1065,7 @@ class Ticket implements \App\Service\Ticket
         });
 
         $this->fireHook(\App\Consts\Hook::USER_API_TICKET_REPLY_AFTER, $ticket, $message);
+        \App\Service\FeishuOrder::notifyTicketReply($ticket, $message);
 
         return [
             'message' => $this->normalizeMessage($message),
