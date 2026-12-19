@@ -54,6 +54,7 @@ final class ManualOrderDelivery
 
             $order->secret = $secret;
             $order->delivery_status = 1;
+            $order->recordSupplySource($commodity, true);
             if ((int)$commodity->shared_id > 0 || trim((string)$order->shared_error) !== '') {
                 $order->shared_error = null;
             }

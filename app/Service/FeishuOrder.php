@@ -6,6 +6,7 @@ namespace App\Service;
 use App\Model\Commodity;
 use App\Model\Config;
 use App\Model\Order;
+use App\Model\Shared as Store;
 use App\Model\Ticket;
 use App\Model\TicketMessage;
 use App\Util\Currency;
@@ -16,6 +17,7 @@ use App\Util\Throttle;
 use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Exception\JSONException;
+use Kernel\Util\Decimal;
 use Kernel\Util\Log;
 
 final class FeishuOrder
@@ -313,24 +315,32 @@ final class FeishuOrder
 
     public static function replyToMessage(array $settings, array $event): void
     {
-        register_shutdown_function(static function () use ($settings, $event): void {
+        self::deferReply($settings, static fn() => self::buildMessageReply($settings, $event));
+    }
+
+    private static function deferReply(array $settings, callable $build): void
+    {
+        register_shutdown_function(static function () use ($settings, $build): void {
             try {
                 if (function_exists('fastcgi_finish_request')) {
                     fastcgi_finish_request();
                 }
-                $reply = self::buildMessageReply($settings, $event);
+                $reply = $build();
                 if ($reply === null) {
                     return;
                 }
                 try {
                     self::send($settings, $reply['card'], $reply['uuid'], $reply['message_id']);
                 } catch (JSONException $exception) {
-                    if (empty($reply['balance']) || $exception->getCode() !== self::CARD_REJECTED) {
+                    if ($exception->getCode() !== self::CARD_REJECTED) {
                         throw $exception;
                     }
                     // 仅在飞书明确拒绝卡片时向原消息回复同一份纯文本，不重复请求上游。
                     $text = $reply['card']['header']['title']['content'] . "\n"
                         . $reply['card']['body']['elements'][0]['text']['content'];
+                    if (isset($reply['card']['body']['elements'][1])) {
+                        $text = '作废确认卡片发送失败，未执行作废。请重新发送指令或到卡台处理。';
+                    }
                     self::send($settings, $text, $reply['uuid'] . '-text', $reply['message_id']);
                 }
                 if (!empty($reply['balance'])) {
@@ -356,14 +366,16 @@ final class FeishuOrder
         $messageId = $message['message_id'] ?? null;
         $uuid = is_string($messageId) && $messageId !== '' ? 'query-' . $messageId : '';
         $messageId = is_string($messageId) ? $messageId : '';
+        $sender = $event['sender']['sender_id']['open_id'] ?? null;
+        $groupMessage = !empty($settings['enabled']) && $messageId !== '' && ($message['chat_type'] ?? '') === 'group';
+        $authorized = $groupMessage && self::allowedOperator($settings, $sender);
         // 先识别余额指令，避免把店铺 ID 交给查单逻辑。
         $selector = FeishuBalance::selector($text);
         if ($selector !== null) {
-            if (empty($settings['enabled']) || $messageId === '' || ($message['chat_type'] ?? '') !== 'group') {
+            if (!$groupMessage) {
                 return null;
             }
-            $sender = $event['sender']['sender_id']['open_id'] ?? null;
-            if (!self::allowedOperator($settings, $sender)) {
+            if (!$authorized) {
                 $card = self::card('无法查询上游余额', '仅本群已授权的订单操作人员可以查询余额。', 'orange');
             } elseif (Throttle::tooMany('feishu:balance:' . $settings['chat_id'], 10, 60)) {
                 $card = self::card('余额查询过于频繁', '请稍后再试。', 'orange');
@@ -377,10 +389,38 @@ final class FeishuOrder
             }
             return ['card' => $card, 'uuid' => $uuid, 'message_id' => $messageId, 'balance' => true];
         }
+        $cdk = FeishuCdk::command($text, $mentions !== []);
+        if ($cdk !== null) {
+            if (!$groupMessage) {
+                return null;
+            }
+            if (!$authorized) {
+                $card = self::card('无法操作 CDK', '仅本群已授权的订单操作人员可以查询或作废 CDK。', 'orange');
+            } else {
+                [$title, $body, $color, $button] = FeishuCdk::query($settings, $sender, $messageId, $cdk);
+                $card = self::card($title, $body, $color);
+                if ($button !== null) {
+                    $card['body']['elements'][] = [
+                        'tag' => 'form', 'name' => 'void_cdk_form', 'elements' => [[
+                            'tag' => 'button', 'type' => 'danger', 'text' => self::text('确认作废这张 CDK'),
+                            'form_action_type' => 'submit', 'name' => 'void_cdk',
+                            'behaviors' => [['type' => 'callback', 'value' => $button]],
+                        ]],
+                    ];
+                }
+            }
+            return ['card' => $card, 'uuid' => $uuid, 'message_id' => $messageId];
+        }
+        if (stripos($text, 'MPC-') !== false) {
+            return $mentions ? [
+                'card' => self::card('CDK 操作帮助', FeishuCdk::USAGE), 'uuid' => $uuid, 'message_id' => $messageId,
+            ] : null;
+        }
         $parsed = self::parseOrderQuery($text, $mentions !== []);
         if ($parsed['candidate'] === null) {
             return $parsed['usage'] ? [
-                'card' => self::card('查询帮助', "查订单：发送 18 位订单号，或“查单 订单 ID”。\n查上游余额：发送“查余额”，或“查余额 店铺 ID / 名称”。余额将在本群公开显示。"),
+                'card' => self::card('查询帮助', "查订单：发送 18 位订单号，或“查单 订单 ID”。\n"
+                    . FeishuCdk::USAGE . "\n查上游余额：查余额，或“查余额 店铺 ID / 名称”。\n授权查询的经营明细、CDK 状态和余额将在本群公开显示。"),
                 'uuid' => $uuid, 'message_id' => $messageId,
             ] : null;
         }
@@ -391,10 +431,10 @@ final class FeishuOrder
                 'uuid' => $uuid, 'message_id' => $messageId,
             ];
         }
-        return ['card' => self::orderStatusCard($order), 'uuid' => $uuid, 'message_id' => $messageId];
+        return ['card' => self::orderStatusCard($order, $authorized ? $settings['chat_id'] : null), 'uuid' => $uuid, 'message_id' => $messageId];
     }
 
-    private static function findQueryOrder(string $candidate): ?Order
+    public static function findQueryOrder(string $candidate): ?Order
     {
         $with = ['commodity' => static function ($relation) {
             $relation->select(['id', 'name', 'owner', 'delivery_way', 'delivery_auto', 'delivery_message', 'shared_id']);
@@ -412,7 +452,7 @@ final class FeishuOrder
         return $order;
     }
 
-    private static function orderStatusCard(Order $order): array
+    private static function orderStatusCard(Order $order, ?string $authorizedChat): array
     {
         $commodity = $order->commodity;
         $paid = (int)$order->status === 1;
@@ -438,7 +478,6 @@ final class FeishuOrder
             $title = '订单状态：已支付，待发货';
             $template = 'orange';
         }
-        $amount = Currency::format((float)$order->amount, false) . ' ' . Currency::code();
         $lines = [
             "订单号：{$order->trade_no}",
             "订单 ID：{$order->id}",
@@ -451,7 +490,11 @@ final class FeishuOrder
             $lines[] = "{$name}：{$value}";
         }
         $lines[] = "数量：{$order->card_num}";
-        $lines[] = "金额：{$amount}";
+        if ($authorizedChat !== null) {
+            array_push($lines, ...self::financialLines($order));
+        } else {
+            $lines[] = '金额：' . Currency::format((float)$order->amount, false) . ' ' . Currency::code();
+        }
         $lines[] = '支付状态：' . ($paid ? '已支付' : '未支付');
         $lines[] = '发货状态：' . ($delivered ? '已发货' : ($paid && !$abnormal && self::allowsManualDelivery($commodity) ? '处理中，待手动发货' : '未发货'));
         if ($refunded) {
@@ -466,7 +509,72 @@ final class FeishuOrder
         if ($paid && (string)$order->pay_time !== '') {
             $lines[] = "支付时间：{$order->pay_time}";
         }
+        if ($authorizedChat !== null && $order->maple_cdk_target) {
+            array_push($lines, ...FeishuCdk::orderStatus($order, $authorizedChat));
+        }
         return self::card($title, implode("\n", $lines), $template);
+    }
+
+    /** 与后台 Dashboard 的净赚口径一致。金额和成本均为订单总额，不能再乘数量。 */
+    public static function financialLines(Order $order): array
+    {
+        $currency = Currency::code();
+        $money = static fn($value): string => Currency::format((string)$value, false) . ' ' . $currency;
+        $fee = $order->pay_cost ?? 0;
+        $sale = (new Decimal($order->amount))->sub($fee);
+        $cost = $order->rent;
+        $rebate = $order->rebate ?? 0;
+        $commission = $order->divide_amount ?? 0;
+        $lines = [
+            '对接来源：' . self::source($order),
+            '成本：' . ($cost === null ? '未记录' : $money($cost)),
+            '售价：' . $money($sale->getAmount()) . '（整单，不含支付手续费）',
+        ];
+        if ((float)$fee > 0) {
+            $lines[] = '支付手续费：' . $money($fee);
+        }
+        $lines[] = ((int)$order->status === 1 ? '实付金额：' : '应付金额：') . $money($order->amount);
+        if ($rebate > 0) {
+            $lines[] = '分成：' . $money($rebate);
+        }
+        if ($commission > 0) {
+            $lines[] = '推广佣金：' . $money($commission);
+        }
+        $lines[] = '利润：' . match (true) {
+            (int)$order->refund_status === Order::REFUND_DONE => '已退款，不计入利润',
+            (int)$order->status !== 1 => '未支付，不计入利润',
+            $cost === null => '成本未记录，无法计算',
+            default => $money($sale->sub($cost)->sub($rebate)->sub($commission)->getAmount()),
+        };
+        return $lines;
+    }
+
+    public static function source(Order $order): string
+    {
+        $source = json_decode((string)$order->supply_source, true);
+        if (!empty($source['manual'])) {
+            return '本站手动发货';
+        }
+        // 自助 CDK 以建单时绑定的卡台为准，避免商品改绑后指向另一家店铺。
+        if (preg_match('/^([1-9]\d*)\|cdk:/D', (string)$order->maple_cdk_target, $match)) {
+            return "MaplePass 卡台 · 自助 CDK（店铺 #{$match[1]}）";
+        }
+        $recorded = is_array($source) && isset($source['shared_id'], $source['delivery_way']);
+        $suffix = $recorded ? '' : '（按商品当前配置）';
+        $id = (int)($recorded ? $source['shared_id'] : $order->commodity->shared_id);
+        if ($id === 0) {
+            $way = $recorded ? $source['delivery_way'] : $order->commodity->delivery_way;
+            if ((int)$way === 0) {
+                return '本站卡库' . $suffix;
+            }
+            $fixed = $source['fixed'] ?? ((int)$order->commodity->delivery_auto === 1
+                && trim((string)$order->commodity->delivery_message) !== '');
+            return ($fixed ? '本站固定内容发货' : '本站手动发货') . $suffix;
+        }
+        // 店铺名可能是上游返回的商户账号。与查余额一样只展示协议和店铺 ID。
+        $type = $recorded ? ($source['type'] ?? null) : Store::query()->whereKey($id)->value('type');
+        $label = $type === null ? '店铺已失效' : (FeishuBalance::protocolName((int)$type) ?? '其他上游');
+        return "{$label} · 店铺 #{$id}{$suffix}";
     }
 
     private static function messageText(string $content, array $mentions): string
@@ -488,16 +596,17 @@ final class FeishuOrder
 
     private static function parseOrderQuery(string $text, bool $mentioned): array
     {
-        if (preg_match('/(?<!\d)(\d{18})(?!\d)/', $text, $match) === 1) {
+        // 卡密、链接及其他文字里的数字不能用作订单号或订单 ID。
+        if (preg_match('/^(\d{18})$/D', $text, $match) === 1) {
             return ['candidate' => $match[1], 'directed' => $mentioned, 'usage' => false];
         }
         $fromCommand = false;
         $rest = $text;
-        if (preg_match('/^(?:查单|查订单|订单查询状态|查询订单状态|订单查询|查询订单|订单状态|订单号|订单ID|订单id|查询|订单|status|query)(?:[\s:：#]+(.*))?$/iu', $text, $match) === 1) {
+        if (preg_match('/^(?:查单|查订单|订单查询状态|查询订单状态|订单查询|查询订单|订单状态|订单号|订单ID|查询|订单|status|query)[\s:：#]*(?:订单(?:号|ID)?[\s:：#]*)?(\d*)$/iuD', $text, $match) === 1) {
             $fromCommand = true;
             $rest = trim((string)($match[1] ?? ''), " :：#");
         }
-        if ($rest !== '' && preg_match('/(?<!\d)(\d{1,17})(?!\d)/', $rest, $match) === 1) {
+        if ($rest !== '' && preg_match('/^(\d{1,10}|\d{18})$/D', $rest, $match) === 1) {
             if ($fromCommand || $mentioned) {
                 return ['candidate' => $match[1], 'directed' => true, 'usage' => false];
             }
@@ -620,6 +729,21 @@ final class FeishuOrder
             throw new JSONException('飞书订单卡片无效，请到网站后台处理');
         }
         $action = $value['action'] ?? null;
+        if ($action === 'void_cdk') {
+            [$messageId, $execute] = FeishuCdk::confirm($settings, $operator, $value);
+            self::deferReply($settings, static function () use ($execute, $messageId): array {
+                $result = $execute();
+                // 并发回调的「请勿重复作废」不能顶掉先受理请求的最终结果。
+                return [
+                    'card' => self::card(...$result), 'uuid' => 'void-cdk-' . $messageId . '-' . $result[0],
+                    'message_id' => $messageId,
+                ];
+            });
+            return [
+                'toast' => ['type' => 'success', 'content' => '正在复核 CDK，结果将回复到本群。'],
+                'card' => ['type' => 'raw', 'data' => self::card('已收到作废确认', '正在复核卡台状态，请以稍后的作废结果为准。')],
+            ];
+        }
         if ($action === 'confirm_order') {
             return self::confirmOrder($settings, $operator, $value);
         }

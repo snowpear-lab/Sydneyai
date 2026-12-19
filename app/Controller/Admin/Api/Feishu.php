@@ -39,11 +39,11 @@ class Feishu extends Manage
         }
         $operators = preg_split('/[\s,，]+/u', $values['operators'], -1, PREG_SPLIT_NO_EMPTY);
         if ($operators === false) {
-            throw new JSONException('发货人员 Open ID 格式不正确');
+            throw new JSONException('操作人员 Open ID 格式不正确');
         }
         foreach ($operators as $operator) {
             if (!preg_match('/^ou_[A-Za-z0-9]+$/D', $operator)) {
-                throw new JSONException('发货人员须使用当前飞书应用下的 Open ID');
+                throw new JSONException('操作人员须使用当前飞书应用下的 Open ID');
             }
         }
 
@@ -63,12 +63,12 @@ class Feishu extends Manage
         }
         if (($settings['allow_all_members'] || $settings['operators'] !== [])
             && ($settings['encrypt_key'] === '' || $settings['verification_token'] === '')) {
-            throw new JSONException('启用卡片发货前请填写回调 Encrypt Key 和 Verification Token');
+            throw new JSONException('启用群内操作前请填写回调 Encrypt Key 和 Verification Token');
         }
         if (!Config::putSecret(FeishuOrder::CONFIG_KEY, json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))) {
             throw new JSONException('飞书设置保存失败');
         }
-        ManageLog::log($this->getManage(), '[飞书订单通知] 保存通知群和发货权限设置');
+        ManageLog::log($this->getManage(), '[飞书订单通知] 保存通知群和操作权限设置');
         return $this->json(200, '设置已保存');
     }
 

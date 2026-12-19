@@ -41,6 +41,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $request_no
  * @property string|null $shared_error 向上游下单失败的原因，非空=已付款等待重新取货（#1172）
  * @property string|null $maple_cdk_target 付款前绑定的制码店铺、套餐和数量
+ * @property string|null $supply_source 订单货源快照，仅用于内部查询
  * @property array $sku
  * @property int $refund_status 0=未退款，1=已退款到会员余额（#1145）
  * @property float $refund_amount 退回会员余额的金额
@@ -48,7 +49,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  */
 class Order extends Model
 {
-    protected $hidden = ['invoice_info', 'maple_cdk_target'];
+    protected $hidden = ['invoice_info', 'maple_cdk_target', 'supply_source'];
 
     /**
      * @var string
@@ -67,6 +68,21 @@ class Order extends Model
 
     public const REFUND_NONE = 0;
     public const REFUND_DONE = 1;
+
+    /** 保存实际用于取货的店铺和协议。只记标识，不存店名、地址或账号。 */
+    public function recordSupplySource(Commodity $commodity, bool $manual = false): void
+    {
+        if ($this->exists && !array_key_exists('supply_source', $this->attributes)) {
+            return;
+        }
+        $source = $manual ? ['manual' => true] : [
+            'shared_id' => (int)$commodity->shared_id,
+            'type' => $commodity->shared?->type,
+            'delivery_way' => (int)$commodity->delivery_way,
+            'fixed' => (int)$commodity->delivery_auto === 1 && trim((string)$commodity->delivery_message) !== '',
+        ];
+        $this->supply_source = json_encode($source, JSON_THROW_ON_ERROR);
+    }
 
     /**
      * 统计口径：排除已退款订单（#1145）。只管退款，「已支付」照旧自己加 where('status', 1)。

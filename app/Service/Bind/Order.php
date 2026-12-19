@@ -942,6 +942,7 @@ class Order implements \App\Service\Order
 
         //挂起订单要写 shared_error；补列是 DDL，会隐式提交，必须在事务外做
         \App\Util\Schema::ensureOrderSharedError();
+        $saveSource = \App\Util\Schema::ensureOrderSupplySource();
         if (MapleCdk::isProduct($commodity)) {
             \App\Util\Schema::ensureMapleCdk();
         }
@@ -949,7 +950,7 @@ class Order implements \App\Service\Order
             \App\Util\Schema::ensureOrderInvoice();
         }
         DB::connection()->getPdo()->exec("set session transaction isolation level serializable");
-        $result = Db::transaction(function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice) {
+        $result = Db::transaction(function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
 
             if ((int)$lockedCommodity->status !== 1) {
@@ -1003,6 +1004,9 @@ class Order implements \App\Service\Order
             $order->contact = trim((string)$contact);
             $order->delivery_status = 0;
             $order->card_num = $num;
+            if ($saveSource) {
+                $order->recordSupplySource($lockedCommodity);
+            }
             if (MapleCdk::isProduct($lockedCommodity)) {
                 $order->maple_cdk_target = MapleCdk::target($lockedCommodity, $num);
             }
@@ -1344,6 +1348,7 @@ class Order implements \App\Service\Order
         }
 
         $shared = $commodity->shared;
+        $order->recordSupplySource($commodity);
 
         if ($order->maple_cdk_target || MapleCdk::isProduct($commodity)) {
             // 即使收款前商品已被改绑也不得改走新店铺、本地卡库或其他批发协议。
@@ -1598,6 +1603,7 @@ class Order implements \App\Service\Order
         $order->secret = $secret;
         $order->delivery_status = 1;
         $order->shared_error = null;
+        $order->recordSupplySource($commodity);
         $sharedTrade = (array)\App\Util\Context::get(Hook::CONTEXT_SHARED_TRADE) + ['trade_no' => '', 'delivery_status' => null];
         if ((int)$shared->type === \App\Service\Bind\Shared::TYPE_PANDA
             && is_scalar($sharedTrade['amount'] ?? null)

@@ -20,7 +20,7 @@ final class Schema
 {
     private const MARK_DIR = BASE_PATH . '/runtime/schema';
 
-    /** @var array<string, true> 本次请求内已确认过的，避免重复 is_file */
+    /** @var array<string, bool> 本次请求内已检查过的，避免重复 is_file */
     private static array $checked = [];
 
     public static function ensureHeroSmsAttemptTable(): void
@@ -61,17 +61,16 @@ final class Schema
      * @param string $column 列名
      * @param callable(Blueprint): void $define 列定义
      */
-    public static function ensureColumn(string $table, string $column, callable $define): void
+    public static function ensureColumn(string $table, string $column, callable $define): bool
     {
         $key = $table . '.' . $column;
         if (isset(self::$checked[$key])) {
-            return;
+            return self::$checked[$key];
         }
-        self::$checked[$key] = true;
 
         $mark = self::MARK_DIR . '/' . str_replace('.', '_', $key);
         if (is_file($mark)) {
-            return;
+            return self::$checked[$key] = true;
         }
 
         try {
@@ -82,9 +81,11 @@ final class Schema
                 @mkdir(self::MARK_DIR, 0755, true);
             }
             @file_put_contents($mark, (string)time());
+            return self::$checked[$key] = true;
         } catch (\Throwable $e) {
             // 补列失败不能让页面挂掉：可能是数据库账号没有 ALTER 权限。
             // 不写标记，下次请求再试；真正的报错会由后续查询自己抛出来。
+            return self::$checked[$key] = false;
         }
     }
 
@@ -531,6 +532,42 @@ final class Schema
             } catch (\Throwable $exception) {
                 if (!$schema->hasTable('feishu_order_action')) {
                     throw new \Kernel\Exception\JSONException('飞书订单操作表初始化失败');
+                }
+            }
+        }
+    }
+
+    /** 缺少 ALTER 权限时可跳过来源快照，避免影响正常下单。 */
+    public static function ensureOrderSupplySource(): bool
+    {
+        return self::ensureColumn('order', 'supply_source', static function (Blueprint $table): void {
+            $table->string('supply_source', 128)->nullable()->comment('订单货源快照：店铺 ID、协议及发货方式');
+        });
+    }
+
+    /** 一张 CDK 只允许一个在途作废请求。手动制码可能没有关联订单。 */
+    public static function ensureFeishuCdkVoids(): void
+    {
+        if (Manager::connection()->transactionLevel() !== 0) {
+            throw new \Kernel\Exception\JSONException('请在交易外处理 CDK 作废');
+        }
+        $schema = Manager::schema();
+        if (!$schema->hasTable('feishu_cdk_void')) {
+            try {
+                $schema->create('feishu_cdk_void', static function (Blueprint $table): void {
+                    $table->engine = 'InnoDB';
+                    $table->charset = 'utf8mb4';
+                    $table->char('code_hash', 64)->primary();
+                    $table->unsignedInteger('shared_id');
+                    $table->unsignedInteger('order_id')->nullable();
+                    $table->string('operator_open_id', 128);
+                    $table->unsignedInteger('expires_at');
+                    $table->string('status', 16);
+                    $table->dateTime('created_at');
+                });
+            } catch (\Throwable) {
+                if (!$schema->hasTable('feishu_cdk_void')) {
+                    throw new \Kernel\Exception\JSONException('飞书 CDK 作废记录初始化失败');
                 }
             }
         }

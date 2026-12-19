@@ -31,7 +31,9 @@
                             <div class="col-lg-8">
                                 <input class="form-control form-control-solid" id="feishu-callback" value="/shared/feishu/callback" readonly>
                                 <div class="form-text">在飞书的「事件配置」和「回调配置」中填写主站 HTTPS 域名和以上路径，分别订阅「接收消息」和「卡片回传交互」。修改后需发布应用版本。</div>
-                                <div class="form-text">在指定群中 @机器人，发送 18 位订单号查单。授权人员可发送「查余额」查询全部上游，或发送「查余额 3」「查余额 CCAI」按店铺 ID 或名称查询。余额对群内所有成员可见。</div>
+                                <div class="form-text">在指定群中 @机器人，发送 18 位订单号或「查单 订单 ID」。授权人员查单会显示对接来源、整单成本、售价和利润。发送「查余额」「查余额 3」或「查余额 CCAI」查询上游余额。</div>
+                                <div class="form-text">用「查CDK 订单号」或「查卡密 完整卡密」核对来源。也可直接发送 MPC- 兑换码。仅 MaplePass 卡台支持实时查询和作废。发送「作废CDK 订单号 第2张」后，由发起人在 5 分钟内点卡片确认。单张可省略序号。仅能作废未使用的码，作废不会自动退款。</div>
+                                <div class="form-text text-danger">经营明细、CDK 状态和余额回复对全群可见。请使用内部群，并尽量按订单号查询，避免在群里发送完整卡密。</div>
                             </div>
                         </div>
                         <div class="row mb-6">
@@ -46,7 +48,7 @@
                             <label class="col-lg-4 col-form-label fw-bold" for="feishu-operators">订单操作人员 Open ID</label>
                             <div class="col-lg-8">
                                 <textarea class="form-control form-control-solid" id="feishu-operators" name="operators" rows="3" maxlength="4096" placeholder="ou_…，每行一个" aria-describedby="feishu-operator-help">#{$feishu.operators|escape:'html'}</textarea>
-                                <div class="form-text" id="feishu-operator-help">填写可查询上游余额、确认订单、登记退款和手动发货的人员 Open ID，每行一个。留空并关闭下方开关时，无人可执行这些操作。</div>
+                                <div class="form-text" id="feishu-operator-help">每行一个 Open ID。授权人员可查询经营明细、上游余额和 CDK 状态，作废 CDK、确认订单、登记退款及手动发货。留空并关闭下方开关时，仅保留普通查单和通知。</div>
                             </div>
                         </div>
                         <div class="row mb-6">
@@ -54,9 +56,9 @@
                             <div class="col-lg-8">
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="feishu-allow-all-members" name="allow_all_members" value="1" #{if $feishu.allow_all_members}checked#{/if}>
-                                    <label class="form-check-label" for="feishu-allow-all-members">允许本群所有成员查询上游余额和操作订单卡片</label>
+                                    <label class="form-check-label" for="feishu-allow-all-members">允许本群所有成员查询经营明细和余额、操作订单及作废 CDK</label>
                                 </div>
-                                <div class="form-text">仅对上方指定的飞书群生效。开启后，群成员均可查询余额、确认订单、登记退款和手动发货。需保留 Encrypt Key 和 Verification Token。</div>
+                                <div class="form-text">开启后，上方指定群的每位成员都拥有上述操作权限。请保留 Encrypt Key 和 Verification Token。</div>
                             </div>
                         </div>
                     </div>

@@ -55,14 +55,14 @@ final class Feishu
 
         try {
             if (!$settings['enabled']) {
-                throw new JSONException('飞书发货已停用，请到网站后台处理');
+                throw new JSONException('飞书操作已停用，请到网站后台处理');
             }
             return $this->response(FeishuOrder::confirm($settings, $payload['event']));
         } catch (JSONException $exception) {
             return $this->response(['toast' => ['type' => 'error', 'content' => $exception->getMessage()]]);
         } catch (\Throwable) {
-            FeishuOrder::log('处理飞书发货回调失败');
-            return $this->response(['toast' => ['type' => 'error', 'content' => '发货处理失败，请重试或到网站后台处理']]);
+            FeishuOrder::log('处理飞书卡片回调失败');
+            return $this->response(['toast' => ['type' => 'error', 'content' => '卡片操作失败，请到网站后台核对']]);
         }
     }
 

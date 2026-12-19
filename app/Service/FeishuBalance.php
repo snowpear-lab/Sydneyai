@@ -100,7 +100,13 @@ final class FeishuBalance
             // 同一店铺可能同时拥有两个独立结算的钱包。
             return [['MaplePass 批发', 'maple'], ['MaplePass 卡台钱包', MaplePass::CARD_ACCOUNT]];
         }
-        $label = match ($type) {
+        $label = self::protocolName($type);
+        return $label === null ? [] : [[$label, (string)$store->app_id]];
+    }
+
+    public static function protocolName(int $type): ?string
+    {
+        return match ($type) {
             0 => '异次元',
             1 => '萌次元',
             2 => '异次元旧版',
@@ -111,7 +117,6 @@ final class FeishuBalance
             Protocol::TYPE_MAPLE_PASS => 'MaplePass 批发',
             default => null,
         };
-        return $label === null ? [] : [[$label, (string)$store->app_id]];
     }
 
     private static function amount(Store $store, ?array $result): string

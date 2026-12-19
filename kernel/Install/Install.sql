@@ -445,6 +445,7 @@ CREATE TABLE `__PREFIX__order`  (
                                     `refund_time` datetime NULL DEFAULT NULL COMMENT '退款时间',
                                     `shared_error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '向上游下单失败的原因：非空=已付款但没取到货，等待重新向上游取货',
                                     `maple_cdk_target` varchar(96) NULL DEFAULT NULL COMMENT '建单时绑定的 MaplePass 店铺、套餐和数量',
+                                    `supply_source` varchar(128) NULL DEFAULT NULL COMMENT '订单货源快照：店铺 ID、协议及发货方式',
                                     `invoice_info` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
                                     PRIMARY KEY (`id`) USING BTREE,
                                     UNIQUE INDEX `trade_no`(`trade_no` ASC) USING BTREE,
@@ -478,6 +479,18 @@ CREATE TABLE `__PREFIX__feishu_order_action`  (
                                     UNIQUE INDEX `feishu_order_action_unique`(`order_id`, `action`),
                                     INDEX `feishu_order_action_status`(`action`, `status`)
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
+
+DROP TABLE IF EXISTS `__PREFIX__feishu_cdk_void`;
+CREATE TABLE `__PREFIX__feishu_cdk_void` (
+    `code_hash` char(64) NOT NULL,
+    `shared_id` int UNSIGNED NOT NULL,
+    `order_id` int UNSIGNED NULL,
+    `operator_open_id` varchar(128) NOT NULL,
+    `expires_at` int UNSIGNED NOT NULL,
+    `status` varchar(16) NOT NULL,
+    `created_at` datetime NOT NULL,
+    PRIMARY KEY (`code_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `__PREFIX__order_option`  (
                                            `id` int UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键id',
