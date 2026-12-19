@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace App\Controller\User\Api;
 
 use App\Controller\Base\API\User;
-use App\Interceptor\Business;
 use App\Interceptor\UserVisitor;
 use App\Interceptor\Waf;
 use App\Model\Commodity;
@@ -14,7 +13,7 @@ use App\Service\MapleUpgrade;
 use Kernel\Annotation\Interceptor;
 use Kernel\Exception\JSONException;
 
-#[Interceptor([Waf::class, UserVisitor::class, Business::class], Interceptor::TYPE_API)]
+#[Interceptor([Waf::class, UserVisitor::class], Interceptor::TYPE_API)]
 class Maple extends User
 {
     /** 查询升级所需金额。只返回脱敏结果，不保存客户会话。 */
