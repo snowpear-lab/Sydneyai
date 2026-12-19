@@ -9,6 +9,7 @@ use App\Entity\Query\Get;
 use App\Interceptor\UserSession;
 use App\Interceptor\Waf;
 use App\Service\ManualOrderDelivery;
+use App\Service\MapleUpgrade;
 use App\Service\Query;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -154,6 +155,10 @@ class CommodityOrder extends User
 
         foreach ($data['list'] as &$order) {
             $isSupplier = (int)($order['user_id'] ?? 0) === $userId;
+
+            if (array_key_exists('widget', $order)) {
+                $order['widget'] = MapleUpgrade::redactWidget($order['widget']);
+            }
 
             $order['merchant_permissions'] = [
                 'view_secret' => $isSupplier,

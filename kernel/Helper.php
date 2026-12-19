@@ -375,7 +375,10 @@ if (!function_exists("maskSensitive")) {
         if (!is_array($data)) {
             return $data;
         }
-        static $pattern = '/(pass|pwd|secret|token|cookie|authorization|salt|private_?key|public_?key|app_?secret|api_?key|mch_?key|md5_?key|(^|_)key$|(^|_)sign$|^dj_invoice_(?:title|tax_no|email|registered_address|registered_phone|bank_name|bank_account)$)/i';
+        // Keep bearer/session and payment fields out of request logs.  The
+        // widget values are stored as JSON strings, so the parent key must be
+        // treated as sensitive as well as the nested field names.
+        static $pattern = '/(pass|pwd|secret|token|cookie|authorization|salt|private_?key|public_?key|app_?secret|api_?key|mch_?key|md5_?key|auth_?session(?:_?json)?|widget|cvc|cvv|(^|_)pan$|(^|_)card_?(?:number|no)$|(^|_)number$|(^|_)key$|(^|_)sign$|^dj_invoice_(?:title|tax_no|email|registered_address|registered_phone|bank_name|bank_account)$)/i';
         $masked = [];
         foreach ($data as $k => $v) {
             if (is_array($v)) {

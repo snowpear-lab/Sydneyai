@@ -13,6 +13,7 @@ use App\Model\Category;
 use App\Service\Order;
 use App\Service\Query;
 use App\Service\Shop;
+use App\Service\MapleUpgrade;
 use App\Util\CardFile\Link;
 use App\Util\Ini;
 use App\Util\SharedPayload;
@@ -527,10 +528,7 @@ class Commodity extends Shared
 
     private function orderPayload(\App\Model\Order $order): array
     {
-        $widget = (array)json_decode((string)$order->widget, true);
-        if (empty($widget)) {
-            $widget = null;
-        }
+        $widget = MapleUpgrade::redactWidget($order->widget);
 
         $secret = $order->secret;
         $files = [];

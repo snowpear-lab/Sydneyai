@@ -286,9 +286,7 @@ class Maple extends Manage
         $cost = $this->money($input['cost'] ?? null);
         $price = $this->money($input['price'] ?? null);
         $cap = $input['autoRechargeCapUsd'] ?? null;
-        if (!is_numeric($cap) || (float)$cap <= 0 || (float)$cap > 999999) {
-            throw new JSONException('自动充值上限必须大于零');
-        }
+        $cap = MapleUpgrade::autoRechargeCap($cap);
         if (bccomp($price, $cost, 2) < 0) {
             throw new JSONException('售价低于预留成本，请重新核对');
         }

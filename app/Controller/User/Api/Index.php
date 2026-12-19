@@ -18,6 +18,7 @@ use App\Model\UserCommodity;
 use App\Service\Query;
 use App\Service\Shared;
 use App\Service\Shop;
+use App\Service\MapleUpgrade;
 use App\Util\CardFile\Link;
 use App\Util\Client;
 use App\Util\MerchantPricing;
@@ -775,10 +776,7 @@ class Index extends User
         //验证通过，重置该订单的失败计数，避免正常用户多次查看被误伤
         Throttle::clear("secret:no:{$tradeNo}:{$ip}");
 
-        $widget = (array)json_decode((string)$order->widget, true);
-        if (empty($widget)) {
-            $widget = null;
-        }
+        $widget = MapleUpgrade::redactWidget($order->widget);
 
         hook(Hook::USER_API_INDEX_QUERY_SECRET, $order);
         $secret = $order->secret;

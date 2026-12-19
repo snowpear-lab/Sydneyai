@@ -16,6 +16,7 @@ final class MapleUpgrade
 {
     public const PREFIX = 'upgrade:';
     public const PENDING = 'MaplePass 会员升级待处理';
+    public const MAX_AUTO_RECHARGE_USD = '1000.00';
 
     public static function productCode(string $planId, string $country): string
     {
@@ -48,8 +49,63 @@ final class MapleUpgrade
             || !in_array($value['targetPlan'] ?? null, ['plus', 'pro5x', 'pro20x', 'promax'], true)
             || !is_bool($value['autoOpenCard'] ?? null)
             || !is_bool($value['autoRechargeCard'] ?? null)
-            || !is_numeric($value['autoRechargeCapUsd'] ?? null)) {
+            || $value['planId'] !== 'subscription-upgrade') {
             throw new JSONException('会员升级商品配置损坏，请联系站长');
+        }
+        try {
+            $value['checkoutCountry'] = MapleCardRequest::plan($value)['checkoutCountry'];
+            $value['autoRechargeCapUsd'] = self::autoRechargeCap($value['autoRechargeCapUsd']);
+        } catch (JSONException) {
+            throw new JSONException('会员升级商品配置损坏，请联系站长');
+        }
+        return $value;
+    }
+
+    /** Normalize the cap before it reaches the upstream chargeable endpoint. */
+    public static function autoRechargeCap(mixed $value): string
+    {
+        if ((!is_string($value) && !is_int($value) && !is_float($value))
+            || (is_float($value) && !is_finite($value))) {
+            throw new JSONException('自动充值上限格式无效');
+        }
+        $value = trim((string)$value);
+        if (!preg_match('/^\d+(?:\.\d{1,2})?$/D', $value)
+            || bccomp($value, '0', 2) <= 0
+            || bccomp($value, self::MAX_AUTO_RECHARGE_USD, 2) > 0) {
+            throw new JSONException('自动充值上限必须在 0 至 ' . self::MAX_AUTO_RECHARGE_USD . ' USDT 以内');
+        }
+        return bcadd($value, '0', 2);
+    }
+
+    /** Hide the customer authorization session in every order-information response. */
+    public static function redactWidget(mixed $widget): ?array
+    {
+        if (is_string($widget)) {
+            $widget = json_decode($widget, true);
+        }
+        if (!is_array($widget) || $widget === []) {
+            return null;
+        }
+        return self::redactWidgetValue($widget);
+    }
+
+    private static function redactWidgetValue(array $value): array
+    {
+        foreach ($value as $key => $item) {
+            if (is_string($key) && strcasecmp($key, 'authSessionJson') === 0) {
+                if (is_array($item)) {
+                    if (array_key_exists('value', $item)) {
+                        $item['value'] = '[已隐藏]';
+                    }
+                    $value[$key] = $item;
+                } else {
+                    $value[$key] = '[已隐藏]';
+                }
+                continue;
+            }
+            if (is_array($item)) {
+                $value[$key] = self::redactWidgetValue($item);
+            }
         }
         return $value;
     }
@@ -72,15 +128,20 @@ final class MapleUpgrade
             throw new JSONException('升级店铺、套餐或数量与原订单不符，请人工核对');
         }
         $config = self::config($commodity);
-        $session = self::widgetSession($order);
         $reference = 'order:' . $order->trade_no;
         $existing = DB::table('maple_upgrade_issue')->where('reference', $reference)->first();
         if ($existing && is_string($existing->result) && $existing->result !== '') {
             $safe = json_decode($existing->result, true);
             if (is_array($safe)) {
+                self::clearWidgetSession($order);
                 return self::summary(is_string($existing->task_id) ? $existing->task_id : null, $safe);
             }
         }
+        if ($existing) {
+            self::clearWidgetSession($order);
+            throw new JSONException('升级任务已提交，请查询原订单状态');
+        }
+        $session = self::widgetSession($order);
         $payload = [
             'planId' => $config['planId'], 'checkoutCountry' => $config['checkoutCountry'],
             'authSessionJson' => $session, 'clientOrderId' => $order->trade_no,
@@ -104,6 +165,7 @@ final class MapleUpgrade
                 'reference' => $reference, 'shared_id' => $store->id,
                 'product' => $order->commodity->shared_code, 'created_at' => Date::current(),
             ]);
+            self::clearWidgetSession($order);
             return $client;
         });
         $response = $client->card('upgrade', $normalized);
@@ -112,14 +174,21 @@ final class MapleUpgrade
         DB::table('maple_upgrade_issue')->where('reference', $reference)->update([
             'task_id' => $task, 'result' => json_encode($safe, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         ]);
-        $widget = json_decode((string)$order->widget, true);
-        if (is_array($widget) && isset($widget['authSessionJson']) && is_array($widget['authSessionJson'])) {
-            $widget['authSessionJson']['value'] = '[已提交，已从订单中清除]';
-            Order::query()->whereKey($order->id)->update([
-                'widget' => json_encode($widget, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-            ]);
-        }
+        self::clearWidgetSession($order);
         return self::summary($task, $safe);
+    }
+
+    private static function clearWidgetSession(Order $order): void
+    {
+        $widget = self::redactWidget($order->widget);
+        if ($widget === null) {
+            return;
+        }
+        $encoded = json_encode($widget, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        if ($encoded !== (string)$order->widget) {
+            Order::query()->whereKey($order->id)->update(['widget' => $encoded]);
+            $order->widget = $encoded;
+        }
     }
 
     public static function target(Commodity $commodity, int $quantity): string

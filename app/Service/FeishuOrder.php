@@ -293,7 +293,7 @@ final class FeishuOrder
         if ((int)$order->owner === 0 && (string)$order->contact !== '') {
             $lines[] = "联系方式：{$order->contact}";
         }
-        $fields = json_decode((string)$order->widget, true);
+        $fields = MapleUpgrade::redactWidget($order->widget);
         foreach (is_array($fields) ? $fields : [] as $name => $field) {
             if (!is_array($field) || !array_key_exists('value', $field)) {
                 continue;
