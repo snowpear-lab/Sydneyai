@@ -12,6 +12,7 @@ final class MaplePass
 {
     public const DOMAIN = 'https://maple1189ai.com';
     public const CARD_ACCOUNT = 'maple_card';
+    public const WHOLESALE_ACCOUNT = 'maple';
     public const RECIPIENT_PATTERN = '^@[A-Za-z0-9_]{1,32}$';
 
     public function __construct(private string $apiKey)
@@ -24,6 +25,15 @@ final class MaplePass
             throw new JSONException('请选择 MaplePass 店铺');
         }
         return new self((string)$store->app_key);
+    }
+
+    /** 后台允许已登记的批发店铺继续管理 CDK，卡台资金操作仅限钱包账户。 */
+    public static function forDesk(\App\Model\Shared $store, bool $walletOnly = false): self
+    {
+        if ($store->app_id !== self::CARD_ACCOUNT && ($walletOnly || $store->app_id !== self::WHOLESALE_ACCOUNT)) {
+            throw new JSONException('该操作需要 MaplePass 卡台钱包授权');
+        }
+        return self::forStore($store);
     }
 
     public function card(string $action, array $params = []): array

@@ -51,10 +51,7 @@ class Maple extends Manage
             // 由服务端确定唯一授权，不接受自定义地址、协议或其他货源的 ID。
             $account = Shared::query()->where('domain', MaplePass::DOMAIN)->first();
             if ($account) {
-                if ($account->app_id !== MaplePass::CARD_ACCOUNT) {
-                    throw new JSONException('MaplePass card account required');
-                }
-                MaplePass::forStore($account);
+                MaplePass::forDesk($account, $action === 'publishUpgrade');
             }
             if ($action === 'status') {
                 return $this->json(data: [

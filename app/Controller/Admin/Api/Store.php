@@ -955,7 +955,7 @@ class Store extends Manage
         $appId = match ($type) {
             \App\Service\Bind\Shared::TYPE_HERO_SMS => 'hero',
             \App\Service\Bind\Shared::TYPE_MAPLE_PASS => ($raw['app_id'] ?? $existing?->app_id) === MaplePass::CARD_ACCOUNT
-                ? MaplePass::CARD_ACCOUNT : 'maple',
+                ? MaplePass::CARD_ACCOUNT : MaplePass::WHOLESALE_ACCOUNT,
             default => $this->sharedAppId($raw['app_id'] ?? $existing?->app_id, $type),
         };
 
@@ -1101,10 +1101,6 @@ class Store extends Manage
         if (!$store) {
             throw new JSONException('未找到该店铺');
         }
-        if ((int)$store->type !== \App\Service\Bind\Shared::TYPE_MAPLE_PASS || $store->app_id !== MaplePass::CARD_ACCOUNT) {
-            throw new JSONException('MaplePass card account required');
-        }
-        $client = MaplePass::forStore($store);
         $action = $_POST['action'] ?? '';
         // 整个表单作为一个 secret 字段提交，现有请求日志在序列化前会将它整体脱敏。
         $raw = $_POST['secret_payload'] ?? '';
@@ -1112,6 +1108,7 @@ class Store extends Manage
         if (!is_string($action) || !is_array($input)) {
             throw new JSONException('卡台参数格式错误');
         }
+        $client = MaplePass::forDesk($store, !in_array($action, ['config', 'catalog', 'configure'], true));
         $write = in_array($action, [
             'upgrade', 'cancel', 'subscriptionCancel', 'subscriptionRenew', 'open', 'batchOpen',
             'recharge', 'createCdks', 'voidCdk', 'configure',

@@ -445,6 +445,14 @@ namespace {
         'title' => 'Plus (Japan)', 'price' => '155.05', 'cost' => '120.26', 'category' => 2, 'maximum' => 3];
     $before = count(Http::$requests);
     check($call('status') === $account + ['currency' => 'CNY'], 'Did not reuse authorization');
+    check(count(api($controller, 'catalog')['products']) === 1, 'Wholesale CDK catalog unavailable');
+    rejects(fn() => api($controller, 'recharge', $confirmed), '钱包授权');
+    rejects(fn() => $call('publishUpgrade', $offer), '钱包授权');
+    foreach (['app_id' => 'invalid', 'type' => 1, 'domain' => 'https://example.invalid'] as $column => $value) {
+        $invalid = clone $store;
+        $invalid->{$column} = $value;
+        rejects(fn() => MaplePass::forDesk($invalid));
+    }
     rejects(fn() => $call('plans', ['account' => 4]), '授权');
     rejects(fn() => $call('publish', ['confirm' => false] + $offer), '确认');
     rejects(fn() => $call('publish', ['title' => '<b>name</b>'] + $offer), '名称');
