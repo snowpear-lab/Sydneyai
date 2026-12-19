@@ -594,7 +594,14 @@ class Shared implements \App\Service\Shared
             $shared->type = $type;
             $data = $this->dujiaoRequest($shared, 'POST', '/api/v1/upstream/ping');
             $fallback = $type === self::TYPE_CCAI ? 'CCAI 权益站' : 'Dujiao Next';
-            return ['shopName' => $this->dujiaoText($data['site_name'] ?? '', $fallback), 'balance' => (float)($data['balance'] ?? 0)];
+            if (!is_numeric($data['balance'] ?? null)) {
+                throw new JSONException('上游未返回有效余额');
+            }
+            return [
+                'shopName' => $this->dujiaoText($data['site_name'] ?? '', $fallback),
+                'balance' => (float)$data['balance'],
+                'currency' => $data['currency'] ?? null,
+            ];
         }
         if ($type == 1) {
             $data = $this->mcyRequest($domain . "/plugin/open-api/connect", $appId, $appKey);

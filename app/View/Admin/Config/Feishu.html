@@ -5,13 +5,13 @@
         <div id="kt_content_container" class="container-xxl md-settings">
             <div class="card mb-5 mb-xl-10">
                 <div class="card-header border-0">
-                    <div class="card-title"><h3 class="fw-bolder m-0">飞书订单通知与操作</h3></div>
+                    <div class="card-title"><h3 class="fw-bolder m-0">飞书通知与群内查询</h3></div>
                 </div>
                 <form id="feishu-settings" class="form" method="post" autocomplete="off">
                     <div class="card-body p-9">
                         <div class="form-check form-switch mb-6">
                             <input class="form-check-input" type="checkbox" id="feishu-enabled" name="enabled" value="1" #{if $feishu.enabled}checked#{/if}>
-                            <label class="form-check-label" for="feishu-enabled">通知主站自营订单付款结果和工单动态</label>
+                            <label class="form-check-label" for="feishu-enabled">开启主站自营订单、工单通知和群内查询</label>
                         </div>
                         <div class="row mb-6">
                             <label class="col-lg-4 col-form-label fw-bold" for="feishu-app-id">App ID</label>
@@ -25,12 +25,13 @@
                             <label class="col-lg-4 col-form-label fw-bold" for="feishu-chat-id">飞书群 ID</label>
                             <div class="col-lg-8"><input class="form-control form-control-solid" id="feishu-chat-id" name="chat_id" maxlength="256" value="#{$feishu.chat_id|escape:'html'}" placeholder="oc_…"></div>
                         </div>
-                        <h4 class="mb-5 mt-8">卡片订单操作</h4>
+                        <h4 class="mb-5 mt-8">群内查询和订单操作</h4>
                         <div class="row mb-6">
                             <label class="col-lg-4 col-form-label fw-bold" for="feishu-callback">回调地址</label>
                             <div class="col-lg-8">
                                 <input class="form-control form-control-solid" id="feishu-callback" value="/shared/feishu/callback" readonly>
-                                <div class="form-text">在飞书的「事件配置」和「回调配置」中填写主站 HTTPS 域名和以上路径：事件订阅「接收消息」，回调订阅「卡片回传交互」。群内可直接发送 18 位订单号查单，修改后需发布应用版本。</div>
+                                <div class="form-text">在飞书的「事件配置」和「回调配置」中填写主站 HTTPS 域名和以上路径，分别订阅「接收消息」和「卡片回传交互」。修改后需发布应用版本。</div>
+                                <div class="form-text">在指定群中 @机器人，发送 18 位订单号查单。授权人员可发送「查余额」查询全部上游，或发送「查余额 3」「查余额 CCAI」按店铺 ID 或名称查询。余额对群内所有成员可见。</div>
                             </div>
                         </div>
                         <div class="row mb-6">
@@ -45,7 +46,7 @@
                             <label class="col-lg-4 col-form-label fw-bold" for="feishu-operators">订单操作人员 Open ID</label>
                             <div class="col-lg-8">
                                 <textarea class="form-control form-control-solid" id="feishu-operators" name="operators" rows="3" maxlength="4096" placeholder="ou_…，每行一个" aria-describedby="feishu-operator-help">#{$feishu.operators|escape:'html'}</textarea>
-                                <div class="form-text" id="feishu-operator-help">填写有权确认订单、登记退款和手动发货的人员 Open ID，每行一个。留空时只发通知。</div>
+                                <div class="form-text" id="feishu-operator-help">填写可查询上游余额、确认订单、登记退款和手动发货的人员 Open ID，每行一个。留空并关闭下方开关时，无人可执行这些操作。</div>
                             </div>
                         </div>
                         <div class="row mb-6">
@@ -53,9 +54,9 @@
                             <div class="col-lg-8">
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="feishu-allow-all-members" name="allow_all_members" value="1" #{if $feishu.allow_all_members}checked#{/if}>
-                                    <label class="form-check-label" for="feishu-allow-all-members">允许本群所有成员执行订单卡片操作</label>
+                                    <label class="form-check-label" for="feishu-allow-all-members">允许本群所有成员查询上游余额和操作订单卡片</label>
                                 </div>
-                                <div class="form-text">开启后，本群成员都可以确认订单、登记退款和手动发货。只对上面的飞书群 ID 生效，仍需保留 Encrypt Key 和 Verification Token。</div>
+                                <div class="form-text">仅对上方指定的飞书群生效。开启后，群成员均可查询余额、确认订单、登记退款和手动发货。需保留 Encrypt Key 和 Verification Token。</div>
                             </div>
                         </div>
                     </div>

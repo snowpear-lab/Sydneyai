@@ -12,6 +12,7 @@ use App\Util\Currency;
 use App\Util\Http;
 use App\Util\Schema;
 use App\Util\Sku;
+use App\Util\Throttle;
 use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Exception\JSONException;
@@ -321,9 +322,22 @@ final class FeishuOrder
                 if ($reply === null) {
                     return;
                 }
-                self::send($settings, $reply['card'], $reply['uuid'], $reply['message_id']);
+                try {
+                    self::send($settings, $reply['card'], $reply['uuid'], $reply['message_id']);
+                } catch (JSONException $exception) {
+                    if (empty($reply['balance']) || $exception->getCode() !== self::CARD_REJECTED) {
+                        throw $exception;
+                    }
+                    // 仅在飞书明确拒绝卡片时向原消息回复同一份纯文本，不重复请求上游。
+                    $text = $reply['card']['header']['title']['content'] . "\n"
+                        . $reply['card']['body']['elements'][0]['text']['content'];
+                    self::send($settings, $text, $reply['uuid'] . '-text', $reply['message_id']);
+                }
+                if (!empty($reply['balance'])) {
+                    self::log('飞书余额查询已回复');
+                }
             } catch (\Throwable $exception) {
-                self::log('订单查询回复失败：' . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
+                self::log('飞书查询回复失败：' . ($exception instanceof JSONException ? $exception->getMessage() : '内部错误'));
             }
         });
     }
@@ -339,13 +353,34 @@ final class FeishuOrder
         }
         $mentions = is_array($message['mentions'] ?? null) ? $message['mentions'] : [];
         $text = self::messageText((string)($message['content'] ?? ''), $mentions);
-        $parsed = self::parseOrderQuery($text, $mentions !== []);
         $messageId = $message['message_id'] ?? null;
         $uuid = is_string($messageId) && $messageId !== '' ? 'query-' . $messageId : '';
         $messageId = is_string($messageId) ? $messageId : '';
+        // 先识别余额指令，避免把店铺 ID 交给查单逻辑。
+        $selector = FeishuBalance::selector($text);
+        if ($selector !== null) {
+            if (empty($settings['enabled']) || $messageId === '' || ($message['chat_type'] ?? '') !== 'group') {
+                return null;
+            }
+            $sender = $event['sender']['sender_id']['open_id'] ?? null;
+            if (!self::allowedOperator($settings, $sender)) {
+                $card = self::card('无法查询上游余额', '仅本群已授权的订单操作人员可以查询余额。', 'orange');
+            } elseif (Throttle::tooMany('feishu:balance:' . $settings['chat_id'], 10, 60)) {
+                $card = self::card('余额查询过于频繁', '请稍后再试。', 'orange');
+            } else {
+                try {
+                    $card = self::card(...FeishuBalance::query($selector));
+                } catch (\Throwable) {
+                    self::log('飞书余额查询失败，无法读取店铺列表');
+                    $card = self::card('余额查询失败', '暂时无法读取店铺，请稍后重试。', 'orange');
+                }
+            }
+            return ['card' => $card, 'uuid' => $uuid, 'message_id' => $messageId, 'balance' => true];
+        }
+        $parsed = self::parseOrderQuery($text, $mentions !== []);
         if ($parsed['candidate'] === null) {
             return $parsed['usage'] ? [
-                'card' => self::card('订单状态查询', "发送 18 位订单号即可查询订单状态。\n也可以发送“查单 订单号”或“查单 订单 ID”。"),
+                'card' => self::card('查询帮助', "查订单：发送 18 位订单号，或“查单 订单 ID”。\n查上游余额：发送“查余额”，或“查余额 店铺 ID / 名称”。余额将在本群公开显示。"),
                 'uuid' => $uuid, 'message_id' => $messageId,
             ] : null;
         }
@@ -682,12 +717,17 @@ final class FeishuOrder
         ];
     }
 
+    private static function allowedOperator(array $settings, mixed $openId): bool
+    {
+        return is_string($openId) && trim($openId) !== ''
+            && (($settings['allow_all_members'] ?? false) === true || in_array($openId, $settings['operators'] ?? [], true));
+    }
+
     private static function operator(array $settings, array $event): string
     {
         $operator = $event['operator']['open_id'] ?? null;
         if (($event['context']['open_chat_id'] ?? null) !== $settings['chat_id']
-            || !is_string($operator)
-            || (!($settings['allow_all_members'] === true) && !in_array($operator, $settings['operators'], true))) {
+            || !self::allowedOperator($settings, $operator)) {
             throw new JSONException('当前飞书账号无权操作此群订单');
         }
         return $operator;

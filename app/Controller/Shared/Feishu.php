@@ -43,7 +43,7 @@ final class Feishu
                 try {
                     FeishuOrder::replyToMessage($settings, $payload['event']);
                 } catch (\Throwable) {
-                    FeishuOrder::log('处理飞书订单查询消息失败');
+                    FeishuOrder::log('处理飞书群查询消息失败');
                 }
             }
             return $this->response(['code' => 0]);
