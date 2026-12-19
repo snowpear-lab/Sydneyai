@@ -1,5 +1,8 @@
 !function () {
+    if (typeof window.__itemStockDestroy === 'function') window.__itemStockDestroy();
     const _item = getVar("_var_item");
+    let stockRequestSeq = 0;
+    let stockPageActive = true;
 
     const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -10,6 +13,7 @@
     const $vstack = $(`.vstack`), $cashPay = $(`.cash-pay`);
     //单笔限额(#1129)：只登记有限额的支付方式；询价进行中(_pricing)不拦，交给服务端判断
     const _payLimits = {};
+    const _payFees = {};
     let _pricing = false, _pricingSeq = 0;
 
     function _validateRequiredWidgets() {
@@ -58,6 +62,32 @@
         return post;
     }
 
+    function _publicPostData(includeInvoiceType = false) {
+        const post = _getPostData();
+        Object.keys(post).forEach(key => {
+            if (key === 'password' || (key.startsWith('dj_invoice_') && (!includeInvoiceType || key !== 'dj_invoice_type'))) {
+                delete post[key];
+            }
+        });
+        return post;
+    }
+
+    function _Invoice() {
+        const $type = $('#invoice-type');
+        if (!$type.length) return;
+        $type.on('change', function () {
+            const value = String($(this).val() || '');
+            const $fields = $('.invoice-fields');
+            $fields.prop('hidden', !value);
+            $fields.find('input').prop('disabled', !value);
+            $fields.find('.invoice-special').prop('hidden', value !== 'special')
+                .find('input').prop('disabled', value !== 'special');
+            $('input[name=dj_invoice_fee_expected]').val('');
+            $('.invoice-fee').text('');
+            _Abacus();
+        });
+    }
+
     //算盘
     function _Abacus(error = null) {
         //商品默认价格
@@ -66,22 +96,44 @@
         $price.html(`<i class="fa-duotone fa-regular fa-spinner-third icon-spin fs-6"></i>`);
         const seq = ++_pricingSeq;
         _pricing = true;
+        _PaintPayLimits();
 
         util.post({
             url: "/user/api/index/valuation",
-            data: _getPostData(),
+            data: _publicPostData(true),
             done: res => {
+                if (seq !== _pricingSeq) return;
                 $price.html(`<span class="unit">${format.currencySymbol()}</span>${format.amountRemoveTrailingZeros(res.data.price)}`);
+                $('.item-checkout__price').text(format.currencySymbol() + format.amountRemoveTrailingZeros(res.data.price));
                 _price = res.data.price;
                 _available = true;
-                seq === _pricingSeq && (_pricing = false);
+                _pricing = false;
+                if ($('#invoice-type').val()) {
+                    $('input[name=dj_invoice_fee_expected]').val(res.data.invoice_fee);
+                    $('.invoice-fee').text(`${i18n('已包含开票费')} ${format.currencySymbol()}${res.data.invoice_fee}`);
+                }
                 _PaintPayLimits();
             },
             loader: false,
             error: d => {
-                seq === _pricingSeq && (_pricing = false);
+                if (seq !== _pricingSeq) return;
+                _pricing = false;
+                if ($('#invoice-type').val()) {
+                    _available = false;
+                    $('input[name=dj_invoice_fee_expected]').val('');
+                    $('.invoice-fee').text(d.msg || i18n('开票费用暂时无法获取'));
+                }
                 typeof error === "function" && error(d);
                 $price.html(`<span class="unit">${format.currencySymbol()}</span>${format.amountRemoveTrailingZeros(_price)}`);
+                _PaintPayLimits();
+            },
+            fail: () => {
+                if (seq !== _pricingSeq) return;
+                _pricing = false;
+                _available = false;
+                $('input[name=dj_invoice_fee_expected]').val('');
+                $('.invoice-fee').text(i18n('价格获取失败，请重试'));
+                $price.text(i18n('价格获取失败'));
                 _PaintPayLimits();
             }
         });
@@ -119,6 +171,7 @@
                     $snapUp.removeClass("badge-soft-success").addClass("badge-soft-muted").html(`${i18n('抢购已结束')}`);
                     _seckillEnded = true;
                     $cashPay.fadeOut(150);
+                    $('.item-checkout__next').prop('disabled', true);
                     resolve(false);
                 }
                 $snapUp.show();
@@ -162,10 +215,11 @@
 
     function _ChangeNum() {
         const $input = $(`input[name=num]`);
+        const minimum = 1;
 
         $input.on('change', function () {
-            if (_item.minimum > 0 && $(this).val() < _item.minimum) {
-                $(this).val(_item.minimum);
+            if (minimum > 0 && $(this).val() < minimum) {
+                $(this).val(minimum);
             }
             if (_item.maximum > 0 && $(this).val() > _item.maximum) {
                 $(this).val(_item.maximum);
@@ -175,7 +229,7 @@
         });
 
         $(`.change-num-sub`).click(function () {
-            $input.val(Math.max(1, (+$input.val() || 1) - 1)).trigger('change');
+            $input.val(Math.max(minimum || 1, (+$input.val() || 1) - 1)).trigger('change');
         });
 
         $(`.change-num-add`).click(function () {
@@ -211,21 +265,28 @@
 
     function _GetStock() {
         const $itemStock = $(`.item-stock`);
+        const seq = ++stockRequestSeq;
         util.post({
             url: "/user/api/index/stock",
-            data: _getPostData(),
+            data: _publicPostData(),
             done: res => {
-                if (res.data.stock_state <= 0) {
+                if (!stockPageActive || seq !== stockRequestSeq) return;
+                if (Number(res.data.stock_state) === 0) {
                     $cashPay.fadeOut(150);
-                    $itemStock.removeClass("badge-soft-success").addClass("badge-soft-danger").html(`${i18n('已售罄')}`);
+                    $('.item-checkout__next').prop('disabled', true);
+                    $itemStock.removeClass('badge-soft-success badge-soft-warning').addClass('badge-soft-danger').text(i18n('售罄')).show();
                     return;
                 }
 
-                $itemStock.removeClass("badge-soft-danger").addClass('badge-soft-success').html(`${i18n('库存')} ${res.data.stock}`);
+                const lowStock = Number(res.data.stock_state) === 1;
+                $itemStock.removeClass('badge-soft-danger badge-soft-success badge-soft-warning')
+                    .addClass(lowStock ? 'badge-soft-warning' : 'badge-soft-success')
+                    .text(i18n(Number(res.data.stock_state) === -1 ? '库存待确认' : lowStock ? '库存少量' : '库存充足')).show();
                 //抢购结束也会把付款区收起来，那是另一码事——不能因为这个SKU有货就把它又打开，
                 //否则切一下SKU就能给已经结束的秒杀下单
                 if (!_seckillEnded) {
                     $cashPay.fadeIn(150);
+                    $('.item-checkout__next').prop('disabled', false);
                 }
             },
             loader: false
@@ -235,6 +296,36 @@
     function _CaptchaRefresh() {
         const baseSrc = '/user/captcha/image?action=trade';
         $('.captcha-img').attr('src', baseSrc + '&_t=' + Date.now());
+    }
+
+    function _Checkout() {
+        const $checkout = $('.item-checkout');
+        if (!$checkout.length) return;
+        $vstack.on('submit', event => event.preventDefault());
+        $('.item-checkout__next').on('click', function () {
+            if (!_validateRequiredWidgets()) return;
+            const invalid = $vstack.find('input, select, textarea').not($checkout.find('input, select, textarea'))
+                .filter(function () { return this.willValidate && !this.checkValidity(); }).get(0);
+            if (invalid) {
+                invalid.reportValidity();
+                return;
+            }
+            $('.item-checkout__quantity').text($('input[name=num]').val());
+            const selections = $('.switch-race.is-primary, .switch-sku.is-primary').map(function () {
+                return $(this).clone().children().remove().end().text().trim();
+            }).get();
+            $('.item-checkout__sku').text(selections.join(' / '));
+            $('.item-checkout__price').text(_available ? _money(_price) : i18n('正在计算'));
+            $checkout.prop('hidden', false);
+            $('.item-page').addClass('is-checkout');
+            window.scrollTo(0, 0);
+            $('.item-checkout__back').trigger('focus');
+        });
+        $('.item-checkout__back').on('click', function () {
+            $checkout.prop('hidden', true);
+            $('.item-page').removeClass('is-checkout');
+            $('.item-checkout__next').trigger('focus');
+        });
     }
 
     function _RegisterCaptchaRefresh() {
@@ -274,6 +365,19 @@
     const _money = v => format.currencySymbol() + format.amountRemoveTrailingZeros(v);
     const _fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => vars.hasOwnProperty(k) ? vars[k] : m);
 
+    function _PayFeeHint(fee) {
+        if (!fee || fee.system || fee.cost <= 0) {
+            return _fill(i18n('手续费 {amount}'), {amount: _money(0)});
+        }
+        if (_available && !_pricing && +_price <= 0) {
+            return _fill(i18n('手续费 {amount}（本单免收）'), {amount: _money(0)});
+        }
+        const value = fee.percent
+            ? `${Number((fee.cost * 100).toFixed(6))}%`
+            : _money(Math.trunc(fee.cost * 100 + 1e-7) / 100);
+        return _fill(i18n('手续费 {amount}'), {amount: value});
+    }
+
     function _PayHint(limit, breach) {
         if (breach) {
             return breach.over ? _fill(i18n('超出上限 {amount}'), {amount: _money(limit.max)}) : _fill(i18n('低于下限 {amount}'), {amount: _money(limit.min)});
@@ -291,14 +395,16 @@
 
     //状态样式与 recharge.js、acg.js 共用同一个 id，只认 acg-pay-* 自有类，套在哪个主题的按钮上都不改原有外观
     function _PayLimitStyle() {
-        if (document.getElementById('acg-pay-limit-style')) {
+        if (document.getElementById('acg-item-pay-fee-style')) {
             return;
         }
         const style = document.createElement('style');
-        style.id = 'acg-pay-limit-style';
+        style.id = 'acg-item-pay-fee-style';
         style.textContent = '.acg-pay-label{display:inline-block;min-width:0;max-width:100%;vertical-align:middle;text-align:start}' +
             '.acg-pay-name{display:block;overflow:hidden;text-overflow:ellipsis}' +
             '.acg-pay-limit{display:block;margin-top:2px;font-size:11px;font-size:max(11px,.78em);font-weight:500;line-height:1.3;letter-spacing:0;white-space:normal;opacity:.66;font-variant-numeric:tabular-nums}' +
+            '.acg-pay-limit:empty{display:none}' +
+            '.acg-pay-fee{display:block;margin-top:2px;font-size:11px;font-size:max(11px,.78em);font-weight:500;line-height:1.3;letter-spacing:0;white-space:normal;opacity:.78;font-variant-numeric:tabular-nums}' +
             '.acg-pay-limited>img,.acg-pay-limited .acg-pay-name,.acg-pay-limit{transition:opacity .2s ease,filter .2s ease,color .2s ease}' +
             '.acg-pay-limited{vertical-align:middle}' +
             ':has(>.acg-pay-limited)>*{vertical-align:middle}' +
@@ -320,6 +426,7 @@
                 .attr("aria-disabled", breach ? "true" : null)
                 .attr("title", breach ? _PayReason(limit, breach) : null)
                 .find(".acg-pay-limit").text(limit ? _PayHint(limit, breach) : "");
+            $(this).find(".acg-pay-fee").text(_PayFeeHint(_payFees[$(this).attr("data-id")]));
         });
     }
 
@@ -339,21 +446,32 @@
                 res.data.forEach(item => {
                     const limit = _PayLimit(item), name = esc(i18n(item.name));
                     limit && (_payLimits[String(item.id)] = limit);
-                    $(limit
-                        ? `<a class="pay acg-pay-limited" data-id="${esc(item.id)}" role="button" tabindex="0"><img src="${esc(item.icon)}"><span class="acg-pay-label"><span class="acg-pay-name">${name}</span><small class="acg-pay-limit"></small></span></a>`
-                        : `<a class="pay" data-id="${esc(item.id)}" role="button" tabindex="0"><img src="${esc(item.icon)}"><span>${name}</span></a>`
-                    ).on("keydown", _PayKey).appendTo($payList);
+                    _payFees[String(item.id)] = {
+                        cost: Number.isFinite(+item.cost) ? Math.max(0, +item.cost) : 0,
+                        percent: item.cost_type == 1,
+                        system: item.handle === '#system'
+                    };
+                    $(`<a class="pay acg-pay-limited" data-id="${esc(item.id)}" role="button" tabindex="0"><img src="${esc(item.icon)}"><span class="acg-pay-label"><span class="acg-pay-name">${name}</span><small class="acg-pay-limit"></small><small class="acg-pay-fee"></small></span></a>`)
+                        .on("keydown", _PayKey).appendTo($payList);
                 });
-                if (Object.keys(_payLimits).length > 0) {
-                    _PayLimitStyle();
-                    _PaintPayLimits();
-                }
+                _PayLimitStyle();
+                _PaintPayLimits();
             },
             loader: false
         });
 
         $(document).on("click", `.pay-list .pay`, function () {
             if (!_validateRequiredWidgets()) return;
+            const invalid = $('.item-checkout').find('input, select, textarea')
+                .filter(function () { return this.willValidate && !this.checkValidity(); }).get(0);
+            if (invalid) {
+                invalid.reportValidity();
+                return;
+            }
+            if ($('#invoice-type').val() && (_pricing || !_available || !$('input[name=dj_invoice_fee_expected]').val())) {
+                message.error(i18n('请等待开票费用计算完成'));
+                return;
+            }
             //超出单笔限额：直接说明原因、不去下单
             const limit = _payLimits[$(this).attr("data-id")];
             const breach = _available && !_pricing ? _PayBreach(limit, _price) : null;
@@ -413,7 +531,7 @@
                                 name: "sku",
                                 type: "custom",
                                 complete: (popup, dom) => {
-                                    const where = _getPostData();
+                                    const where = _publicPostData();
                                     dom.html(`<div class="mcy-card"><table id="shop-selection-table"></table></div>`);
                                     table = new Table("/user/api/index/card", dom.find('#shop-selection-table'));
                                     table.setPagination(10, [10, 20, 30]);
@@ -475,10 +593,24 @@
     _ChangeNum();
     _SetWholesaleMsg();
     _Coupon();//优惠券
+    _Invoice();
+    _Checkout();
     //自动询价
     _Abacus();
     //自动更新库存
     _GetStock();
+    const stockTimer = window.setInterval(() => {
+        if (stockPageActive && !document.hidden) _GetStock();
+    }, 30000);
+    function destroyItemStock() {
+        stockPageActive = false;
+        stockRequestSeq++;
+        window.clearInterval(stockTimer);
+        $(document).off('pjax:beforeReplace.itemStock', destroyItemStock);
+        if (window.__itemStockDestroy === destroyItemStock) delete window.__itemStockDestroy;
+    }
+    window.__itemStockDestroy = destroyItemStock;
+    $(document).off('pjax:beforeReplace.itemStock').one('pjax:beforeReplace.itemStock', destroyItemStock);
     //支付方式
     _SetPayList();
     _RegisterCaptchaRefresh();

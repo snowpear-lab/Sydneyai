@@ -1,0 +1,31 @@
+#{include file="../Index/Header.html"}
+<style>
+    .promo-guest { max-width: 960px; margin: 30px auto; padding: 0 16px 50px; }
+    .promo-guest__hero, .promo-guest__card { border: 1px solid var(--glass-border, #e2e8f0); border-radius: 20px; background: var(--glass-bg-strong, #fff); padding: 28px; }
+    .promo-guest__hero { margin-bottom: 18px; }
+    .promo-guest__tag { display: inline-block; padding: 6px 12px; border-radius: 999px; background: #fff0e8; color: #d94b20; font-size: 13px; font-weight: 700; }
+    .promo-guest h1 { margin: 16px 0 12px; font-size: 28px; }
+    .promo-guest p, .promo-guest li { line-height: 1.8; }
+    .promo-guest__button { display: inline-block; margin-top: 12px; padding: 12px 22px; border-radius: 12px; background: #e85b32; color: #fff; font-weight: 700; text-decoration: none; }
+    .promo-guest__button:hover { color: #fff; filter: brightness(1.08); }
+    .promo-guest__card h2 { font-size: 19px; }
+    .promo-guest__card ol { padding-left: 22px; margin-bottom: 0; }
+    @media (max-width: 600px) { .promo-guest__hero, .promo-guest__card { padding: 20px; } .promo-guest h1 { font-size: 23px; } }
+</style>
+<main class="promo-guest">
+    <div class="promo-guest__hero">
+        <span class="promo-guest__tag">#{t("推广返佣")}</span>
+        <h1>#{t("分享商品，获得推广收益")}</h1>
+        <p>#{t("分享你的专属推广链接，好友通过链接购买或注册成为你的下级后，符合条件的推广分成以硬币入账。")}</p>
+        <a class="promo-guest__button" href="/user/authentication/login?goto=%2Fuser%2Fagent%2Fpromote">#{t("登录后获取推广链接")}</a>
+    </div>
+    <div class="promo-guest__card">
+        <h2>#{t("返佣规则")}</h2>
+        <ol>
+            <li>#{t("登录后可获取专属推广链接，并查看推广人数、订单和收益。")}</li>
+            <li>#{t("商品设置了固定返佣时，按购买件数计算；未设置固定返佣时，按成交价与拿货价的差额计算。")}</li>
+            <li>#{t("返佣金额受订单实付金额及分站可分配金额限制，实际收益以订单结算为准。")}</li>
+        </ol>
+    </div>
+</main>
+#{include file="../Index/Footer.html"}

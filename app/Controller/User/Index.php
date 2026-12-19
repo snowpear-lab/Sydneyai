@@ -63,6 +63,13 @@ class Index extends User
         $item = $this->shop->getItem((int)$_GET['mid'], $this->getUser(), $this->getUserGroup());
         hook(Hook::USER_API_INDEX_COMMODITY_DETAIL_INFO, $item);
 
+        $invoiceCommodity = \App\Model\Commodity::with(['shared'])->find((int)$_GET['mid']);
+        $item['invoice_supported'] = $invoiceCommodity && \App\Util\DujiaoInvoice::supported($invoiceCommodity);
+
+        if (empty($item['cover'])) {
+            $item['cover'] = '/favicon.ico';
+        }
+
         $item['is_stock'] = $item['stock'] > 0;
         if ($item['inventory_hidden'] == 1) {
             //模糊库存文案直接渲染进模板，就地翻译

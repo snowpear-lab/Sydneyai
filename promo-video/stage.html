@@ -1,0 +1,1616 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+<title>Bsx Ai Promo Stage (1920x1080 @ 60fps)</title>
+<style>
+  @font-face {
+    font-family: 'NotoSC';
+    src: url('file:///C:/Windows/Fonts/NotoSansSC-VF.ttf') format('truetype');
+    font-weight: 100 900;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: 'NotoSansEn';
+    src: url('file:///C:/Windows/Fonts/NotoSans-Bold.ttf') format('truetype');
+    font-weight: 700 900;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #070b14;
+    font-family: 'NotoSansEn', 'NotoSC', 'Microsoft YaHei UI', sans-serif;
+  }
+
+  #viewport {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    transform-origin: 960px 540px;
+  }
+
+  canvas.layer-canvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    pointer-events: none;
+  }
+  #bg-canvas { z-index: 1; }
+  #fg-canvas { z-index: 50; }
+
+  .scene {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    z-index: 10;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Authentic bsxai.shop Top Floating Glass Navbar */
+  .bsx-navbar {
+    position: absolute;
+    top: 38px;
+    left: 84px;
+    right: 84px;
+    height: 76px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(22px);
+    border: 1.5px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 16px 42px rgba(18, 52, 96, 0.10), 0 2px 8px rgba(18, 52, 96, 0.05);
+    display: flex;
+    align-items: center;
+    padding: 0 22px;
+    gap: 14px;
+    z-index: 25;
+  }
+  .bsx-nav-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-right: 12px;
+  }
+  .bsx-nav-brand img {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    object-fit: cover;
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.22);
+  }
+  .bsx-nav-brand span {
+    font-size: 24px;
+    font-weight: 900;
+    color: #161b26;
+    letter-spacing: -0.02em;
+  }
+  .nav-pill {
+    height: 46px;
+    padding: 0 22px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #475569;
+  }
+  .nav-pill.dark {
+    background: #1b2028;
+    color: #ffffff;
+    box-shadow: 0 6px 16px rgba(27, 32, 40, 0.22);
+  }
+  .nav-pill.indigo {
+    background: linear-gradient(135deg, #4f46e5, #4338ca);
+    color: #ffffff;
+    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.35);
+  }
+  .nav-pill.crimson {
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    color: #ffffff;
+    box-shadow: 0 6px 18px rgba(220, 38, 38, 0.32);
+  }
+  .nav-search {
+    flex: 1;
+    max-width: 420px;
+    margin-left: 12px;
+    height: 46px;
+    border-radius: 999px;
+    background: rgba(241, 245, 249, 0.9);
+    border: 1px solid rgba(203, 213, 225, 0.6);
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    color: #94a3b8;
+    font-size: 17px;
+    font-weight: 500;
+    gap: 10px;
+  }
+  .nav-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* SCENE 1A: HOOK STROBE */
+  .hook-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 90px;
+  }
+  .hook-eyebrow {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    padding: 10px 28px;
+    border-radius: 999px;
+    margin-bottom: 28px;
+    border: 1.5px solid rgba(255,255,255,0.2);
+  }
+  .hook-title {
+    font-size: 128px;
+    font-weight: 900;
+    line-height: 1.08;
+    letter-spacing: -0.025em;
+    color: #ffffff;
+    text-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+  }
+  .hook-pills {
+    display: flex;
+    gap: 22px;
+    margin-top: 42px;
+  }
+  .hook-pill {
+    padding: 16px 32px;
+    border-radius: 999px;
+    font-size: 27px;
+    font-weight: 800;
+    backdrop-filter: blur(16px);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  /* Omnibox Lock-in (1.20s - 1.80s) */
+  .omnibox-shell {
+    width: 1120px;
+    height: 138px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.86);
+    border: 2.5px solid rgba(56, 189, 248, 0.65);
+    box-shadow: 0 0 80px rgba(56, 189, 248, 0.35), inset 0 0 32px rgba(56, 189, 248, 0.15);
+    display: flex;
+    align-items: center;
+    padding: 0 44px;
+    gap: 28px;
+  }
+  .ssl-badge {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #10b981, #059669);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 32px;
+    box-shadow: 0 0 30px rgba(16, 185, 129, 0.55);
+  }
+  .omnibox-url {
+    font-size: 62px;
+    font-weight: 900;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+  }
+  .omnibox-go {
+    margin-left: auto;
+    padding: 18px 36px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #00c2ff, #4f46e5);
+    color: #fff;
+    font-size: 28px;
+    font-weight: 900;
+    box-shadow: 0 10px 30px rgba(79, 70, 229, 0.45);
+  }
+
+  /* SCENE 1B: BRAND HERO ON ICE-BLUE GLASS */
+  .hero-card {
+    margin-top: 66px;
+    width: 1620px;
+    padding: 58px 72px;
+    border-radius: 40px;
+    background: rgba(255, 255, 255, 0.80);
+    backdrop-filter: blur(28px);
+    border: 2px solid rgba(255, 255, 255, 0.96);
+    box-shadow: 0 32px 80px rgba(15, 52, 96, 0.13), 0 4px 16px rgba(15, 52, 96, 0.05);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .hero-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 34px;
+    margin-bottom: 26px;
+  }
+  .hero-logo {
+    width: 136px;
+    height: 136px;
+    border-radius: 34px;
+    object-fit: cover;
+    box-shadow: 0 20px 48px rgba(59, 130, 246, 0.28), 0 0 0 4px #ffffff;
+  }
+  .hero-brand-text {
+    text-align: left;
+  }
+  .hero-tag {
+    display: inline-block;
+    padding: 7px 20px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(59,130,246,0.14), rgba(79,70,229,0.14));
+    color: #3730a3;
+    font-size: 20px;
+    font-weight: 800;
+    margin-bottom: 10px;
+  }
+  .hero-main-title {
+    font-size: 78px;
+    font-weight: 900;
+    color: #0f172a;
+    letter-spacing: -0.025em;
+    line-height: 1.08;
+  }
+  .hero-main-title .grad {
+    background: linear-gradient(135deg, #0284c7 0%, #4f46e5 55%, #e11d48 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .hero-sub {
+    font-size: 30px;
+    font-weight: 700;
+    color: #475569;
+    margin-top: 8px;
+    margin-bottom: 40px;
+  }
+  .hero-badges {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 22px;
+    width: 100%;
+  }
+  .hero-badge-card {
+    padding: 22px 20px;
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1.5px solid rgba(226, 232, 240, 0.95);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    font-size: 25px;
+    font-weight: 800;
+    color: #1e293b;
+  }
+  .badge-dot {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 23px;
+    flex-shrink: 0;
+  }
+
+  /* SCENE 2: AI MATRIX BENTO */
+  .s2-container {
+    width: 1752px;
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+  }
+  .section-title {
+    font-size: 62px;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    color: #0f172a;
+  }
+  .section-pill {
+    padding: 14px 30px;
+    border-radius: 999px;
+    background: #181c24;
+    color: #ffffff;
+    font-size: 24px;
+    font-weight: 800;
+    box-shadow: 0 12px 28px rgba(24, 28, 36, 0.2);
+  }
+  .product-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 24px;
+  }
+  .prod-card {
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(24px);
+    border: 2px solid #ffffff;
+    border-radius: 30px;
+    padding: 24px;
+    box-shadow: 0 22px 50px rgba(15, 45, 85, 0.10);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    position: relative;
+    overflow: hidden;
+  }
+  .prod-art {
+    height: 215px;
+    border-radius: 22px;
+    padding: 24px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+  .prod-art-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .prod-mini-tag {
+    padding: 6px 14px;
+    border-radius: 10px;
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .prod-big-brand {
+    font-size: 46px;
+    font-weight: 900;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+  .prod-art-sub {
+    font-size: 19px;
+    font-weight: 700;
+    opacity: 0.85;
+  }
+  .half-sticker {
+    position: absolute;
+    right: 16px;
+    top: 58px;
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    color: #fff;
+    border: 3px solid #fde047;
+    border-radius: 15px;
+    padding: 7px 14px;
+    transform: rotate(-6deg);
+    box-shadow: 0 10px 24px rgba(220, 38, 38, 0.35);
+    text-align: center;
+    z-index: 3;
+  }
+  .half-sticker .hs-main {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.05;
+  }
+  .half-sticker .hs-sub {
+    font-size: 13px;
+    font-weight: 800;
+    background: #fde047;
+    color: #991b1b;
+    border-radius: 6px;
+    padding: 2px 7px;
+    margin-top: 4px;
+  }
+  .prod-name {
+    font-size: 27px;
+    font-weight: 900;
+    color: #0f172a;
+    line-height: 1.25;
+  }
+  .prod-desc {
+    font-size: 19px;
+    font-weight: 600;
+    color: #475569;
+    line-height: 1.4;
+  }
+  .prod-tags-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: auto;
+    padding-top: 8px;
+  }
+  .tag-mint {
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #d1fae5;
+    color: #047857;
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .tag-blue {
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .tag-offer {
+    margin-left: auto;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #fff1f2, #ffe4e6);
+    border: 1px solid #fecdd3;
+    color: #e11d48;
+    font-size: 17px;
+    font-weight: 900;
+  }
+  .extra-strip {
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(20px);
+    border: 2px solid #ffffff;
+    border-radius: 24px;
+    padding: 20px 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 16px 40px rgba(15, 45, 85, 0.08);
+  }
+  .extra-label {
+    font-size: 23px;
+    font-weight: 900;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .extra-items {
+    display: flex;
+    gap: 18px;
+  }
+  .extra-chip {
+    padding: 10px 22px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #1e293b;
+    font-size: 20px;
+    font-weight: 800;
+  }
+
+  /* SCENE 3: 3-STEP DARK GLASS WORKFLOW */
+  .s3-container {
+    width: 1740px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 38px;
+  }
+  .dark-header {
+    text-align: center;
+  }
+  .dark-title {
+    font-size: 74px;
+    font-weight: 900;
+    color: #ffffff;
+    letter-spacing: -0.02em;
+    margin-bottom: 14px;
+  }
+  .dark-sub {
+    display: inline-block;
+    padding: 11px 30px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1.5px solid rgba(56, 189, 248, 0.4);
+    color: #7dd3fc;
+    font-size: 24px;
+    font-weight: 700;
+  }
+  .steps-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 34px;
+    width: 100%;
+    position: relative;
+  }
+  .step-card {
+    border-radius: 32px;
+    padding: 36px 34px;
+    background: rgba(15, 23, 42, 0.78);
+    backdrop-filter: blur(24px);
+    border: 1.5px solid rgba(148, 163, 184, 0.25);
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .step-num-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .step-num {
+    padding: 8px 20px;
+    border-radius: 999px;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+  }
+  .step-title {
+    font-size: 36px;
+    font-weight: 900;
+    color: #f8fafc;
+  }
+  .step-desc {
+    font-size: 22px;
+    font-weight: 600;
+    color: #94a3b8;
+    line-height: 1.5;
+  }
+  .step-widget {
+    margin-top: auto;
+    padding: 22px 24px;
+    border-radius: 22px;
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cdk-box {
+    font-family: 'Consolas', monospace;
+    font-size: 23px;
+    font-weight: 900;
+    color: #34d399;
+    background: rgba(6, 78, 59, 0.45);
+    border: 1px dashed rgba(52, 211, 153, 0.6);
+    padding: 14px 18px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .prog-track {
+    width: 100%;
+    height: 18px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.9);
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .prog-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #00c2ff, #10b981);
+    box-shadow: 0 0 20px rgba(16, 185, 129, 0.7);
+  }
+
+  /* SCENE 4: AGENT SUBSITE & REFERRAL */
+  .s4-container {
+    width: 1740px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .agent-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 30px;
+  }
+  .agent-card {
+    border-radius: 32px;
+    padding: 34px 36px;
+    background: rgba(255, 255, 255, 0.90);
+    backdrop-filter: blur(26px);
+    border: 2px solid #ffffff;
+    box-shadow: 0 24px 60px rgba(30, 27, 75, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    position: relative;
+  }
+  .agent-card.featured {
+    background: linear-gradient(165deg, rgba(255,255,255,0.97), rgba(238,242,255,0.95));
+    border: 3px solid #4f46e5;
+    box-shadow: 0 28px 70px rgba(79, 70, 229, 0.25);
+  }
+  .agent-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .agent-head img {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    object-fit: cover;
+  }
+  .agent-tier-name {
+    font-size: 32px;
+    font-weight: 900;
+    color: #0f172a;
+  }
+  .agent-rec-badge {
+    margin-left: auto;
+    padding: 7px 18px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #4f46e5, #e11d48);
+    color: #fff;
+    font-size: 18px;
+    font-weight: 900;
+  }
+  .agent-highlight {
+    font-size: 38px;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+  }
+  .agent-perm {
+    font-size: 19px;
+    font-weight: 700;
+    color: #64748b;
+    padding-bottom: 14px;
+    border-bottom: 1.5px solid #e2e8f0;
+  }
+  .agent-perks {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+  .perk-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 23px;
+    font-weight: 800;
+    color: #1e293b;
+  }
+  .perk-check {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: #dcfce7;
+    color: #15803d;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 900;
+    flex-shrink: 0;
+  }
+  .promote-banner {
+    border-radius: 26px;
+    padding: 22px 38px;
+    background: linear-gradient(90deg, #1e1b4b 0%, #312e81 48%, #9f1239 100%);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 20px 48px rgba(49, 46, 129, 0.28);
+  }
+  .promote-item {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 24px;
+    font-weight: 800;
+  }
+  .promote-pill {
+    padding: 8px 20px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.16);
+    font-size: 19px;
+    font-weight: 900;
+    color: #fde047;
+  }
+
+  /* SCENE 5A: STROBE & 5B: GRAND FINALE */
+  .strobe-word {
+    font-size: 148px;
+    font-weight: 900;
+    letter-spacing: -0.03em;
+    text-align: center;
+    line-height: 1.08;
+  }
+  .finale-wrap {
+    width: 1580px;
+    padding: 62px 76px;
+    border-radius: 46px;
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(30px);
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 36px 96px rgba(15, 42, 92, 0.18);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    position: relative;
+  }
+  .finale-brand {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    margin-bottom: 20px;
+  }
+  .finale-brand img {
+    width: 124px;
+    height: 124px;
+    border-radius: 30px;
+    object-fit: cover;
+    box-shadow: 0 18px 44px rgba(59, 130, 246, 0.32), 0 0 0 4px #fff;
+  }
+  .finale-brand-name {
+    font-size: 92px;
+    font-weight: 900;
+    color: #0f172a;
+    letter-spacing: -0.03em;
+  }
+  .finale-slogan {
+    font-size: 40px;
+    font-weight: 900;
+    color: #1e293b;
+    margin-bottom: 38px;
+  }
+  .finale-cta-bar {
+    width: 1100px;
+    height: 118px;
+    border-radius: 999px;
+    background: #141821;
+    border: 3px solid rgba(59, 130, 246, 0.55);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35), 0 0 50px rgba(59, 130, 246, 0.25);
+    display: flex;
+    align-items: center;
+    padding: 0 24px 0 42px;
+    gap: 24px;
+    position: relative;
+  }
+  .finale-url {
+    font-size: 56px;
+    font-weight: 900;
+    color: #ffffff;
+    letter-spacing: -0.01em;
+  }
+  .finale-url span {
+    color: #38bdf8;
+  }
+  .finale-btn {
+    margin-left: auto;
+    height: 78px;
+    padding: 0 42px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #2563eb 0%, #4f46e5 50%, #e11d48 100%);
+    color: #ffffff;
+    font-size: 30px;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-shadow: 0 12px 30px rgba(79, 70, 229, 0.45);
+  }
+  .finale-footer {
+    display: flex;
+    gap: 28px;
+    margin-top: 36px;
+    font-size: 23px;
+    font-weight: 800;
+    color: #334155;
+  }
+  .finale-footer span.sep {
+    color: #94a3b8;
+  }
+</style>
+</head>
+<body>
+<div id="viewport">
+  <canvas id="bg-canvas" class="layer-canvas" width="1920" height="1080"></canvas>
+
+  <!-- Persistent Authentic Navbar for Storefront Scenes -->
+  <div id="bsx-nav" class="bsx-navbar" style="display:none;">
+    <div class="bsx-nav-brand">
+      <img class="brand-logo-img" src="./assets/bsxai-logo.jpg" alt="Bsx Ai" />
+      <span>Bsx Ai</span>
+    </div>
+    <div id="nav-shop" class="nav-pill dark">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+      购物
+    </div>
+    <div class="nav-pill">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+      订单查询
+    </div>
+    <div id="nav-agent" class="nav-pill indigo">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      代理权益
+    </div>
+    <div id="nav-promote" class="nav-pill crimson">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+      推广返佣
+    </div>
+    <div class="nav-search">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      搜索 ChatGPT / Claude / Grok / Gemini...
+    </div>
+    <div class="nav-right">
+      <div class="nav-pill">登录</div>
+      <div class="nav-pill dark">创建账号</div>
+    </div>
+  </div>
+
+  <!-- SCENE 1A: KINETIC HOOK (0.00s - 1.80s) -->
+  <div id="scene-1a" class="scene">
+    <div id="hook-slide-1" class="hook-wrap">
+      <div class="hook-eyebrow" style="background:rgba(239,68,68,0.18); color:#fca5a5; border-color:rgba(239,68,68,0.45);">
+        AI SUBSCRIPTION PAIN POINTS
+      </div>
+      <div class="hook-title">
+        海外 AI 会员<span style="color:#f43f5e;">订阅太折腾？</span>
+      </div>
+      <div class="hook-pills">
+        <div class="hook-pill" style="background:rgba(244,63,94,0.16); border:1.5px solid rgba(244,63,94,0.45); color:#fecdd3;">✕ 海外卡绑定被拒</div>
+        <div class="hook-pill" style="background:rgba(244,63,94,0.16); border:1.5px solid rgba(244,63,94,0.45); color:#fecdd3;">✕ 索要密码怕泄露</div>
+        <div class="hook-pill" style="background:rgba(244,63,94,0.16); border:1.5px solid rgba(244,63,94,0.45); color:#fecdd3;">✕ 黑卡掉单无质保</div>
+      </div>
+    </div>
+
+    <div id="hook-slide-2" class="hook-wrap" style="display:none;">
+      <div class="hook-eyebrow" style="background:rgba(14,165,233,0.18); color:#7dd3fc; border-color:rgba(56,189,248,0.45);">
+        DIRECT OFFICIAL RECHARGE ENGINE
+      </div>
+      <div class="hook-title">
+        认准<span style="background:linear-gradient(90deg,#38bdf8,#818cf8,#34d399); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">源头正规直充！</span>
+      </div>
+      <div class="hook-pills">
+        <div class="hook-pill" style="background:rgba(16,185,129,0.18); border:1.5px solid rgba(52,211,153,0.5); color:#a7f3d0;">⚡ 24h 全自动秒发</div>
+        <div class="hook-pill" style="background:rgba(56,189,248,0.18); border:1.5px solid rgba(56,189,248,0.5); color:#bae6fd;">🔒 免密码自助兑换</div>
+        <div class="hook-pill" style="background:rgba(129,140,248,0.18); border:1.5px solid rgba(129,140,248,0.5); color:#e0e7ff;">🛡️ 订阅期全程质保</div>
+      </div>
+    </div>
+
+    <div id="hook-slide-3" class="hook-wrap" style="display:none;">
+      <div style="font-size:30px; font-weight:800; color:#93c5fd; margin-bottom:28px; letter-spacing:0.12em;">
+        解锁一站式 AI 生产力军火库
+      </div>
+      <div id="omnibox" class="omnibox-shell">
+        <div class="ssl-badge">🔒</div>
+        <div id="typed-url" class="omnibox-url">https://bsxai.shop</div>
+        <div id="omni-go" class="omnibox-go">直达商城 →</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 1B: BRAND DROP & STOREFRONT HERO (1.80s - 3.60s) -->
+  <div id="scene-1b" class="scene">
+    <div id="hero-card" class="hero-card">
+      <div class="hero-brand-row">
+        <img class="hero-logo brand-logo-img" src="./assets/bsxai-logo.jpg" alt="Bsx Ai" />
+        <div class="hero-brand-text">
+          <div class="hero-tag">🌐 BSXAI.SHOP · 官方正规渠道直充</div>
+          <div class="hero-main-title">Bsx Ai · <span class="grad">全品类 AI 会员代充平台</span></div>
+        </div>
+      </div>
+      <div class="hero-sub">覆盖 ChatGPT · Claude · Grok · Gemini 全系订阅 ｜ 游客免注册即买即发</div>
+      <div class="hero-badges">
+        <div id="hb-0" class="hero-badge-card">
+          <div class="badge-dot" style="background:#dcfce7; color:#059669;">⚡</div>
+          <span>24h 自动发卡</span>
+        </div>
+        <div id="hb-1" class="hero-badge-card">
+          <div class="badge-dot" style="background:#dbeafe; color:#2563eb;">🔐</div>
+          <span>CDK 免密自充</span>
+        </div>
+        <div id="hb-2" class="hero-badge-card">
+          <div class="badge-dot" style="background:#ede9fe; color:#6d28d9;">🛡️</div>
+          <span>30天订阅质保</span>
+        </div>
+        <div id="hb-3" class="hero-badge-card">
+          <div class="badge-dot" style="background:#ffe4e6; color:#e11d48;">🧾</div>
+          <span>支持企业开票</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 2: AI PRODUCT MATRIX (3.60s - 8.10s) -->
+  <div id="scene-2" class="scene" style="padding-top: 74px;">
+    <div class="s2-container">
+      <div id="s2-head" class="section-head">
+        <div class="section-title">四大顶流 AI · <span style="color:#2563eb;">全系源头直充特惠</span></div>
+        <div class="section-pill">🔥 官方正规订阅 · 告别高额溢价</div>
+      </div>
+
+      <div class="product-grid">
+        <!-- Card 1: ChatGPT -->
+        <div id="pcard-0" class="prod-card">
+          <div class="prod-art" style="background:linear-gradient(145deg, #ecfdf5 0%, #d1fae5 55%, #ede9fe 100%); border:1.5px solid #a7f3d0;">
+            <div class="prod-art-top">
+              <span class="prod-mini-tag" style="background:#059669; color:#fff;">官方卡充 / iOS美区</span>
+              <span style="font-size:15px; font-weight:800; color:#065f46;">个人账号直充</span>
+            </div>
+            <div class="half-sticker">
+              <div class="hs-main">半价通道</div>
+              <div class="hs-sub">限资格号直充</div>
+            </div>
+            <div>
+              <div class="prod-big-brand" style="color:#047857; font-size:42px;">ChatGPT</div>
+              <div class="prod-art-sub" style="color:#065f46;">Plus · Pro 全档位直充</div>
+            </div>
+          </div>
+          <div class="prod-name">ChatGPT Plus / Pro 会员</div>
+          <div class="prod-desc">含资格号半价特惠通道、标准月卡与高等级 Pro 算力包，支持补差价升级</div>
+          <div class="prod-tags-row">
+            <span class="tag-mint">自动发货</span>
+            <span class="tag-blue">库存充足</span>
+            <span class="tag-offer">源头直充特惠</span>
+          </div>
+        </div>
+
+        <!-- Card 2: Claude -->
+        <div id="pcard-1" class="prod-card">
+          <div class="prod-art" style="background:linear-gradient(145deg, #fffbeb 0%, #fef3c7 55%, #ffedd5 100%); border:1.5px solid #fde68a;">
+            <svg style="position:absolute; right:16px; top:56px; opacity:0.22;" width="76" height="76" viewBox="0 0 64 64" fill="none"><g stroke="#b45309" stroke-width="5" stroke-linecap="round"><line x1="32" y1="6" x2="32" y2="58"/><line x1="6" y1="32" x2="58" y2="32"/><line x1="13.6" y1="13.6" x2="50.4" y2="50.4"/><line x1="50.4" y1="13.6" x2="13.6" y2="50.4"/></g></svg>
+            <div class="prod-art-top">
+              <span class="prod-mini-tag" style="background:#d97706; color:#fff;">美区独享 / 官方月卡</span>
+              <span style="font-size:15px; font-weight:800; color:#92400e;">代码推理王牌</span>
+            </div>
+            <div>
+              <div class="prod-big-brand" style="color:#b45309; font-size:42px;">Claude</div>
+              <div class="prod-art-sub" style="color:#92400e;">Pro · Max 5x · Max 20x</div>
+            </div>
+          </div>
+          <div class="prod-name">Claude Pro / Max 会员</div>
+          <div class="prod-desc">美区高质量成品号与官方 iOS 渠道充值月卡，解锁满血编程与长文本算力</div>
+          <div class="prod-tags-row">
+            <span class="tag-mint">自动发货</span>
+            <span class="tag-blue">30天质保</span>
+            <span class="tag-offer">官方渠道特惠</span>
+          </div>
+        </div>
+
+        <!-- Card 3: Grok / X -->
+        <div id="pcard-2" class="prod-card">
+          <div class="prod-art" style="background:linear-gradient(145deg, #111827 0%, #1e293b 65%, #312e81 100%); color:#fff; border:1.5px solid #334155;">
+            <svg style="position:absolute; right:16px; top:54px; opacity:0.28;" width="80" height="80" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="19" stroke="#93c5fd" stroke-width="5"/><line x1="12" y1="52" x2="54" y2="10" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/></svg>
+            <div class="prod-art-top">
+              <span class="prod-mini-tag" style="background:rgba(255,255,255,0.16); color:#f8fafc;">新版订阅直充</span>
+              <span style="font-size:15px; font-weight:800; color:#93c5fd;">多平台联动</span>
+            </div>
+            <div>
+              <div class="prod-big-brand" style="color:#ffffff; font-size:42px;">Grok / X</div>
+              <div class="prod-art-sub" style="color:#cbd5e1;">Plus · Premium · Super · Ultra</div>
+            </div>
+          </div>
+          <div class="prod-name">Grok 新版全档订阅月卡</div>
+          <div class="prod-desc">自助卡密直充个人账号，畅享 X · Cursor · Grok Bot 联动高阶生态权益</div>
+          <div class="prod-tags-row">
+            <span class="tag-mint">自动发货</span>
+            <span class="tag-blue">卡密直充</span>
+            <span class="tag-offer">多权益合一</span>
+          </div>
+        </div>
+
+        <!-- Card 4: Gemini -->
+        <div id="pcard-3" class="prod-card">
+          <div class="prod-art" style="background:linear-gradient(145deg, #eff6ff 0%, #dbeafe 50%, #f3e8ff 100%); border:1.5px solid #bfdbfe;">
+            <svg style="position:absolute; right:16px; top:54px; opacity:0.26;" width="78" height="78" viewBox="0 0 64 64" fill="none"><path d="M32 4C32 20 44 32 60 32C44 32 32 44 32 60C32 44 20 32 4 32C20 32 32 20 32 4Z" fill="#4f46e5"/></svg>
+            <div class="prod-art-top">
+              <span class="prod-mini-tag" style="background:linear-gradient(90deg,#2563eb,#7c3aed); color:#fff;">激活链 / 家庭组</span>
+              <span style="font-size:15px; font-weight:800; color:#3730a3;">多模态旗舰</span>
+            </div>
+            <div>
+              <div class="prod-big-brand" style="background:linear-gradient(90deg,#1d4ed8,#7c3aed); -webkit-background-clip:text; -webkit-text-fill-color:transparent; font-size:42px;">Gemini</div>
+              <div class="prod-art-sub" style="color:#3730a3;">Pro 激活链接 · Ultra 家庭组</div>
+            </div>
+          </div>
+          <div class="prod-name">Gemini Pro / Ultra 系列</div>
+          <div class="prod-desc">长周期 Pro 激活链接与 Google AI Ultra 家庭组车位，多档积分规格全程质保</div>
+          <div class="prod-tags-row">
+            <span class="tag-mint">现货直发</span>
+            <span class="tag-blue">全程质保</span>
+            <span class="tag-offer">超值订阅方案</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Ecosystem Bar -->
+      <div id="extra-strip" class="extra-strip">
+        <div class="extra-label">🧩 开发者周边配套一站配齐</div>
+        <div class="extra-items">
+          <div class="extra-chip">📱 Codex 美国实体卡验证码接码</div>
+          <div class="extra-chip">🌐 美国独享原生 ISP 静态住宅 IP</div>
+          <div class="extra-chip">📧 带 2FA 谷歌 Gmail 稳定成品号</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 3: ZERO-PASSWORD 3-STEP RECHARGE (8.10s - 11.70s) -->
+  <div id="scene-3" class="scene">
+    <div class="s3-container">
+      <div id="s3-head" class="dark-header">
+        <div class="dark-title">免交账号密码 · <span style="color:#34d399;">3 步自助秒级到账</span></div>
+        <div class="dark-sub">游客免注册快捷购买 ｜ 支付宝 & 账户余额秒速结算 ｜ 密码查询订单</div>
+      </div>
+
+      <div class="steps-row">
+        <div id="step-0" class="step-card">
+          <div class="step-num-row">
+            <span class="step-num" style="background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.4);">STEP 01</span>
+            <span style="font-size:20px; font-weight:800; color:#38bdf8;">免登录即买即发</span>
+          </div>
+          <div class="step-title">快捷选购 · 秒发卡密</div>
+          <div class="step-desc">选择所需 AI 会员档位，设置专属查询密码，支付宝一键付款后系统全自动秒发 CDK 卡密。</div>
+          <div class="step-widget">
+            <div style="display:flex; justify-content:space-between; font-size:18px; color:#cbd5e1; font-weight:700;">
+              <span>交付方式：CDK 自动发卡</span>
+              <span style="color:#34d399;">● 秒级响应</span>
+            </div>
+            <div class="cdk-box">
+              <span>BSX-CDK-VIP-READY</span>
+              <span style="font-size:16px; background:#059669; color:#fff; padding:4px 10px; border-radius:8px;">已出卡</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="step-1" class="step-card">
+          <div class="step-num-row">
+            <span class="step-num" style="background:rgba(129,140,248,0.18); color:#a5b4fc; border:1px solid rgba(129,140,248,0.4);">STEP 02</span>
+            <span style="font-size:20px; font-weight:800; color:#a5b4fc;">零隐私泄露风险</span>
+          </div>
+          <div class="step-title">免费预检 · 免密核验</div>
+          <div class="step-desc">支持下单前免费自查半价资格（拦截不消耗卡密），仅粘贴会话凭证即可自助提交，全程无需账号密码。</div>
+          <div class="step-widget">
+            <div style="display:flex; align-items:center; gap:12px; font-size:21px; font-weight:800; color:#e0e7ff;">
+              <span style="font-size:28px;">🛡️</span>
+              <span>不索要密码 · 不碰二次验证</span>
+            </div>
+            <div style="font-size:17px; color:#94a3b8; font-weight:600;">
+              个人账号安全直充 · 无资格自动拦截保护卡密
+            </div>
+          </div>
+        </div>
+
+        <div id="step-2" class="step-card">
+          <div class="step-num-row">
+            <span class="step-num" style="background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.4);">STEP 03</span>
+            <span id="s3-status-tag" style="font-size:20px; font-weight:800; color:#34d399;">售后无忧保障</span>
+          </div>
+          <div class="step-title">秒级激活 · 质保开票</div>
+          <div class="step-desc">一键兑换直充到您本人账号！享 30 天订阅期掉单按天质保，企业与科研报销支持联系客服开具正规发票。</div>
+          <div class="step-widget">
+            <div style="display:flex; justify-content:space-between; font-size:20px; font-weight:900; color:#f8fafc;">
+              <span id="prog-label">订阅直充激活进度</span>
+              <span id="prog-pct" style="color:#34d399;">100%</span>
+            </div>
+            <div class="prog-track">
+              <div id="prog-fill" class="prog-bar" style="width:100%;"></div>
+            </div>
+            <div style="display:flex; gap:12px; margin-top:4px;">
+              <span style="font-size:16px; font-weight:800; color:#a7f3d0; background:rgba(16,185,129,0.18); padding:5px 12px; border-radius:8px;">✓ 30天订阅质保</span>
+              <span style="font-size:16px; font-weight:800; color:#fde68a; background:rgba(245,158,11,0.18); padding:5px 12px; border-radius:8px;">✓ 支持正规开票</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 4: AGENT SUBSITE & PROMOTE (11.70s - 15.30s) -->
+  <div id="scene-4" class="scene" style="padding-top: 74px;">
+    <div class="s4-container">
+      <div id="s4-head" class="section-head">
+        <div class="section-title">开通永久分站 · <span style="background:linear-gradient(90deg,#4f46e5,#e11d48); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">共享源头阶梯底价</span></div>
+        <div class="section-pill" style="background:linear-gradient(135deg,#4f46e5,#dc2626);">🤝 诚招高校 / 社群 / 自媒体 / 行业代理</div>
+      </div>
+
+      <div class="agent-grid">
+        <div id="acard-0" class="agent-card">
+          <div class="agent-head">
+            <img class="brand-logo-img" src="./assets/bsxai-logo.jpg" alt="Tier 1" />
+            <div class="agent-tier-name">一级代理</div>
+          </div>
+          <div class="agent-highlight" style="color:#059669;">零门槛免费解锁</div>
+          <div class="agent-perm">主站完成任意首单即可开通 · 永久有效</div>
+          <div class="agent-perks">
+            <div class="perk-item"><span class="perk-check">✓</span> 一键开启专属分站商城</div>
+            <div class="perk-item"><span class="perk-check">✓</span> 享一级代理专属拿货优惠价</div>
+            <div class="perk-item"><span class="perk-check">✓</span> 自动结算分站成交差价返佣</div>
+          </div>
+        </div>
+
+        <div id="acard-1" class="agent-card">
+          <div class="agent-head">
+            <img class="brand-logo-img" src="./assets/bsxai-logo.jpg" alt="Tier 2" />
+            <div class="agent-tier-name">二级代理</div>
+          </div>
+          <div class="agent-highlight" style="color:#2563eb;">独立域名品牌站</div>
+          <div class="agent-perm">一次性开通 · 永久有效 · 进阶折扣梯度</div>
+          <div class="agent-perks">
+            <div class="perk-item"><span class="perk-check">✓</span> 包含分站商城与差价返佣</div>
+            <div class="perk-item"><span class="perk-check">✓</span> 绑定自有独立顶级域名</div>
+            <div class="perk-item"><span class="perk-check">✓</span> 解锁更低二级阶梯批发底价</div>
+          </div>
+        </div>
+
+        <div id="acard-2" class="agent-card featured">
+          <div class="agent-head">
+            <img class="brand-logo-img" src="./assets/bsxai-logo.jpg" alt="Tier 3" />
+            <div class="agent-tier-name">三级代理</div>
+            <span class="agent-rec-badge">★ 旗舰推荐</span>
+          </div>
+          <div class="agent-highlight" style="background:linear-gradient(90deg,#4f46e5,#e11d48); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">全权自营旗舰店</div>
+          <div class="agent-perm">一次性开通 · 永久有效 · 全站最低拿货底价</div>
+          <div class="agent-perks">
+            <div class="perk-item"><span class="perk-check">✓</span> 独立顶级域名 + 全站最低底价</div>
+            <div class="perk-item"><span class="perk-check">✓</span> 自主发布自有商品、分类与卡密</div>
+            <div class="perk-item"><span class="perk-check">✓</span> 独立配置优惠券与专属营销活动</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="promote-bar" class="promote-banner">
+        <div class="promote-item">
+          <span class="promote-pill">批发特权</span>
+          <span>主站单笔满量直享阶梯批发底价</span>
+        </div>
+        <div style="width:2px; height:32px; background:rgba(255,255,255,0.25);"></div>
+        <div class="promote-item">
+          <span class="promote-pill">推广返佣</span>
+          <span>登录即领专属推广链接 · 好友购买自动赚取佣金收益</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 5: STROBE & GRAND FINALE (15.30s - 18.00s) -->
+  <div id="scene-5" class="scene">
+    <div id="strobe-box" style="display:none; flex-direction:column; align-items:center; gap:24px;">
+      <div id="strobe-sub" style="font-size:32px; font-weight:800; letter-spacing:0.2em; color:#38bdf8;">BSX AI ADVANTAGE</div>
+      <div id="strobe-text" class="strobe-word" style="color:#fff;">全系顶流 AI · 源头特惠</div>
+    </div>
+
+    <div id="finale-box" class="finale-wrap" style="display:none;">
+      <div class="finale-brand">
+        <img class="brand-logo-img" src="./assets/bsxai-logo.jpg" alt="Bsx Ai" />
+        <div class="finale-brand-name">Bsx Ai</div>
+      </div>
+      <div class="finale-slogan">一站式 AI 会员源头直充 & 代理分站引擎</div>
+      <div id="finale-cta" class="finale-cta-bar">
+        <span style="font-size:44px;">🌐</span>
+        <div class="finale-url">https://<span>bsxai.shop</span></div>
+        <div id="finale-btn" class="finale-btn">立即访问体验 →</div>
+      </div>
+      <div class="finale-footer">
+        <span>ChatGPT · Claude · Grok · Gemini</span>
+        <span class="sep">|</span>
+        <span>24h 自动发卡 · 免密自充</span>
+        <span class="sep">|</span>
+        <span>30天质保 · 支持开票</span>
+        <span class="sep">|</span>
+        <span>永久分站 · 推广返佣</span>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="fg-canvas" class="layer-canvas" width="1920" height="1080"></canvas>
+</div>
+
+<script>
+const FPS = 60;
+const BEAT = 0.45; // 133.333 BPM -> 40 beats = 18.00s
+
+const bgCanvas = document.getElementById('bg-canvas');
+const bgCtx = bgCanvas.getContext('2d');
+const fgCanvas = document.getElementById('fg-canvas');
+const fgCtx = fgCanvas.getContext('2d');
+const viewport = document.getElementById('viewport');
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function easeOutCubic(x) { const u = clamp(x, 0, 1); return 1 - Math.pow(1 - u, 3); }
+function easeOutExpo(x) { const u = clamp(x, 0, 1); return u === 1 ? 1 : 1 - Math.pow(2, -10 * u); }
+function easeOutBack(x) {
+  const u = clamp(x, 0, 1);
+  const c1 = 1.70158, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+}
+
+// Deterministic particle list
+const PARTICLES = Array.from({ length: 46 }, (_, i) => ({
+  x0: ((i * 197) % 1920),
+  y0: ((i * 311) % 1080),
+  r: 2.2 + (i % 5) * 1.4,
+  vx: (i % 2 === 0 ? 1 : -1) * (18 + (i % 7) * 8),
+  vy: -22 - (i % 6) * 9,
+  phase: i * 0.7
+}));
+
+function drawBackground(t, mode) {
+  bgCtx.clearRect(0, 0, 1920, 1080);
+
+  if (mode === 'dark' || mode === 'strobe') {
+    const g = bgCtx.createLinearGradient(0, 0, 1920, 1080);
+    g.addColorStop(0, '#050811');
+    g.addColorStop(0.5, '#0b1329');
+    g.addColorStop(1, '#100c28');
+    bgCtx.fillStyle = g;
+    bgCtx.fillRect(0, 0, 1920, 1080);
+
+    // Animated aurora blobs
+    const blobs = [
+      { x: 420 + Math.sin(t * 1.4) * 180, y: 280 + Math.cos(t * 1.1) * 90, r: 580, c: 'rgba(14, 165, 233, 0.22)' },
+      { x: 1480 + Math.cos(t * 1.2) * 160, y: 760 + Math.sin(t * 1.5) * 110, r: 640, c: 'rgba(99, 102, 241, 0.24)' },
+      { x: 980 + Math.sin(t * 1.9) * 200, y: 520, r: 500, c: mode === 'strobe' ? 'rgba(244, 63, 94, 0.24)' : 'rgba(16, 185, 129, 0.14)' }
+    ];
+    for (const b of blobs) {
+      const rg = bgCtx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+      rg.addColorStop(0, b.c);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      bgCtx.fillStyle = rg;
+      bgCtx.fillRect(0, 0, 1920, 1080);
+    }
+
+    // Perspective cyber grid
+    bgCtx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+    bgCtx.lineWidth = 1;
+    const step = 80;
+    const offX = (t * 40) % step;
+    for (let x = -step + offX; x < 1920; x += step) {
+      bgCtx.beginPath(); bgCtx.moveTo(x, 0); bgCtx.lineTo(x, 1080); bgCtx.stroke();
+    }
+    for (let y = 0; y < 1080; y += step) {
+      bgCtx.beginPath(); bgCtx.moveTo(0, y); bgCtx.lineTo(1920, y); bgCtx.stroke();
+    }
+  } else {
+    // Signature bsxai.shop Sky-Ice Water Luminous Glass Backdrop!
+    const g = bgCtx.createLinearGradient(0, 0, 1920, 1080);
+    if (mode === 'agent') {
+      g.addColorStop(0, '#eef2ff');
+      g.addColorStop(0.52, '#e0e7ff');
+      g.addColorStop(1, '#ffe4e6');
+    } else {
+      g.addColorStop(0, '#eef7ff');
+      g.addColorStop(0.5, '#d8ecff');
+      g.addColorStop(1, '#e6eeff');
+    }
+    bgCtx.fillStyle = g;
+    bgCtx.fillRect(0, 0, 1920, 1080);
+
+    // Luminous water-silk orbs & beat pulse
+    const beatPulse = Math.exp(-((t % BEAT) / BEAT) * 4.5);
+    const orbs = mode === 'agent' ? [
+      { x: 340 + Math.sin(t * 1.1) * 120, y: 260, r: 620 + beatPulse * 45, c: 'rgba(79, 70, 229, 0.20)' },
+      { x: 1580 + Math.cos(t * 1.3) * 120, y: 800, r: 640 + beatPulse * 45, c: 'rgba(225, 29, 72, 0.18)' },
+      { x: 960, y: 480, r: 560, c: 'rgba(56, 189, 248, 0.18)' }
+    ] : [
+      { x: 320 + Math.sin(t * 1.1) * 130, y: 240, r: 650 + beatPulse * 40, c: 'rgba(56, 189, 248, 0.25)' },
+      { x: 1620 + Math.cos(t * 1.2) * 130, y: 820, r: 680 + beatPulse * 40, c: 'rgba(99, 102, 241, 0.20)' },
+      { x: 1050 + Math.sin(t * 0.9) * 100, y: 360, r: 520, c: 'rgba(255, 255, 255, 0.70)' }
+    ];
+    for (const o of orbs) {
+      const rg = bgCtx.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r);
+      rg.addColorStop(0, o.c);
+      rg.addColorStop(1, 'rgba(255,255,255,0)');
+      bgCtx.fillStyle = rg;
+      bgCtx.fillRect(0, 0, 1920, 1080);
+    }
+
+    // Subtle water ripple rings reminiscent of bsxai.shop background art
+    bgCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    bgCtx.lineWidth = 2;
+    for (let k = 0; k < 3; k++) {
+      const rr = ((t * 95 + k * 240) % 720) + 80;
+      bgCtx.globalAlpha = clamp(1 - rr / 800, 0, 1) * 0.45;
+      bgCtx.beginPath();
+      bgCtx.arc(1540, 560, rr, 0, Math.PI * 2);
+      bgCtx.stroke();
+    }
+    bgCtx.globalAlpha = 1;
+  }
+
+  // Floating luminous particles
+  for (const p of PARTICLES) {
+    const px = ((p.x0 + p.vx * t) % 1920 + 1920) % 1920;
+    const py = ((p.y0 + p.vy * t) % 1080 + 1080) % 1080;
+    const alpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 3.5 + p.phase));
+    bgCtx.fillStyle = (mode === 'dark' || mode === 'strobe')
+      ? `rgba(125, 211, 252, ${alpha})`
+      : `rgba(59, 130, 246, ${alpha * 0.55})`;
+    bgCtx.beginPath();
+    bgCtx.arc(px, py, p.r, 0, Math.PI * 2);
+    bgCtx.fill();
+  }
+}
+
+function drawForegroundFX(t) {
+  fgCtx.clearRect(0, 0, 1920, 1080);
+
+  // Transition flash bursts on major beat drops
+  const flashes = [
+    { at: 0.00, dur: 0.22, col: '255,255,255', maxA: 0.45 },
+    { at: 0.60, dur: 0.18, col: '56,189,248', maxA: 0.35 },
+    { at: 1.20, dur: 0.18, col: '99,102,241', maxA: 0.35 },
+    { at: 1.80, dur: 0.34, col: '255,255,255', maxA: 0.82 },
+    { at: 3.60, dur: 0.28, col: '255,255,255', maxA: 0.65 },
+    { at: 8.10, dur: 0.30, col: '56,189,248', maxA: 0.68 },
+    { at: 10.80, dur: 0.32, col: '52,211,153', maxA: 0.38 },
+    { at: 11.70, dur: 0.30, col: '255,255,255', maxA: 0.72 },
+    { at: 15.30, dur: 0.18, col: '56,189,248', maxA: 0.48 },
+    { at: 15.60, dur: 0.18, col: '52,211,153', maxA: 0.48 },
+    { at: 15.90, dur: 0.18, col: '244,63,94', maxA: 0.48 },
+    { at: 16.20, dur: 0.38, col: '255,255,255', maxA: 0.85 }
+  ];
+
+  for (const f of flashes) {
+    const dt = t - f.at;
+    if (dt >= 0 && dt < f.dur) {
+      const a = Math.pow(1 - dt / f.dur, 2.2) * f.maxA;
+      fgCtx.fillStyle = `rgba(${f.col}, ${a})`;
+      fgCtx.fillRect(0, 0, 1920, 1080);
+    }
+  }
+
+  // Shockwave ripple on Beat 24 (10.80s - 100% Recharge) & Beat 37 (16.65s - Finale CTA Click)
+  const ripples = [
+    { at: 10.80, cx: 1470, cy: 670, col: '52, 211, 153' },
+    { at: 16.65, cx: 1290, cy: 625, col: '59, 130, 246' }
+  ];
+  for (const rp of ripples) {
+    const dt = t - rp.at;
+    if (dt >= 0 && dt < 0.65) {
+      const u = easeOutCubic(dt / 0.65);
+      fgCtx.strokeStyle = `rgba(${rp.col}, ${(1 - u) * 0.85})`;
+      fgCtx.lineWidth = 8 * (1 - u) + 2;
+      fgCtx.beginPath();
+      fgCtx.arc(rp.cx, rp.cy, 30 + u * 280, 0, Math.PI * 2);
+      fgCtx.stroke();
+    }
+  }
+}
+
+function hideAllScenes() {
+  for (const id of ['scene-1a', 'scene-1b', 'scene-2', 'scene-3', 'scene-4', 'scene-5']) {
+    document.getElementById(id).style.display = 'none';
+  }
+  document.getElementById('bsx-nav').style.display = 'none';
+}
+
+function springPop(el, dt, dur = 0.42, yFrom = 48) {
+  if (dt < 0) {
+    el.style.opacity = '0';
+    el.style.transform = `translateY(${yFrom}px) scale(0.90)`;
+    return;
+  }
+  const u = clamp(dt / dur, 0, 1);
+  const s = easeOutBack(u);
+  const op = clamp(dt / (dur * 0.45), 0, 1);
+  el.style.opacity = op.toFixed(3);
+  el.style.transform = `translateY(${((1 - easeOutCubic(u)) * yFrom).toFixed(2)}px) scale(${(0.90 + 0.10 * s).toFixed(4)})`;
+}
+
+window.setTime = function(t) {
+  t = clamp(t, 0, 18.0);
+  hideAllScenes();
+
+  // Subtle rhythmic camera breathing / beat punch
+  const beatFrac = (t % BEAT) / BEAT;
+  const kickActive = (t >= 1.80 && t < 15.30) || t >= 16.20;
+  const camScale = kickActive ? (1.0 + 0.006 * Math.exp(-beatFrac * 7.0)) : 1.0;
+  viewport.style.transform = `scale(${camScale.toFixed(4)})`;
+
+  if (t < 1.80) {
+    // SCENE 1A: KINETIC HOOK
+    drawBackground(t, 'dark');
+    const s1a = document.getElementById('scene-1a');
+    s1a.style.display = 'flex';
+    const sl1 = document.getElementById('hook-slide-1');
+    const sl2 = document.getElementById('hook-slide-2');
+    const sl3 = document.getElementById('hook-slide-3');
+    sl1.style.display = 'none';
+    sl2.style.display = 'none';
+    sl3.style.display = 'none';
+
+    if (t < 0.60) {
+      sl1.style.display = 'flex';
+      const u = easeOutBack(t / 0.28);
+      sl1.style.transform = `scale(${(0.82 + 0.18 * u).toFixed(4)})`;
+      sl1.style.opacity = clamp(t / 0.10, 0, 1).toFixed(3);
+    } else if (t < 1.20) {
+      sl2.style.display = 'flex';
+      const dt = t - 0.60;
+      const u = easeOutBack(dt / 0.28);
+      sl2.style.transform = `scale(${(0.82 + 0.18 * u).toFixed(4)})`;
+      sl2.style.opacity = clamp(dt / 0.10, 0, 1).toFixed(3);
+    } else {
+      sl3.style.display = 'flex';
+      const dt = t - 1.20;
+      const full = 'https://bsxai.shop';
+      const chars = clamp(Math.floor((dt / 0.36) * full.length) + 4, 0, full.length);
+      document.getElementById('typed-url').textContent = full.slice(0, chars);
+      const u = easeOutExpo(dt / 0.32);
+      const zoomBuild = dt > 0.42 ? Math.pow((dt - 0.42) / 0.18, 2) * 0.22 : 0;
+      sl3.style.transform = `scale(${(0.88 + 0.12 * u + zoomBuild).toFixed(4)})`;
+      sl3.style.opacity = clamp(dt / 0.10, 0, 1).toFixed(3);
+    }
+  } else if (t < 3.60) {
+    // SCENE 1B: BRAND DROP & STOREFRONT HERO
+    drawBackground(t, 'ice');
+    const nav = document.getElementById('bsx-nav');
+    nav.style.display = 'flex';
+    const dt = t - 1.80;
+    nav.style.transform = `translateY(${((1 - easeOutCubic(dt / 0.35)) * -60).toFixed(2)}px)`;
+    nav.style.opacity = clamp(dt / 0.22, 0, 1).toFixed(3);
+
+    const s1b = document.getElementById('scene-1b');
+    s1b.style.display = 'flex';
+    const hc = document.getElementById('hero-card');
+    springPop(hc, dt, 0.46, 55);
+
+    for (let i = 0; i < 4; i++) {
+      springPop(document.getElementById(`hb-${i}`), dt - (0.20 + i * 0.16), 0.38, 32);
+    }
+  } else if (t < 8.10) {
+    // SCENE 2: AI MEMBERSHIP MATRIX
+    drawBackground(t, 'ice');
+    const nav = document.getElementById('bsx-nav');
+    nav.style.display = 'flex';
+    nav.style.transform = 'translateY(0px)';
+    nav.style.opacity = '1';
+
+    const s2 = document.getElementById('scene-2');
+    s2.style.display = 'flex';
+    const dt = t - 3.60;
+    springPop(document.getElementById('s2-head'), dt, 0.36, -28);
+
+    // Cards pop on Beats 8 (0s), 10 (0.9s), 12 (1.8s), 14 (2.7s)
+    const cardOffsets = [0.05, 0.90, 1.80, 2.70];
+    for (let i = 0; i < 4; i++) {
+      const cardEl = document.getElementById(`pcard-${i}`);
+      const cdt = dt - cardOffsets[i];
+      springPop(cardEl, cdt, 0.44, 56);
+      if (cdt >= 0 && cdt < 0.45) {
+        cardEl.style.boxShadow = '0 24px 60px rgba(37, 99, 235, 0.26), 0 0 0 3px rgba(59, 130, 246, 0.55)';
+      } else {
+        cardEl.style.boxShadow = '0 22px 50px rgba(15, 45, 85, 0.10)';
+      }
+    }
+    // Bottom Developer Ecosystem Strip pops on Beat 15.5 (dt = 3.375s)
+    springPop(document.getElementById('extra-strip'), dt - 3.35, 0.42, 36);
+  } else if (t < 11.70) {
+    // SCENE 3: ZERO-PASSWORD 3-STEP RECHARGE
+    drawBackground(t, 'dark');
+    const s3 = document.getElementById('scene-3');
+    s3.style.display = 'flex';
+    const dt = t - 8.10;
+    springPop(document.getElementById('s3-head'), dt, 0.36, -30);
+
+    // Steps pop at Beat 18.5 (dt=0.225), Beat 20.5 (dt=1.125), Beat 22.5 (dt=2.025)
+    const stepOffsets = [0.18, 1.08, 1.98];
+    for (let i = 0; i < 3; i++) {
+      springPop(document.getElementById(`step-${i}`), dt - stepOffsets[i], 0.44, 52);
+    }
+
+    // Step 3 progress bar sweeps 0% -> 100% arriving right on Beat 24.0 (t = 10.80s, dt = 2.70s)!
+    const pRaw = clamp((dt - 2.05) / 0.65, 0, 1);
+    const pct = Math.round(easeOutCubic(pRaw) * 100);
+    document.getElementById('prog-fill').style.width = `${pct}%`;
+    document.getElementById('prog-pct').textContent = pct >= 100 ? '✓ 100% 已激活' : `${pct}%`;
+    const step2Card = document.getElementById('step-2');
+    if (t >= 10.80) {
+      step2Card.style.borderColor = 'rgba(52, 211, 153, 0.85)';
+      step2Card.style.boxShadow = '0 28px 70px rgba(16, 185, 129, 0.28)';
+    } else {
+      step2Card.style.borderColor = 'rgba(148, 163, 184, 0.25)';
+      step2Card.style.boxShadow = '0 28px 64px rgba(0, 0, 0, 0.45)';
+    }
+  } else if (t < 15.30) {
+    // SCENE 4: AGENT SUBSITE & REFERRAL
+    drawBackground(t, 'agent');
+    const nav = document.getElementById('bsx-nav');
+    nav.style.display = 'flex';
+    nav.style.transform = 'translateY(0px)';
+    nav.style.opacity = '1';
+
+    const s4 = document.getElementById('scene-4');
+    s4.style.display = 'flex';
+    const dt = t - 11.70;
+    springPop(document.getElementById('s4-head'), dt, 0.36, -28);
+
+    const aOffsets = [0.22, 0.90, 1.58];
+    for (let i = 0; i < 3; i++) {
+      springPop(document.getElementById(`acard-${i}`), dt - aOffsets[i], 0.44, 52);
+    }
+    springPop(document.getElementById('promote-bar'), dt - 2.25, 0.42, 36);
+  } else {
+    // SCENE 5: STROBE (15.30s - 16.20s) + GRAND FINALE (16.20s - 18.00s)
+    const s5 = document.getElementById('scene-5');
+    s5.style.display = 'flex';
+    const strobeBox = document.getElementById('strobe-box');
+    const finaleBox = document.getElementById('finale-box');
+
+    if (t < 16.20) {
+      drawBackground(t, 'strobe');
+      strobeBox.style.display = 'flex';
+      finaleBox.style.display = 'none';
+      const stSub = document.getElementById('strobe-sub');
+      const stTxt = document.getElementById('strobe-text');
+
+      let localDt = 0;
+      if (t < 15.60) {
+        localDt = t - 15.30;
+        stSub.textContent = 'OFFICIAL DIRECT CHANNEL';
+        stSub.style.color = '#38bdf8';
+        stTxt.innerHTML = '全系顶流 AI · <span style="color:#38bdf8;">源头特惠</span>';
+      } else if (t < 15.90) {
+        localDt = t - 15.60;
+        stSub.textContent = 'ZERO PASSWORD · 24/7 AUTO CDK';
+        stSub.style.color = '#34d399';
+        stTxt.innerHTML = '免密自助充 · <span style="color:#34d399;">全程质保</span>';
+      } else {
+        localDt = t - 15.90;
+        stSub.textContent = 'PERMANENT SUBSITE · REFERRAL';
+        stSub.style.color = '#fb7185';
+        stTxt.innerHTML = '永久开分站 · <span style="color:#fb7185;">推广返佣</span>';
+      }
+      const sc = 0.84 + 0.18 * easeOutBack(localDt / 0.18);
+      strobeBox.style.transform = `scale(${sc.toFixed(4)})`;
+    } else {
+      drawBackground(t, 'ice');
+      strobeBox.style.display = 'none';
+      finaleBox.style.display = 'flex';
+      const dt = t - 16.20;
+      springPop(finaleBox, dt, 0.48, 44);
+
+      const cta = document.getElementById('finale-cta');
+      const btn = document.getElementById('finale-btn');
+      if (t >= 16.65) {
+        const cdt = t - 16.65;
+        const clickDip = cdt < 0.14 ? (1 - 0.045 * Math.sin((cdt / 0.14) * Math.PI)) : 1.0;
+        cta.style.transform = `scale(${clickDip.toFixed(4)})`;
+        btn.style.boxShadow = '0 0 38px rgba(79, 70, 229, 0.75)';
+      } else {
+        cta.style.transform = 'scale(1)';
+      }
+    }
+  }
+
+  drawForegroundFX(t);
+};
+
+window.setFrame = function(frameIdx) {
+  window.setTime(frameIdx / FPS);
+};
+
+// Initialize at t = 2.4s if opened directly in browser
+window.setTime(2.40);
+</script>
+</body>
+</html>

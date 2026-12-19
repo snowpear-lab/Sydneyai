@@ -409,6 +409,32 @@
         renderProof(current);
         $drawer.find('.ticket-time-context').html(`<div class="md-ticket-context-rows">${contextRow(i18n('创建时间'), current.create_time, true)}${contextRow(i18n('最后更新'), current.update_time || current.last_message_time, true)}${contextRow(i18n('工单编号'), current.ticket_no, true)}</div>`);
         applyStatus(current.status);
+        $drawer.find('.commodity-review-actions').remove();
+        if (Number(current.type) === 2) {
+            $drawer.find('.md-ticket-detail-type').text(i18n('商品发布审核'));
+            if (!isTerminal(current.status)) {
+                const $actions = $('<div class="commodity-review-actions alert alert-info"></div>');
+                $actions.append($('<p></p>').text(i18n('此工单为商品发布审核。普通回复或解决工单不会上架商品，请使用以下审核按钮。')));
+                for (const [decision, label] of [['approve', '通过并上架'], ['reject', '驳回申请']]) {
+                    $('<button type="button" class="btn btn-sm btn-primary me-2"></button>').text(i18n(label)).on('click', () => {
+                        const reason = window.prompt(i18n(decision === 'reject' ? '请输入驳回原因（必填，最多500字）' : '审核备注（可留空，最多500字）'), '');
+                        if (reason === null) return;
+                        if (reason.length > 500 || (decision === 'reject' && !reason.trim())) {
+                            message.error('请填写有效原因，最多500字');
+                            return;
+                        }
+                        if (!window.confirm(i18n(label) + '?')) return;
+                        $actions.find('button').prop('disabled', true);
+                        util.post('/admin/api/ticket/review', {id: current.id, decision, reason}, () => {
+                            table.refresh();
+                            loadDetail(session, current.id);
+                            message.success('审核处理成功');
+                        }, () => $actions.find('button').prop('disabled', false));
+                    }).appendTo($actions);
+                }
+                $drawer.find('.ticket-time-context').prepend($actions);
+            }
+        }
     };
 
     const clearEditorState = () => {
@@ -778,7 +804,7 @@
     table.setColumns([
         {field: 'ticket_no', title: '工单', formatter: (_, row) => ticketCell(row)},
         {field: 'user', title: '用户', formatter: value => mdUserCell(safeUser(value))},
-        {field: 'type', title: '类型 / 优先级', formatter: (_, row) => typePriorityCell(row)},
+        {field: 'type', title: '类型 / 优先级', formatter: (_, row) => Number(row.type) === 2 ? esc(i18n('商品发布审核')) : typePriorityCell(row)},
         {field: 'relation', title: '关联信息', formatter: (_, row) => relationCell(row)},
         {field: 'status', title: '状态', dict: '_ticket_status'},
         {field: 'last_message_time', title: '最后动态', formatter: (_, row) => activityCell(row)},

@@ -1,6 +1,37 @@
 #{include file="./Header.html"}
 #{item_var($item)}
-<main class="container py-4">
+<style>
+    .item-checkout[hidden] { display: none; }
+    .item-checkout { padding: 24px 16px; border-radius: 18px; background: var(--md-surface-1, #f4f5f8); color: var(--uc-ink); }
+    .item-page.is-checkout .item-panel,
+    .item-page.is-checkout .item-panel > .panel-body,
+    .item-page.is-checkout .item-panel > .panel-body > .row,
+    .item-page.is-checkout .item-panel > .panel-body > .row > .col-lg-6:last-child,
+    .item-page.is-checkout .item-buy,
+    .item-page.is-checkout .item-buy > form { display: contents !important; }
+    .item-page.is-checkout .item-panel > .panel-body > .row > .col-lg-6:first-child,
+    .item-page.is-checkout .item-buy > :not(form),
+    .item-page.is-checkout .item-buy > form > :not(.item-checkout) { display: none !important; }
+    .item-checkout__inner { max-width: 1050px; margin: 0 auto; }
+    .item-checkout__head { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; }
+    .item-checkout__back { border: 1px solid var(--glass-border); border-radius: 12px; background: var(--glass-bg); color: var(--uc-ink); padding: 10px 14px; cursor: pointer; }
+    .item-checkout__head h2 { margin: 0; font-size: 24px; }
+    .item-checkout__grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 20px; align-items: start; }
+    .item-checkout__card { padding: 22px; border: 1px solid var(--glass-border); border-radius: 18px; background: var(--glass-bg-strong); }
+    .item-checkout__card h3 { margin: 0 0 18px; font-size: 18px; }
+    .item-checkout__product { display: flex; gap: 16px; align-items: center; }
+    .item-checkout__product img { width: 76px; height: 76px; border-radius: 12px; object-fit: cover; }
+    .item-checkout__product strong, .item-checkout__product span { display: block; }
+    .item-checkout__product span { margin-top: 6px; color: var(--uc-ink-med); }
+    .item-checkout__side { display: grid; gap: 20px; }
+    .item-checkout__total { display: flex; justify-content: space-between; gap: 12px; margin: 18px 0; font-weight: 700; }
+    .item-checkout .invoice-fields { display: grid; gap: 10px; }
+    .item-checkout .invoice-fields[hidden] { display: none; }
+    .item-checkout__next { width: 100%; padding: 13px; border: 0; border-radius: 12px; color: var(--md-on-primary); background: var(--md-primary); font-weight: 700; cursor: pointer; }
+    .item-checkout__next:disabled { opacity: .5; cursor: not-allowed; }
+    @media (max-width: 767px) { .item-checkout__grid { grid-template-columns: 1fr; } }
+</style>
+<main class="container py-4 item-page">
 
     <div class="panel mt-3 item-panel">
         <div class="panel-body">
@@ -21,12 +52,11 @@
                                 <span class="badge-soft snap-up" style="display: none;"></span>
                             #{/if}
                             <span class="badge-soft badge-soft-success">#{if $item.delivery_way == 0}#{t("自动发货")}#{else}#{t("在线发货")}#{/if}</span>
-                            <span class="badge-soft badge-soft-primary">#{t("已售")} #{$item.order_sold}</span>
-                            <span class="badge-soft badge-soft-success item-stock">#{t("库存")} #{$item.stock}</span>
+                            <span class="badge-soft badge-soft-danger item-stock" style="display: none;"></span>
                             <span class="badge-soft badge-soft-info shared-button"><i
                                         class="fa-duotone fa-regular fa-share-from-square"></i></span>
                         </div>
-                        <div class="d-flex align-items-baseline gap-2 mb-3 abacus">
+                        <div class="d-flex flex-wrap align-items-baseline gap-2 mb-3 abacus">
                             <div class="price"><i class="fa-duotone fa-regular fa-spinner-third icon-spin fs-6"></i></div>
                         </div>
                         <div class="buy-divider"></div>
@@ -92,22 +122,23 @@
 
                             #{widget_render($item.widget)}
 
-                            #{if $item.password_status == 1}
-                                <div>
-                                    <label class="form-label mb-1">#{t("查询密码")}</label>
-                                    <input type="password" class="form-control" name="password"
-                                           placeholder="#{t('设置查询订单的密码')}">
-                                </div>
-                            #{/if}
+                            <div>
+                                <label class="form-label mb-1">#{t("查询密码")}</label>
+                                <input type="password" class="form-control" name="password" minlength="6" maxlength="32"
+                                       required autocomplete="new-password" placeholder="#{t('设置6至32位查询密码，请妥善保存')}">
+                            </div>
 
                             <div>
                                 <label class="form-label mb-1">#{t("购买数量")}</label>
                                 <div class="input-group qty-group">
                                     <button type="button" class="change-num-sub">-</button>
                                     <input type="number" class="form-control text-center" name="num"
-                                           value="#{if $item.minimum > 0}#{$item.minimum}#{else}1#{/if}">
+                                           min="1" value="1">
                                     <button type="button" class="change-num-add">+</button>
                                 </div>
+                                #{if $item.merchant_member_hint}
+                                    <div class="form-text merchant-member-hint">#{t("商户会员价5件起，满5件自动按会员价结算")}</div>
+                                #{/if}
                             </div>
 
                             #{if $item.trade_captcha == 1}
@@ -124,12 +155,56 @@
                                 </div>
                             #{/if}
 
-                            <div class="cash-pay" style="display: none;">
-                                <label class="form-label mb-2"><i class="fa-duotone fa-regular fa-cart-shopping"></i>
-                                    #{t("付款")}</label>
-                                <div class="pay-list">
+                            <button type="button" class="item-checkout__next" disabled>#{t("立即购买")}</button>
+                            <section class="item-checkout" hidden aria-label="#{t('订单结算')}">
+                                <div class="item-checkout__inner">
+                                    <div class="item-checkout__head">
+                                        <button type="button" class="item-checkout__back">#{t("返回商品")}</button>
+                                        <h2>#{t("订单结算")}</h2>
+                                    </div>
+                                    <div class="item-checkout__grid">
+                                        <div class="item-checkout__card">
+                                            <h3>#{t("订单商品")}</h3>
+                                            <div class="item-checkout__product">
+                                                <img src="#{$item.cover}" alt="">
+                                                <div><strong>#{lang($item.name)}</strong><span>#{t("数量")}：<span class="item-checkout__quantity" style="display:inline"></span></span><span class="item-checkout__sku"></span></div>
+                                            </div>
+                                        </div>
+                                        <div class="item-checkout__side">
+                                            #{if $item.invoice_supported}
+                                            <div class="item-checkout__card invoice-option">
+                                                <h3>#{t("发票")}</h3>
+                                                <label class="form-label mb-1" for="invoice-type">#{t("是否开票")}</label>
+                                                <select id="invoice-type" name="dj_invoice_type" class="form-control">
+                                                    <option value="">#{t("不需要发票")}</option>
+                                                    <option value="normal">#{t("电子普通发票")}</option>
+                                                    <option value="special">#{t("电子专用发票")}</option>
+                                                </select>
+                                                <div class="invoice-fields mt-3" hidden>
+                                                    <div><label class="form-label">#{t("单位名称")}</label><input class="form-control" name="dj_invoice_title" maxlength="100" disabled></div>
+                                                    <div><label class="form-label">#{t("税号")}</label><input class="form-control" name="dj_invoice_tax_no" maxlength="20" disabled></div>
+                                                    <div><label class="form-label">#{t("收票邮箱")}</label><input type="email" class="form-control" name="dj_invoice_email" maxlength="254" disabled></div>
+                                                    <div class="invoice-special" hidden><label class="form-label">#{t("注册地址")}</label><input class="form-control" name="dj_invoice_registered_address" maxlength="200" disabled></div>
+                                                    <div class="invoice-special" hidden><label class="form-label">#{t("注册电话")}</label><input class="form-control" name="dj_invoice_registered_phone" maxlength="32" disabled></div>
+                                                    <div class="invoice-special" hidden><label class="form-label">#{t("开户银行")}</label><input class="form-control" name="dj_invoice_bank_name" maxlength="100" disabled></div>
+                                                    <div class="invoice-special" hidden><label class="form-label">#{t("银行账号")}</label><input class="form-control" name="dj_invoice_bank_account" maxlength="32" disabled></div>
+                                                    <div class="invoice-fee text-muted" aria-live="polite"></div>
+                                                </div>
+                                                <input type="hidden" name="dj_invoice_fee_expected" value="">
+                                            </div>
+                                            #{/if}
+                                            <div class="item-checkout__card">
+                                                <h3>#{t("提交订单")}</h3>
+                                                <div class="item-checkout__total"><span>#{t("应付金额（预估）")}</span><span class="item-checkout__price"></span></div>
+                                                <div class="cash-pay" style="display: none;">
+                                                    <label class="form-label mb-2">#{t("选择支付方式")}</label>
+                                                    <div class="pay-list"></div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div>
-                            </div>
+                            </section>
                         </form>
                     </div>
 
@@ -152,5 +227,5 @@
 
 
 </main>
-#{ready("/assets/user/controller/index/item.js?required-widget=1&pending-redirect=1")}
+#{ready("/assets/user/controller/index/item.js?order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1")}
 #{include file="./Footer.html"}

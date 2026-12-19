@@ -115,6 +115,7 @@ class Config extends Manage
         'callback_ip_whitelist_rules',
         'domain',
         'cname',
+        'cname_dcv',
         'substation_display',
         'force_login',
         'promote_state',
@@ -143,7 +144,6 @@ class Config extends Manage
         'callback_ip_whitelist',
         'substation_display',
         'force_login',
-        'promote_state',
         'recharge_welfare',
         'cash_type_alipay',
         'cash_type_wechat',
@@ -716,7 +716,7 @@ class Config extends Manage
 
         _plugin_start($settings['user_theme'], true);
         ManageLog::log($this->getManage(), "修改了网站设置");
-        return $this->json(200, '保存成功');
+        return $this->json(200, '保存成功', ['logo' => \App\Util\SiteLogo::url()]);
     }
 
     //安全设置：关请求日志/轮换日志密钥/改后台安全入口/改IP获取模式——最敏感，收敛到站长(type==0)（F-12）
@@ -1117,6 +1117,7 @@ class Config extends Manage
             CallbackIpWhitelist::RULES_CONFIG => $callbackIpWhitelistRules,
             'domain' => $this->configDomainList($map, 'domain', '主站域名', true),
             'cname' => $this->configDomainList($map, 'cname', 'DNS-CNAME', false),
+            'cname_dcv' => $this->configDomainList($map, 'cname_dcv', 'DNS-CNAME证书校验后缀', false),
             'recharge_min' => $rechargeMin,
             'recharge_max' => $rechargeMax,
             'recharge_welfare_config' => $this->configWelfareRules($map),
@@ -1145,6 +1146,223 @@ class Config extends Manage
 
         ManageLog::log($this->getManage(), "修改了其他设置");
         return $this->json(200, '保存成功');
+    }
+
+    #[Interceptor(Owner::class, Interceptor::TYPE_API)]
+    public function agentBenefits(): array
+    {
+        $fields = \App\Util\AgentBenefits::fields();
+        $map = $this->configPost(array_keys($fields), '代理权益设置');
+        if ($map === []) {
+            throw new JSONException('没有需要保存的设置');
+        }
+        $values = [];
+        foreach ($map as $key => $value) {
+            $field = $fields[$key];
+            $values[$key] = $this->configString($map, $key, $field[2], $field[0]);
+        }
+        if (isset($values['agent_page_qq_number']) && $values['agent_page_qq_number'] !== ''
+            && !preg_match('/^[0-9]{5,12}$/D', $values['agent_page_qq_number'])) {
+            throw new JSONException('QQ群号请输入 5 至 12 位数字');
+        }
+        try {
+            CFG::putMany($values);
+        } catch (\Throwable $e) {
+            throw new JSONException('代理权益设置保存失败');
+        }
+        ManageLog::log($this->getManage(), '修改了代理权益页面设置');
+        return $this->json(200, '保存成功');
+    }
+
+    #[Interceptor(Owner::class, Interceptor::TYPE_API)]
+    public function salesTickerProducts(): array
+    {
+        $products = \App\Model\Commodity::query()
+            ->where('owner', 0)->where('status', 1)->where('hide', 0)->where('ban', 0)
+            ->whereHas('category', fn(Builder $query) => $query->where('owner', 0)->where('status', 1)->where('hide', 0))
+            ->where(function (Builder $query) {
+                $query->where(function (Builder $local) {
+                    $local->where('delivery_way', 0)
+                        ->where(fn(Builder $shared) => $shared->whereNull('shared_id')->orWhere('shared_id', 0))
+                        ->whereHas('card', fn(Builder $card) => $card->where('status', 0));
+                })->orWhere(function (Builder $other) {
+                    $other->where(fn(Builder $type) => $type->where('delivery_way', '!=', 0)->orWhere('shared_id', '>', 0))
+                        ->where('stock', '>', 0);
+                });
+            })
+            ->inRandomOrder()->get(['id', 'name', 'price', 'shared_id', 'shared_stock']);
+        $items = [];
+        foreach ($products as $product) {
+            if ($product->shared_id) {
+                $cacheKey = md5((int)$product->id . json_encode([]));
+                $cachedStock = $product->shared_stock[$cacheKey] ?? null;
+                if (is_numeric($cachedStock) && (int)$cachedStock <= 0) {
+                    continue;
+                }
+            }
+            $items[] = [
+                'name' => strip_tags((string)$product->name),
+                'price' => number_format((float)$product->price, 2, '.', ''),
+            ];
+            if (count($items) >= 5) {
+                break;
+            }
+        }
+        return $this->json(data: $items);
+    }
+
+    #[Interceptor(Owner::class, Interceptor::TYPE_API)]
+    public function salesTicker(): array
+    {
+        $post = $this->configPost(['enabled', 'duration', 'interval', 'order_mode', 'order_ids', 'cards'], '成交卡片');
+        $enabled = $this->configBoolean($post, 'enabled', '成交卡片开关');
+        $duration = $this->configInteger($post, 'duration', 1, 60, '停留时长');
+        $interval = $this->configInteger($post, 'interval', 1, 3600, '间隔时长');
+        $mode = $this->configString($post, 'order_mode', 20, '真实订单范围');
+        if (!in_array($mode, ['all', 'selected', 'none'], true)) {
+            throw new JSONException('真实订单范围不正确');
+        }
+        $ids = json_decode($this->configString($post, 'order_ids', 5000, '订单选择'), true);
+        $cards = json_decode($this->configString($post, 'cards', 30000, '模拟卡片'), true);
+        if (!is_array($ids) || count($ids) > 100 || !is_array($cards) || count($cards) > 100) {
+            throw new JSONException('订单或模拟卡片数量不正确');
+        }
+        $orderIds = [];
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id < 1) {
+                throw new JSONException('订单选择不正确');
+            }
+            $orderIds[] = $id;
+        }
+        $cleanCards = [];
+        foreach ($cards as $card) {
+            if (!is_array($card)) {
+                throw new JSONException('模拟卡片格式不正确');
+            }
+            $name = $this->configString($card, 'name', 200, '商品名称', true);
+            $tradeNo = $this->configString($card, 'trade_no', 40, '模拟订单号', true);
+            $amount = $this->configString($card, 'amount', 15, '价格', true);
+            if (!preg_match('/^[0-9]+(?:\.[0-9]{1,2})?$/D', $amount)) {
+                throw new JSONException('模拟卡片价格不正确');
+            }
+            $cleanCards[] = [
+                'name' => $name,
+                'trade_no' => $tradeNo,
+                'amount' => number_format((float)$amount, 2, '.', ''),
+                'enabled' => $this->configBoolean($card, 'enabled', '模拟卡片状态'),
+            ];
+        }
+        $settings = [
+            'enabled' => $enabled, 'duration' => $duration, 'interval' => $interval,
+            'order_mode' => $mode, 'order_ids' => array_values(array_unique($orderIds)), 'cards' => $cleanCards,
+        ];
+        try {
+            CFG::putMany([\App\Util\SalesTicker::KEY => json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+        } catch (\Throwable $e) {
+            throw new JSONException('成交卡片设置保存失败');
+        }
+        ManageLog::log($this->getManage(), '修改了成交卡片设置');
+        return $this->json(200, '保存成功');
+    }
+
+    #[Interceptor(Owner::class, Interceptor::TYPE_API)]
+    public function promotion(): array
+    {
+        $map = $this->configPost(['promote_state'], '推广返佣设置');
+        if (!array_key_exists('promote_state', $map)) {
+            throw new JSONException('请选择推广功能状态');
+        }
+        $enabled = $this->configBoolean($map, 'promote_state', '推广功能');
+        try {
+            CFG::putMany(['promote_state' => $enabled]);
+        } catch (\Throwable $e) {
+            throw new JSONException('推广设置保存失败');
+        }
+        ManageLog::log($this->getManage(), '修改了推广功能状态');
+        return $this->json(200, '保存成功');
+    }
+
+    #[Interceptor(Owner::class, Interceptor::TYPE_API)]
+    public function promotionCommission(): array
+    {
+        $map = $this->configPost(['id', 'promotion_commission', 'promotion_profit_percent'], '商品返佣设置');
+        $id = $this->configInteger($map, 'id', 1, PHP_INT_MAX, '商品');
+        $keys = array_values(array_intersect(['promotion_commission', 'promotion_profit_percent'], array_keys($map)));
+        if (count($keys) !== 1 || !is_scalar($map[$keys[0]])) {
+            throw new JSONException('请输入商品返佣设置');
+        }
+        $key = $keys[0];
+        $value = trim((string)$map[$key]);
+        if ($key === 'promotion_profit_percent' && $value !== ''
+            && (!preg_match('/^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/D', $value) || bccomp($value, '100', 2) > 0)) {
+            throw new JSONException('差价返佣比例须为 0 至 100，最多两位小数');
+        }
+        if ($key === 'promotion_commission' && $value !== '' && !preg_match('/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/D', $value)) {
+            throw new JSONException('返佣金额须为非负数，最多两位小数；留空恢复原有规则');
+        }
+        \App\Util\Schema::ensureCommodityControl();
+        $commodity = \App\Model\Commodity::query()->where('owner', 0)->find($id);
+        if (!$commodity) {
+            throw new JSONException('主站商品不存在');
+        }
+        $commodity->{$key} = $value === '' ? null : $value;
+        if ($value !== '') {
+            $other = $key === 'promotion_commission' ? 'promotion_profit_percent' : 'promotion_commission';
+            $commodity->{$other} = null;
+        }
+        if (!$commodity->save()) {
+            throw new JSONException('商品返佣保存失败');
+        }
+        ManageLog::log($this->getManage(), "修改商品 #{$id} 的推广返佣");
+        return $this->json(200, '保存成功');
+    }
+
+    #[Interceptor(Owner::class, Interceptor::TYPE_API)]
+    public function promotionCommissionBatch(): array
+    {
+        $map = $this->configPost(['ids', 'mode', 'value'], '批量返佣设置');
+        $rawIds = json_decode($this->configString($map, 'ids', 12000, '商品选择', true), true);
+        if (!is_array($rawIds) || $rawIds === [] || count($rawIds) > 1000) {
+            throw new JSONException('请选择 1 至 1000 个商品');
+        }
+        $ids = [];
+        foreach ($rawIds as $rawId) {
+            if ((!is_int($rawId) && !is_string($rawId))
+                || !preg_match('/^[1-9]\d{0,9}$/D', (string)$rawId)) {
+                throw new JSONException('商品选择不正确');
+            }
+            $ids[] = (int)$rawId;
+        }
+        $ids = array_values(array_unique($ids));
+        $mode = $this->configString($map, 'mode', 10, '批量操作', true);
+        $value = $this->configString($map, 'value', 20, '返佣数值');
+        if (!in_array($mode, ['percent', 'fixed', 'reset'], true)) {
+            throw new JSONException('批量操作不正确');
+        }
+        if ($mode !== 'reset' && !preg_match('/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/D', $value)) {
+            throw new JSONException('返佣数值须为非负数，最多两位小数');
+        }
+        if ($mode === 'percent' && bccomp($value, '100', 2) > 0) {
+            throw new JSONException('差价返佣比例不能超过 100');
+        }
+        \App\Util\Schema::ensureCommodityControl();
+        \Illuminate\Database\Capsule\Manager::connection()->transaction(function () use ($ids, $mode, $value): void {
+            $existing = \App\Model\Commodity::query()->where('owner', 0)->whereIn('id', $ids)->lockForUpdate()->pluck('id')->all();
+            if (count($existing) !== count($ids)) {
+                throw new JSONException('部分商品不存在或不属于主站，请刷新后重试');
+            }
+            \App\Model\Commodity::query()->where('owner', 0)->whereIn('id', $ids)->update([
+                'promotion_commission' => $mode === 'fixed' ? $value : null,
+                'promotion_profit_percent' => $mode === 'percent' ? $value : null,
+            ]);
+        });
+        $description = match ($mode) {
+            'percent' => '差价比例 ' . $value . '%',
+            'fixed' => '每件固定返佣 ' . $value,
+            default => '恢复原有规则',
+        };
+        ManageLog::log($this->getManage(), '批量修改 ' . count($ids) . ' 个商品的推广返佣：' . $description);
+        return $this->json(200, '已更新 ' . count($ids) . ' 个商品', ['count' => count($ids)]);
     }
 
     #[Interceptor(Owner::class, Interceptor::TYPE_API)]

@@ -16,6 +16,7 @@ use App\Model\UserGroup;
 use App\Service\Shared;
 use App\Util\Client;
 use App\Util\Ini;
+use App\Util\MerchantPricing;
 use App\Util\Tree;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -130,7 +131,7 @@ class Shop implements \App\Service\Shop
             $relation->select(["id", "username", "avatar"]);
         }])
             ->select(["id", "name", "description",
-                "only_user", "purchase_count", "category_id", "cover", "price", "user_price",
+                "only_user", "purchase_count", "category_id", "cover", "price", "user_price", "merchant_prices",
                 "status", "owner", "delivery_way", "contact_type", "password_status", "level_price",
                 "level_disable", "coupon", "shared_id", "shared_code", "shared_premium", "shared_premium_type", "seckill_status",
                 "seckill_start_time", "seckill_end_time", "draft_status", "draft_premium", "inventory_hidden",
@@ -187,9 +188,35 @@ class Shop implements \App\Service\Shop
             throw new JSONException("该商品配置异常，请商家检查商品[{$commodity->id}]的批发/规格/会员价配置：" . $e->getMessage());
         }
 
+        $merchantDisplayPrices = !$substation && (int)($commodity->getAttributes()['owner'] ?? 0) === 0
+            ? MerchantPricing::displayPrices($commodity)
+            : [];
         //会员价留空(0)时回退零售价——必须在分站加价之前归一，
-        //否则前台会显示 0 元而下单按零售价收费，两边对不上
-        $commodity->user_price = $commodity->memberPrice();
+        //否则前台会显示 0 元而下单按零售价收费，两边对不上。
+        //普通登录用户不是商户会员，详情里的会员价展示也收敛为零售价。
+        $usesMemberPrice = MerchantPricing::usesMemberPrice(
+            $commodity,
+            MerchantPricing::MEMBER_PRICE_MINIMUM,
+            MerchantPricing::isSharedRequest() ? null : $user
+        );
+        $memberPrice = $usesMemberPrice
+            ? MerchantPricing::basePrice($commodity, MerchantPricing::MEMBER_PRICE_MINIMUM, $user)
+            : (float)$commodity->price;
+        $commodity->user_price = $memberPrice;
+
+        $ratio = $usesMemberPrice
+            ? MerchantPricing::memberPriceRatio(
+                $commodity,
+                MerchantPricing::MEMBER_PRICE_MINIMUM,
+                MerchantPricing::isSharedRequest() ? null : $user
+            )
+            : null;
+        if ($ratio !== null) {
+            $commodity->price = $memberPrice;
+            $config = $commodity->config ?: [];
+            MerchantPricing::scaleConfigSections($config, $ratio);
+            $commodity->config = $config;
+        }
 
         $this->substationPriceIncrease($commodity);
 
@@ -201,6 +228,7 @@ class Shop implements \App\Service\Shop
         }
 
         $array = $commodity->toArray();
+        $array['merchant_display_prices'] = $merchantDisplayPrices;
 
         if ($array["owner"]) {
             $business = Business::query()->where("user_id", $array["owner"]['id'])->first();
@@ -223,6 +251,8 @@ class Shop implements \App\Service\Shop
 
         $array['share_url'] = Client::getUrl() . "/item/{$array['id']}";
         $array['login'] = (bool)$user;
+        $array['merchant_member_minimum'] = MerchantPricing::memberPriceMinimum($commodity, $user);
+        $array['merchant_member_hint'] = MerchantPricing::memberPriceHint($commodity, $user);
         if ($array['login']) {
             $array['share_url'] .= "?from={$user->id}";
         }
@@ -235,15 +265,14 @@ class Shop implements \App\Service\Shop
 
         $array['tags'] = Commodity::parseTags($array['tags'] ?? null);
 
-        //出站清洗放在最后一步：description 要等 RichHtml 处理完、cover 要等空值兜底完。
-        //这条路同时供免登录的前台商品详情和店铺共享的 item 接口使用，两边都不能看到
-        //shared_*（转售身份与上游商品编号）、level_price（会员定价结构）和 config 里的
-        //成本段；详情里的上游图片直链也在这里抹掉。见 App\Util\SharedPayload。
-        return \App\Util\SharedPayload::detail($array);
+        return \App\Util\SharedPayload::detail($array, preserveCover: true);
     }
 
     public function getHideStock(int|string|null $stock): string
     {
+        if (is_string($stock) && !is_numeric($stock)) {
+            return lang("库存待确认", "tpl");
+        }
         $stock = (int)$stock;
 
         return lang(match (true) {
@@ -257,6 +286,9 @@ class Shop implements \App\Service\Shop
 
     public function getStockState(int|string|null $stock): int
     {
+        if (is_string($stock) && !is_numeric($stock)) {
+            return -1;
+        }
         $stock = (int)$stock;
         return match (true) {
             $stock <= 0 => 0,
@@ -316,6 +348,7 @@ class Shop implements \App\Service\Shop
             return;
         }
         unset($stock[$hash]);
+        unset($stock['_updated_' . $hash]);
         Commodity::query()->where("id", $commodity->id)->update(["shared_stock" => $stock]);
         //缓存被判定失效 = 上游那边刚成交过，库存必然变了
         //hook() 的变参按引用接收，字面量传不进去，必须先落成变量
@@ -333,21 +366,48 @@ class Shop implements \App\Service\Shop
         if (!$commodity) throw new JSONException("商品不存在");
         $hash = $this->getSharedStockHash($commodity->id, $race, $sku);
 
-        if (!is_array($commodity->shared_stock) || !isset($commodity->shared_stock[$hash])) {
-            $stock = $this->shared->getItemStock((clone $commodity), $commodity->shared, $commodity->shared_code, $race, $sku);
-            $array = is_array($commodity->shared_stock) ? $commodity->shared_stock : [];
-            $array[$hash] = $stock;
-            Commodity::query()->where("id", $commodity->id)->update(["shared_stock" => $array]);
-            //只有真正回源拿到新数据才广播；命中缓存的分支不走这里，天然自限流
-            //hook() 的变参按引用接收，字面量传不进去，必须先落成变量
-            $ebIds = [(int)$commodity->id];
-            $ebAction = 'sync';
-            $ebBefore = null;
-            hook(Hook::COMMODITY_CHANGE_AFTER, $ebIds, $ebAction, $ebBefore);
-            return $stock;
+        $array = is_array($commodity->shared_stock) ? $commodity->shared_stock : [];
+        $updated = strtotime((string)($array['_updated_' . $hash] ?? '')) ?: 0;
+        if (isset($array[$hash]) && $updated > time() - 30) {
+            return (string)$array[$hash];
         }
 
-        return $commodity->shared_stock[$hash];
+        $lockPath = sys_get_temp_dir() . '/stock-' . md5(BASE_PATH . ':' . $commodity->id) . '.lock';
+        $lock = fopen($lockPath, 'c');
+        if (!$lock || !flock($lock, LOCK_EX)) {
+            if (is_resource($lock)) fclose($lock);
+            if (isset($array[$hash])) return (string)$array[$hash];
+            throw new JSONException('库存暂时无法查询，请稍后重试');
+        }
+        try {
+            $current = Commodity::with('shared')->find($commodity->id);
+            if (!$current || !$current->shared) throw new JSONException('商品货源不存在');
+            $array = is_array($current->shared_stock) ? $current->shared_stock : [];
+            $updated = strtotime((string)($array['_updated_' . $hash] ?? '')) ?: 0;
+            if (isset($array[$hash]) && $updated > time() - 30) {
+                return (string)$array[$hash];
+            }
+            try {
+                $stock = $this->shared->getItemStock($current, $current->shared, $current->shared_code, $race, $sku);
+            } catch (\Throwable $e) {
+                if (isset($array[$hash])) return (string)$array[$hash];
+                throw $e;
+            }
+            $changed = !isset($array[$hash]) || (string)$array[$hash] !== (string)$stock;
+            $array[$hash] = $stock;
+            $array['_updated_' . $hash] = date('Y-m-d H:i:s');
+            Commodity::query()->where("id", $current->id)->update(["shared_stock" => $array]);
+            if ($changed) {
+                $ebIds = [(int)$current->id];
+                $ebAction = 'sync';
+                $ebBefore = null;
+                hook(Hook::COMMODITY_CHANGE_AFTER, $ebIds, $ebAction, $ebBefore);
+            }
+            return (string)$stock;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     public function getDraft(Commodity|int|string $commodity, int $cardId, ?string $race = null, ?array $sku = null): array
@@ -417,7 +477,7 @@ class Shop implements \App\Service\Shop
         $commodity->user_price = $markup->markup($commodity->user_price);
 
         if ($commodity->draft_premium > 0) {
-            $commodity->draft_premium = $markup->markup($commodity->draft_premium);
+            $commodity->draft_premium = $markup->markupExtra($commodity->draft_premium);
         }
 
         if (is_array($config['category'])) {
@@ -443,7 +503,7 @@ class Shop implements \App\Service\Shop
         if (is_array($config['sku'])) {
             foreach ($config['sku'] as &$arr) {
                 foreach ($arr as &$price) {
-                    $price = $markup->markup($price);
+                    $price = $markup->markupExtra($price);
                 }
             }
         }
@@ -451,7 +511,7 @@ class Shop implements \App\Service\Shop
         $commodity->config = $config;
     }
 
-    public function getSubstationPrice(Commodity|int $commodity, int|string|float $amount): string
+    public function getSubstationPrice(Commodity|int $commodity, int|string|float $amount, int $num = 1): string
     {
         if (is_int($commodity)) {
             $commodity = Commodity::query()->find($commodity);
@@ -469,6 +529,6 @@ class Shop implements \App\Service\Shop
 
         $markup = UserCommodity::effective($business, $commodity);
 
-        return $markup ? $markup->markup($amount) : (string)$amount;
+        return $markup ? $markup->markup($amount, $num) : (string)$amount;
     }
 }

@@ -14,8 +14,8 @@
                     <div class="uc-promo__rule">
                         <span class="material-icons-outlined">auto_awesome</span>
                         <div>
-                            #{t("好友通过链接购买（或注册成为你的下级）后，每笔订单你都会获得分成，以硬币入账。")}<br>
-                            #{t("分成 = 成交价 − 你的拿货价")}#{if $group}#{t("，你当前等级")} <b>#{lang($group.name)}</b> #{t("的拿货价见下表")}#{/if}。
+                            #{t("好友通过链接购买（或注册成为你的下级）后，符合条件的推广分成以硬币入账。")}<br>
+                            #{t("商品有设置固定返佣时，按购买件数计算；未设置时按成交价与拿货价的差额计算。实际返佣以订单结算为准。")}
                         </div>
                     </div>
                 </div>
@@ -52,7 +52,7 @@
         <div class="uc-card__head">
             <span class="material-icons-outlined">payments</span>
             <span class="uc-card__title">#{t("商品预计收益")}</span>
-            <span class="uc-card__tools uc-hint">#{t("按游客价成交估算 · 会员购买时实际分成会略低")}</span>
+            <span class="uc-card__tools uc-hint">#{t("按游客价和单件数量估算，实际分成以订单结算为准")}</span>
         </div>
         <div class="uc-card__body">
             <table id="promote-table"></table>

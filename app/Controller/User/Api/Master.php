@@ -10,6 +10,7 @@ use App\Interceptor\Store;
 use App\Interceptor\UserSession;
 use App\Interceptor\Waf;
 use App\Model\Business;
+use App\Model\PriceTemplate;
 use App\Model\UserCategory;
 use App\Model\UserCommodity;
 use App\Service\Query;
@@ -95,9 +96,11 @@ class Master extends User
         $fields = ['name', 'status'];
         if (array_key_exists('premium', $map)) {
             \App\Util\Schema::ensureSubstationPremiumRules();
-            $map['premium'] = $this->premiumPercent($map['premium']);
+            $map = array_merge($map, $this->normalizePremiumRule($map));
             $map['rounding'] = $this->premiumRounding($map['rounding'] ?? UserCommodity::ROUNDING_NONE);
             $fields[] = 'premium';
+            $fields[] = 'premium_type';
+            $fields[] = 'premium_fixed';
             $fields[] = 'rounding';
         }
 
@@ -192,13 +195,26 @@ class Master extends User
         $get->setPaginate((int)$this->request->post("page"), (int)$this->request->post("limit"));
         $get->setWhere($map);
         $get->setOrderBy('sort', 'asc');
-        $get->setColumn('id', 'name', 'cover', 'price', 'user_price', 'sort', 'category_id');
+        $get->setColumn('id', 'name', 'cover', 'price', 'user_price', 'merchant_prices', 'sort', 'category_id');
         $data = $this->query->get($get);
         $business = Business::query()->where('user_id', $this->getUser()->id)->first();
         $rules = $business ? UserCommodity::rulesOf($business) : ['shop' => null, 'category' => []];
         foreach ($data['list'] as &$item) {
+            $pricingCommodity = new \App\Model\Commodity();
+            $pricingCommodity->setRawAttributes($item);
+            $item['user_price'] = \App\Util\MerchantPricing::priceForUser($pricingCommodity, $this->getUser());
+            unset($item['merchant_prices']);
             $UserCommodity = UserCommodity::query()->where("user_id", $this->getUser()->id)->where("commodity_id", $item['id'])->first();
-            $item['user_commodity'] = $UserCommodity?->toArray();
+            $custom = $UserCommodity?->toArray() ?? [];
+            if ($custom) {
+                $type = (int)($custom['premium_type'] ?? UserCommodity::TYPE_PERCENT) === UserCommodity::TYPE_FIXED
+                    ? UserCommodity::TYPE_FIXED
+                    : UserCommodity::TYPE_PERCENT;
+                $custom['premium'] = $type === UserCommodity::TYPE_FIXED
+                    ? (float)($custom['premium_fixed'] ?? 0)
+                    : (float)($custom['premium'] ?? 0);
+            }
+            $item['user_commodity'] = $custom ?: null;
             //实际生效的加价及来源（商品 / 分类 / 全店），列表据此显示，免得站主以为没设置的新商品不加价
             $item['premium_rule'] = UserCommodity::pick($rules, 0, (int)$item['category_id'], $UserCommodity);
         }
@@ -237,13 +253,9 @@ class Master extends User
             $id = (int)(UserCommodity::query()->where("user_id", $userId)->where("commodity_id", $commodityId)->value("id") ?? 0);
         }
 
-        if (isset($map['premium']) && $map['premium'] !== '') {
-            if (!is_numeric($map['premium'])) {
-                throw new JSONException("加价百分比必须是数字");
-            }
-            if ($map['premium'] < 0) {
-                throw new JSONException("加价百分比，无法低于0");
-            }
+        if (array_key_exists('premium', $map)) {
+            \App\Util\Schema::ensureSubstationPremiumRules();
+            $map = array_merge($map, $this->normalizePremiumRule($map));
         }
 
         if (isset($map['rounding'])) {
@@ -257,7 +269,7 @@ class Master extends User
         $save->setId($id);
         //description 走的是普通 post()，WAF 已经用 HTMLPurifier 过滤过一遍，
         //分站主是普通用户不是管理员，这里刻意不像后台那样取 unsafePost 原文(#805)
-        $save->setMap($map, ['name', 'description', 'premium', 'status', 'rounding']);
+        $save->setMap($map, ['name', 'description', 'premium', 'premium_type', 'premium_fixed', 'status', 'rounding']);
         if ($id == 0) {
             //白名单会把 user_id/commodity_id 一起滤掉，新建记录必须强制写入，否则 NOT NULL 列让 INSERT 直接报错(#922)
             $save->addForceMap("user_id", $userId);
@@ -345,7 +357,7 @@ class Master extends User
         }
         \App\Util\Schema::ensureSubstationPremiumRules();
         $categoryId = (int)($_POST['category_id'] ?? 0);
-        $premium = $this->premiumPercent($_POST['premium'] ?? 0);
+        $rule = $this->normalizePremiumRule($_POST);
         $rounding = $this->premiumRounding($_POST['rounding'] ?? UserCommodity::ROUNDING_NONE);
         //旧版页面不带 override：保持原来「范围内的商品统一改成这个加价」的效果
         $override = !array_key_exists('override', $_POST) || (string)$_POST['override'] === '1';
@@ -361,14 +373,16 @@ class Master extends User
 
         //#975 以前是给「当下已有」的每件商品写一条加价，之后新上架的商品不加价；现在存成规则：
         //不选分类 = 全店默认，选了分类 = 分类规则，新商品自动套用。覆盖 = 清掉范围内商品各自的加价，让规则统一生效
-        DB::transaction(function () use ($business, $categoryId, $premium, $rounding, $override, $userId): void {
+        DB::transaction(function () use ($business, $categoryId, $rule, $rounding, $override, $userId): void {
             if ($categoryId === 0) {
-                $business->premium = $premium;
+                $business->premium = $rule['premium'];
+                $business->premium_type = $rule['premium_type'];
+                $business->premium_fixed = $rule['premium_fixed'];
                 $business->premium_rounding = $rounding;
                 $business->save();
                 if ($override) {
-                    UserCommodity::query()->where("user_id", $userId)->where("premium", ">", 0)->update(['premium' => 0, 'rounding' => 0]);
-                    UserCategory::query()->where("user_id", $userId)->where("premium", ">", 0)->update(['premium' => 0, 'rounding' => 0]);
+                    UserCommodity::query()->where("user_id", $userId)->update(['premium' => 0, 'premium_fixed' => 0, 'premium_type' => PriceTemplate::TYPE_PERCENT, 'rounding' => 0]);
+                    UserCategory::query()->where("user_id", $userId)->update(['premium' => 0, 'premium_fixed' => 0, 'premium_type' => PriceTemplate::TYPE_PERCENT, 'rounding' => 0]);
                 }
                 return;
             }
@@ -381,16 +395,17 @@ class Master extends User
                 //user_category.status 默认 0=隐藏：只为存加价规则新建的记录必须显式置为显示，否则设个加价分类就被藏了
                 $userCategory->status = 1;
             }
-            $userCategory->premium = $premium;
+            $userCategory->premium = $rule['premium'];
+            $userCategory->premium_type = $rule['premium_type'];
+            $userCategory->premium_fixed = $rule['premium_fixed'];
             $userCategory->rounding = $rounding;
             $userCategory->save();
 
             if ($override) {
                 UserCommodity::query()
                     ->where("user_id", $userId)
-                    ->where("premium", ">", 0)
                     ->whereIn("commodity_id", \App\Model\Commodity::query()->where("owner", 0)->where("category_id", $categoryId)->pluck("id")->all())
-                    ->update(['premium' => 0, 'rounding' => 0]);
+                    ->update(['premium' => 0, 'premium_fixed' => 0, 'premium_type' => PriceTemplate::TYPE_PERCENT, 'rounding' => 0]);
             }
         });
 
@@ -405,10 +420,46 @@ class Master extends User
     {
         \App\Util\Schema::ensureSubstationPremiumRules();
         $business = Business::query()->where('user_id', $this->getUser()->id)->first();
+        $type = (int)($business?->premium_type ?? PriceTemplate::TYPE_PERCENT) === PriceTemplate::TYPE_FIXED
+            ? PriceTemplate::TYPE_FIXED
+            : PriceTemplate::TYPE_PERCENT;
         return $this->json(data: [
-            'premium' => (int)($business?->premium ?? 0),
+            'premium' => $type === PriceTemplate::TYPE_FIXED
+                ? (float)($business?->premium_fixed ?? 0)
+                : (int)($business?->premium ?? 0),
+            'premium_type' => $type,
+            'premium_fixed' => $type === PriceTemplate::TYPE_FIXED
+                ? (float)($business?->premium_fixed ?? 0)
+                : 0.0,
             'rounding' => (int)($business?->premium_rounding ?? 0),
         ]);
+    }
+
+    /** @return array{premium:int|float, premium_type:int, premium_fixed:float} */
+    private function normalizePremiumRule(array $map): array
+    {
+        if (isset($map['premium_type']) && (!is_scalar($map['premium_type']) || !in_array((string)$map['premium_type'], ['0', '1'], true))) {
+            throw new JSONException("加价方式不正确");
+        }
+        $type = (int)($map['premium_type'] ?? PriceTemplate::TYPE_PERCENT) === PriceTemplate::TYPE_FIXED
+            ? PriceTemplate::TYPE_FIXED
+            : PriceTemplate::TYPE_PERCENT;
+        $raw = $map['premium'] ?? 0;
+        if ($raw === '' || $raw === null) {
+            $raw = 0;
+        }
+        if (!is_scalar($raw) || !is_numeric((string)$raw) || !is_finite((float)$raw) || (float)$raw < 0) {
+            throw new JSONException($type === PriceTemplate::TYPE_FIXED ? "固定加价金额必须是不小于 0 的数字" : "加价百分比必须是数字");
+        }
+        if ($type === PriceTemplate::TYPE_PERCENT) {
+            $premium = $this->premiumPercent($raw);
+            return ['premium' => $premium, 'premium_type' => PriceTemplate::TYPE_PERCENT, 'premium_fixed' => 0.0];
+        }
+        $fixed = round((float)$raw, 2);
+        if ($fixed > 99999999.99) {
+            throw new JSONException("固定加价金额不能超过 99999999.99");
+        }
+        return ['premium' => 0, 'premium_type' => PriceTemplate::TYPE_FIXED, 'premium_fixed' => $fixed];
     }
 
     /** @throws JSONException */

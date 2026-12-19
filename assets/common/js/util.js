@@ -122,6 +122,9 @@ const util = new class Util {
 
         const isSensitiveKey = (key, path = "") => {
             const words = keyWords(key), compact = words.join("");
+            if (/^dj_invoice_(?:title|tax_no|email|registered_address|registered_phone|bank_name|bank_account)$/i.test(String(key))) {
+                return true;
+            }
             if (/(?:password|passwd|secret|token|authorization|private|credential)/.test(compact)) {
                 return true;
             }

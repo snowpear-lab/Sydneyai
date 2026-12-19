@@ -1,0 +1,979 @@
+代理 API 接口文档
+版本：v1.0（协议版本 protocol_version="1.0"）
+更新日期：2026-10-18
+基础地址（BaseURL）：https://aileaderme.top
+1. 概述
+代理 API 用于让已开通 API 对接的代理，通过程序自动完成以下操作：
+
+查询账户余额（钱包余额）
+
+
+拉取商品分类、商品列表及代理进货价、现货/售罄状态
+
+
+下单（自动从代理钱包余额扣款）
+
+
+查询订单状态，获取卡密 / 交付内容
+
+
+（可选）接收订单状态变更回调
+
+通用约定：
+项目 说明
+协议 仅 HTTPS
+接口前缀 /api/v1/upstream
+请求体格式 application/json;charset=utf-8（仅 POST 接口有请求体）
+响应格式 JSON，每个响应都带 ok 字段：true 表示成功，false 表示失败
+金额 字符串，保留两位小数，例如 "12.50"
+币种 CNY（人民币）
+时间 RFC 3339 字符串，例如 "2026-10-18T12:00:00+08:00"
+多语言字段 title、description 等为多语言对象，键为 zh-CN / zh-TW / en-US
+2. 开通条件
+1.
+在本站注册账号并登录。
+2.
+3.
+账户累计成功充值满 ¥500（以钱包充值成功记录为准）。
+4.
+5.
+在「个人中心 →API 对接」提交申请。累计充值不满 ¥500 的
+申请会被自动驳回，充值达标后可重新申请。
+6.
+7.
+审核通过后，在「个人中心 →API 对接」页面可以看到：
+8.
+o
+api_key：APIKey（明文显示）
+o
+o
+api_secret：签名密钥。审核通过后，页面会提示「查看 API
+Secret」，点击即可完整查看并复制一次（不会更换密钥），
+请当场妥善保存；之后页面只显示末 4 位。
+o
+o
+如果 Secret 遗失或泄露，点击「重新生成」会生成新 Secret
+并完整显示一次，旧 Secret 立即失效，请同步更新你的系
+统配置。
+o
+9.
+在同一页面可以自行启用 / 停用 API 凭证。停用后所有接口都
+返回 invalid_api_key。
+10.
+api_secret 等同于账户支付密码，请只放在服务端，不要写进
+前端页面、App 安装包或公开代码仓库。如有泄露，请立
+即重新生成。
+3. 鉴权与签名
+3.1 请求头
+每个接口请求（包括 GET）都必须带上以下 3 个请求头：
+请求头 必填 说明
+Dujiao-Next-Api-Key 是 你的 api_key
+Dujiao-Next-Timestamp 是 当前 Unix 时间戳，秒级整数，例如 1760760000
+Dujiao-Next-Signature 是 签名，见下文
+Content-Type POST 必填 application/json
+3.2 签名算法
+body_md5 =lowercase_hex(MD5(请求体原始字节)) # 无请求体（GET）时为空字符串
+的 MD5：d41d8cd98f00b204e9800998ecf8427e
+sign_string=METHOD+"\n"+PATH+"\n"+TIMESTAMP+"\n"+body_md5
+signature =lowercase_hex(HMAC-SHA256(key=api_secret,message=sign_string))
+说明：
+
+METHOD：大写 HTTP 方法，GET 或 POST。
+
+
+PATH：请求路径，不含域名，不含 ? 及后面的查询参数。例如请
+求 https://aileaderme.top/api/v1/upstream/products?page=2&page_size=50，签名用的 PATH
+是 /api/v1/upstream/products。
+
+
+TIMESTAMP：与请求头 Dujiao-Next-Timestamp 完全一致的字符串。
+
+
+body_md5：对实际发送的请求体字节计算 MD5。请先把 JSON 序
+列化成字符串，用这串字节算签名，再原样发送这串字节；不要
+让 HTTP 库再序列化一次（空格、字段顺序变了，签名就对不上）。
+
+
+签名结果为 64 位小写十六进制字符串。
+
+3.3 时间窗口与防重放
+
+服务器校验 |服务器当前时间 −Timestamp|≤60 秒，超出返回 timestamp_expired。
+请保证服务器时钟已同步（NTP）。
+
+
+没有 nonce 字段。同一个签名在 60 秒窗口内可以重复使用，所
+以下单接口请使用 downstream_order_no 做幂等（见第 6 节）。
+
+3.4 签名示例（可用于自测）
+以下用示例密钥演示，不是真实密钥：
+参数 值
+api_secret your_api_secret_here
+Timestamp 1760760000
+示例 A：GET 商品列表
+sign_string="GET\n/api/v1/upstream/products\n1760760000\nd41d8cd98f00b204e9800998ecf8427e"
+signature =0991bd4d85252914a37487bd7ff5f1f7f3f96b5a21b91a1f308edbd8fa408b8e
+示例 B：POST 下单
+请求体（原样，无多余空格）：
+{"sku_id":101,"quantity":1,"downstream_order_no":"A20261018000001"}
+sign_string="POST\n/api/v1/upstream/orders\n1760760000\n<上面请求体的 MD5>"
+signature =75052d212ca3669f21c6ea001afded4731eb236514d46051e0d9b6cbe630b02a
+你的实现用相同输入算出相同结果，就说明签名逻辑正确。
+3.5 Python 示例
+importhashlib
+importhmac
+importjson
+importtime
+importrequests #pipinstallrequests
+BASE_URL="https://aileaderme.top"
+API_KEY="your_api_key_here"
+API_SECRET="your_api_secret_here"
+defsign(secret:str,method:str,path:str,timestamp:int,body:bytes=b"")->str:
+body_md5=hashlib.md5(body).hexdigest()
+sign_string=f"{method}\n{path}\n{timestamp}\n{body_md5}"
+returnhmac.new(secret.encode(),sign_string.encode(),hashlib.sha256).hexdigest()
+defcall(method:str,path:str,params:dict|None=None,payload:dict|None=None)->dict:
+"""path 只写路径部分，例如 /api/v1/upstream/products；查询参数放 params。"""
+body=b""
+ifpayloadisnotNone:
+# 先序列化成固定字节，签名和发送都用这串字节
+body=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+ts=int(time.time())
+headers={
+"Dujiao-Next-Api-Key":API_KEY,
+"Dujiao-Next-Timestamp":str(ts),
+"Dujiao-Next-Signature":sign(API_SECRET,method,path,ts,body),
+}
+ifpayloadisnotNone:
+headers["Content-Type"]="application/json"
+resp=requests.request(method,BASE_URL+path,params=params,
+data=bodyifpayloadisnotNoneelseNone,
+headers=headers,timeout=30)
+returnresp.json()
+if__name__=="__main__":
+#1) 查询余额
+print(call("POST","/api/v1/upstream/ping"))
+#2) 商品列表（第 1 页）
+print(call("GET","/api/v1/upstream/products",params={"page":1,"page_size":50}))
+#3) 下单（会真实扣款，请谨慎）
+#print(call("POST","/api/v1/upstream/orders",
+# payload={"sku_id":101,"quantity":1,"downstream_order_no":
+"A20261018000001"}))
+#4) 查询订单
+#print(call("GET","/api/v1/upstream/orders/12345"))
+3.6 curl 示例（bash + openssl）
+#!/usr/bin/envbash
+BASE_URL="https://aileaderme.top"
+API_KEY="your_api_key_here"
+API_SECRET="your_api_secret_here"
+#----------GET：商品列表 ----------
+PATH_="/api/v1/upstream/products"
+TS=$(date+%s)
+BODY_MD5=$(printf''|md5sum|awk'{print$1}') # 空请求体
+SIGN=$(printf'GET\n%s\n%s\n%s'"$PATH_""$TS""$BODY_MD5"\
+|openssldgst-sha256-hmac"$API_SECRET"-hex|awk'{print$NF}')
+curl-s"$BASE_URL$PATH_?page=1&page_size=50"\
+-H"Dujiao-Next-Api-Key:$API_KEY"\
+-H"Dujiao-Next-Timestamp:$TS"\
+-H"Dujiao-Next-Signature:$SIGN"
+#----------POST：下单（会真实扣款） ----------
+PATH_="/api/v1/upstream/orders"
+BODY='{"sku_id":101,"quantity":1,"downstream_order_no":"A20261018000001"}'
+TS=$(date+%s)
+BODY_MD5=$(printf'%s'"$BODY"|md5sum|awk'{print$1}')
+SIGN=$(printf'POST\n%s\n%s\n%s'"$PATH_""$TS""$BODY_MD5"\
+|openssldgst-sha256-hmac"$API_SECRET"-hex|awk'{print$NF}')
+curl-s-XPOST"$BASE_URL$PATH_"\
+-H"Content-Type:application/json"\
+-H"Dujiao-Next-Api-Key:$API_KEY"\
+-H"Dujiao-Next-Timestamp:$TS"\
+-H"Dujiao-Next-Signature:$SIGN"\
+--data-raw"$BODY"
+macOS 没有 md5sum，可以用 md5-q-s"$BODY" 代替（空请求体
+用 md5-q-s""）。
+4. 接口列表
+# 方法 路径 说明
+4.1 POST /api/v1/upstream/ping 连通性测试 + 查询钱包余额
+4.2 GET /api/v1/upstream/categories 商品分类列表
+4.3 GET /api/v1/upstream/products 商品列表（含代理进货价、现货状态）
+4.4 GET /api/v1/upstream/products/{id} 单个商品详情
+4.5 POST /api/v1/upstream/orders 创建订单（自动从钱包余额扣款）
+4.6 GET /api/v1/upstream/orders/{order_id} 查询订单 / 获取卡密与交付内容
+4.7 POST /api/v1/upstream/orders/{order_id}/cancel 取消订单（仅未支付订单可取消，见说明）
+4.8 —— 你的 callback_url 订单状态回调（由本站推送给你，可选）
+4.9 POST /api/v1/upstream/upgrade/quote 补差升级：获取报价与一次性报价码
+4.10 GET /api/v1/upstream/upgrade/orders/{order_id}/status 补差升级：查询升级进度
+4.11 POST /api/v1/upstream/half-plus/precheck 半价 Plus 资格预检，获取下单用的短时令牌
+4.1 余额查询 / 连通性测试
+POST/api/v1/upstream/ping
+请求体：无（签名时 body_md5 用空字符串的 MD5）。
+响应示例：
+{
+"ok":true,
+"site_name":"示例站点",
+"protocol_version":"1.0",
+"user_id":10001,
+"balance":"1200.00",
+"currency":"CNY",
+"member_level":null
+}
+字段 类型 说明
+site_name string 站点名称
+protocol_version string 协议版本，当前为 1.0
+user_id int 你的用户 ID
+balance string 当前钱包可用余额，下单从这里扣款
+currency string 币种
+member_level object/null 会员等级信息（API 下单价格不受会员等级影响）
+4.2 商品分类列表
+GET/api/v1/upstream/categories
+响应示例：
+{
+"ok":true,
+"categories":[
+{
+"id":1,
+"parent_id":0,
+"slug":"example-category",
+"name":{"zh-CN":"示例分类","zh-TW":"示例分類","en-US":"Example"},
+"icon":"",
+"sort_order":10
+}
+]
+}
+4.3 商品列表
+GET/api/v1/upstream/products
+查询参数（不参与签名）：
+参数 类型 必
+填 说明
+page int 否 页码，从 1 开始，默认 1
+page_size int 否 每页数量，默认 50，最大 50（超过 50 或小于 1 时按 50 处理）
+updated_after string 否 增量同步：只返回该时间之后有更新的商品，RFC 3339 格式，例如 2026-10-18T00:00:00+08:00
+（URL 中 + 要编码为 %2B）
+include_inactive string 否 传 true 时同时返回已下架商品（is_active=false，不可购买），用于同步下架状态
+响应示例：
+{
+"ok":true,
+"items":[
+{
+"id":1,
+"slug":"example-product",
+"seo_meta":{},
+"title":{"zh-CN":"示例商品 月卡","zh-TW":"示例商品 月卡","en-US":"Example
+Monthly"},
+"description":{"zh-CN":"商品简介","zh-TW":"","en-US":""},
+"content":{"zh-CN":"商品详情 / 使用说明","zh-TW":"","en-US":""},
+"images":["/uploads/example.png"],
+"tags":["示例"],
+"price_amount":"88.00",
+"fulfillment_type":"auto",
+"manual_form_schema":{"fields":[]},
+"is_active":true,
+"category_id":1,
+"skus":[
+{
+"id":101,
+"sku_code":"DEFAULT",
+"spec_values":{},
+"price_amount":"88.00",
+"stock_status":"in_stock",
+"stock_quantity":0,
+"is_active":true
+}
+],
+"created_at":"2026-10-10T12:00:00+08:00",
+"updated_at":"2026-10-18T12:00:00+08:00"
+}
+],
+"total":1,
+"page":1,
+"page_size":50,
+"includes_inactive":false
+}
+商品字段说明：
+字段 类型 说明
+id int 商品 ID
+title / description /
+content object 多语言标题、简介、详情（含使用说明）
+images string[] 图片路径，相对路径需要拼上 Base URL
+字段 类型 说明
+price_amount string 基准价（商品级）：默认是代理进货价；若你的账号对该商品设有专属价，此处已是专
+属价
+fulfillment_type string 系统内部交付方式标识（auto / manual）。自动发货商品也可能显示为 manual，请不要用它
+判断交付时效，交付方式以商品说明为准（见 6.4、6.5）
+manual_form_schema object 下单时需要填写的信息表单定义，fields 为空表示不需要（见 4.5）
+is_active bool 是否上架
+skus array 规格列表（只返回启用的规格）。下单使用 skus[].id
+SKU 字段说明：
+字段 类型 说明
+id int SKU ID，下单参数 sku_id
+sku_code string 规格编码
+spec_values object 规格属性
+price_amount string 该规格的基准价 = API 货款扣款单价（进货价；若有专属价则为专属价）
+stock_status string 库存状态（见下表）
+stock_quantity int 可用数量参考值，仅供程序判断，可能实时变化，以下单结果为准
+is_active bool 是否启用
+stock_status 取值：
+值 含义
+in_stock 现货
+low_stock 现货（库存偏紧，可能很快售罄）
+unlimited 现货（不限量）
+值 含义
+out_of_stock 售罄，暂时无法下单
+列表中不返回零售价、数量阶梯价、会员价。API 下单货
+款只按 skus[].price_amount（基准价，含你的专属价）结算。你
+向终端客户卖多少由你自己定，付给本站的是这个基准货
+款；若同时申请开票，开票费也按该基准货款计算，不会
+再叠加平台加价。
+4.4 商品详情
+GET/api/v1/upstream/products/{id}
+路径参数 说明
+id 商品 ID
+响应示例：
+{
+"ok":true,
+"product":{
+"id":1,
+"title":{"zh-CN":"示例商品 月卡"},
+"price_amount":"88.00",
+"fulfillment_type":"auto",
+"is_active":true,
+"skus":[
+{"id":101,"sku_code":"DEFAULT","spec_values":{},"price_amount":"88.00",
+"stock_status":"in_stock","stock_quantity":0,"is_active":true}
+]
+}
+}
+（product 的字段与 4.3 商品列表中单个商品相同，上例省略了部分字
+段。）
+
+商品已下架时仍返回 200，此时 is_active 为 false，请不要再下单。
+
+
+商品已删除时返回 HTTP404 product_not_found。
+
+4.5 创建订单
+POST/api/v1/upstream/orders
+会真实扣款。 下单成功后立即按基准货款（及如有开票时
+的开票费）从你的钱包余额扣款。
+请求参数（JSON）：
+字段 类型 必填 说明
+sku_id int 是 商品规格 ID（来自 skus[].id）
+quantity int 是 购买数量，≥ 1；部分商品有限购，请以商品说明为准
+downstream_order_no string 强烈 你系统里的订单号，最长 64 字符（超长会直接返回 invalid_downstream_order_no，不会
+字段 类型 必填 说明
+建议 下单），同一 API Key 下唯一，用于幂等去重（见 6.3）
+manual_form_data object
+视商
+品而
+定
+当商品 manual_form_schema.fields 不为空时，按字段 key 填写，例如
+{"account":"user@example.com"}
+callback_url string 否 回调地址，必须是 http:// 或 https:// 公网地址，最长 500 字符；不允许内网 / 本机
+地址
+trace_id string 否 你的追踪 ID，最长 64 字符（超长返回 bad_request），仅做记录
+invoice object 否 申请开票。不传则不开票、不收开票费。字段见下表。平台未开放开票时传入会返
+回 invoice_disabled（未下单、未扣款）
+half_elig_token string
+视商
+品而
+定
+半价 Plus 资格令牌。当平台开启半价资格校验（当前已开启）且本单包含半价 Plus
+商品时必填；也可放在请求头 X-Half-Elig-Token。先调 4.11 预检获取。缺失或无效返
+回 half_elig_required（未下单、未扣款）
+invoice 对象（均为字符串，类型如下）：
+字段 必填 说明
+type 是
+normal（增值税普通发票）或 special（增值税专用发
+票）
+title 是 单位名称
+tax_no 是 税号
+email 是 收票邮箱
+registered_address / registered_phone / bank_name /
+bank_account
+专票必
+填 注册地址、注册电话、开户银行、银行账号
+category 否 开票类目，不传则按平台默认
+开票费按本单基准货款计算（skus[].price_amount× 数量，即进货价或你的专
+属价），不按你卖给客户的零售价，也不再叠加平台侧代理开票加价。
+当前分界（货款小于 1000 元走定额，大于等于 1000 元走比例）：
+类型 货款 < 1000 货款 ≥ 1000
+普票 normal 40 元 货款 × 5%（四舍五入到分）
+专票 special 100 元 货款 × 12%（四舍五入到分）
+例如货款 88 元开普票，开票费 40 元，钱包实扣 amount=128.00；不
+开票时 amount 仍等于货款，与旧版兼容。发票字段不合法返回 invoice_invalid。
+请求示例：
+{
+"sku_id":101,
+"quantity":1,
+"downstream_order_no":"A20261018000001",
+"callback_url":"https://your-domain.example/notify",
+"invoice":{
+"type":"normal",
+"title":"示例科技有限公司",
+"tax_no":"91310000MA1EXAMPLE",
+"email":"finance@example.com"
+}
+}
+成功响应（HTTP200）：
+{
+"ok":true,
+"order_id":12345,
+"order_no":"DJ20261018120000123456",
+"status":"paid",
+"amount":"128.00",
+"goods_amount":"88.00",
+"invoice_fee_amount":"40.00",
+"currency":"CNY",
+"invoice":{
+"type":"normal",
+"title":"示例科技有限公司",
+"tax_no":"91310000MA1EXAMPLE",
+"email":"finance@example.com",
+"source":"upstream_api",
+"fee_amount":"40.00"
+}
+}
+字段 说明
+order_id 本站订单 ID，查询订单时使用这个数字 ID
+order_no 本站订单号（展示用）
+status 下单后的订单状态，通常为 paid（已扣款，等待交付）
+amount 本单钱包实扣金额 = 基准货款 + 开票费。不开票时等于货款，与旧版相同
+goods_amount 基准货款（进货价或专属价 × 数量）
+invoice_fee_amount 开票费，未开票时为 "0.00"
+invoice 仅在成功开票时返回，含类型、抬头和开票费
+duplicate 仅在重复提交同一 downstream_order_no 时出现，值为 true，表示返回的是已有订单（本次没有新建订单、
+没有再次扣款），见 6.3
+余额不足 / 扣款失败（注意：HTTP 状态码仍是 200，订单会被自动
+取消，不会扣款）：
+{
+"ok":false,
+"order_id":12346,
+"order_no":"DJ20261018120000123457",
+"status":"canceled",
+"error_code":"payment_failed",
+"error_message":"walletpaymentfailed:..."
+}
+其他失败示例（库存不足，HTTP409）：
+{
+"ok":false,
+"error_code":"insufficient_stock",
+"error_message":"productstockisinsufficient"
+}
+下单接口返回 paid 只表示已扣款，不代表已经交付。卡密
+和交付内容请用 4.6 查询订单获取，或通过 4.8 回调接收。
+4.6 查询订单 / 获取卡密
+GET/api/v1/upstream/orders/{order_id}
+路径参数 说明
+order_id 下单接口返回的 order_id（数字），不是 order_no
+只能查询本账号自己的订单，否则返回 404。
+响应示例（已交付）：
+{
+"ok":true,
+"order_id":12345,
+"order_no":"DJ20261018120000123456",
+"status":"completed",
+"amount":"128.00",
+"goods_amount":"88.00",
+"invoice_fee_amount":"40.00",
+"refunded_amount":"0.00",
+"currency":"CNY",
+"refund_records":[],
+"fulfillment":{
+"type":"auto",
+"status":"delivered",
+"payload":"CARD-XXXX-XXXX-0001\nCARD-XXXX-XXXX-0002",
+"delivery_data":{},
+"delivered_at":"2026-10-18T12:00:05+08:00"
+},
+"items":[
+{
+"product_id":1,
+"sku_id":101,
+"title":{"zh-CN":"示例商品 月卡"},
+"quantity":2,
+"original_unit_price":"88.00",
+"unit_price":"88.00",
+"original_total_price":"176.00",
+"total_price":"176.00",
+"fulfillment_type":"auto"
+}
+]
+}
+字段 说明
+status 订单状态（见下表）
+amount / goods_amount /
+invoice_fee_amount 与 4.5 相同：amount 为钱包实扣（货款 + 开票费），goods_amount 为基准货款
+invoice 若该单申请了开票则返回，结构与 4.5 相同
+refunded_amount 已退款金额
+refund_records 退款记录数组，每条包含 id、order_id、type、amount、currency、remark、created_at 等
+fulfillment 只有在已交付时才返回；未交付时没有这个字段
+fulfillment.type 系统内部交付方式标识，请勿据此判断是否已交付或是否需要等待人工，以 status 和
+payload 为准
+fulfillment.payload 交付内容（卡密 / 激活链接 / 账号信息等）。自动发卡且数量大于 1 时，多张卡密
+用换行符 \n 分隔，一行一张
+fulfillment.delivery_data 人工交付时附带的结构化信息（可能为空对象）
+fulfillment.delivered_at 交付时间
+字段 说明
+items 订单商品明细，unit_price 为实际结算单价（基准价，含专属价）
+订单状态 status：
+值 含义 建议处理
+pending_payment 待支付（API 订单一般不会停留在这个状态） 继续轮询
+paid 已扣款，等待交付 继续轮询
+fulfilling 交付中 继续轮询
+partially_delivered 部分交付 继续轮询，可先读取已有交付内容
+delivered 已交付 读取 fulfillment.payload
+completed 已完成（交付后一般直接是这个状态） 读取 fulfillment.payload
+canceled 已取消（例如扣款失败） 未扣款，结束
+partially_refunded 部分退款 查看 refunded_amount / refund_records
+refunded 已退款 退款退回钱包余额
+4.7 取消订单
+POST/api/v1/upstream/orders/{order_id}/cancel
+请求体：无。
+
+只有 pending_payment（待支付）状态的订单可以取消。API 订单下单
+时就已从余额扣款（状态为 paid），所以已扣款的订单不能通过
+API 取消，会返回 HTTP409 cancel_not_allowed。
+
+成功响应示例：
+{
+"ok":true,
+"order_id":12345,
+"order_no":"DJ20261018120000123456",
+"status":"canceled"
+}
+4.8 订单状态回调（可选）
+下单时传了 callback_url，订单状态变化时本站会向该地址发送 POST 请求。
+触发时机
+
+订单扣款成功 / 进入交付中（event=order.status_changed，status=paid 或
+fulfilling）
+
+
+订单交付完成（event=order.fulfilled，status=delivered 或 completed，并带
+fulfillment）。自动发货商品和人工交付商品交付完成后都会推送，
+fulfillment.payload 即交付内容（卡密 / 激活链接等）
+
+请求头（与你调用接口时格式相同，由本站用你的 api_secret 签名）：
+Content-Type:application/json
+Dujiao-Next-Api-Key:<你的 api_key>
+Dujiao-Next-Timestamp:<Unix 秒>
+Dujiao-Next-Signature:<签名>
+请求体示例：
+{
+"event":"order.fulfilled",
+"order_id":12345,
+"order_no":"DJ20261018120000123456",
+"downstream_order_no":"A20261018000001",
+"status":"completed",
+"fulfillment":{
+"type":"auto",
+"status":"delivered",
+"payload":"CARD-XXXX-XXXX-0001",
+"delivery_data":null,
+"delivered_at":"2026-10-18T12:00:05+08:00"
+},
+"timestamp":1760760005
+}
+（未交付时没有 fulfillment 字段。）
+验签方法：与 3.2 相同，但 PATH 固定使用 /api/v1/upstream/callback（与你实
+际的回调地址无关），METHOD 为 POST，body_md5 对收到的原始请求体计
+算：
+defverify_callback(raw_body:bytes,headers:dict)->bool:
+ts=int(headers["Dujiao-Next-Timestamp"])
+expected=sign(API_SECRET,"POST","/api/v1/upstream/callback",ts,raw_body)
+returnhmac.compare_digest(expected,headers["Dujiao-Next-Signature"])
+你的应答：处理成功后返回 HTTP200，响应体为 JSON {"ok":true}。其他
+任何响应（非 200、非 JSON、ok 不是 true、超时 15 秒）都算失败。
+重试：失败后约 30 秒、60 秒、120 秒、300 秒后重试，每个事件最
+多推送 5 次，之后不再推送。同一订单可能收到多次回调（不同状态，
+或重试），请按 order_id+ status 做幂等处理。回调请求不跟随重定向，请
+直接填写最终地址。
+交付完成的回调通常在交付后几秒到 1～2 分钟内送达。
+回调是通知手段，网络异常时可能延迟或失败；建议同时
+保留低频轮询（见 6.4），并以 4.6 查询订单的结果为准。
+4.9 补差升级：获取报价
+「GPT 补差升级」商品的价格因账号而异，商品列表里的标价（如 ¥1）
+只是占位价，不能直接下单。必须先用客户的 ChatGPT 会话获取报价，
+拿到报价码后再按 4.5 下单，扣款金额 = 报价中的 price（真实补差价）。
+POST/api/v1/upstream/upgrade/quote
+请求体：
+字段 类型 必
+填 说明
+session_json object 或
+string 是 必须是 JSON 对象（或内容为 JSON 对象的字符串）。客户在 https://chatgpt.com/api/auth/session 页
+面看到的完整 JSON（可直接传对象，也可传 JSON 字符串），最大 256KB
+{"session_json":{"user":{"id":"user-xxx"},"accessToken":"eyJ...","expires":"..."}}
+成功响应：
+{
+"ok":true,
+"source_label":"Plus",
+"product_id":67,
+"sku_id":101,
+"field":"upgrade_quote",
+"options":[
+{"target":"pro_5x", "target_label":"Pro5x", "price":"649.00", "quote_code":"UQA.xxxx",
+"expires_at":1762500000},
+{"target":"pro_20x","target_label":"Pro20x","price":"1299.00","quote_code":"UQA.yyyy",
+"expires_at":1762500000}
+]
+}
+
+options 为该账号当前可升级的目标；每个目标一个 quote_code，price 为
+下单时实际扣款金额（元）。
+
+
+expires_at（Unix 秒）后报价码失效，需重新报价。报价码只能由获
+取它的这个 API 账号使用，且只能使用一次；其他 API 账号或
+网页端使用均无效。
+
+
+报价不扣款、不占用，可以只报价不下单。
+
+
+本站不会在任何响应中返回客户会话；请你自己也不要在日志中
+保存它。
+
+失败响应（HTTP400，error_code 为业务原因）：
+error_code 含义
+session_invalid 会话无效或已过期，请客户重新获取
+not_eligible 该账号当前不满足补差升级条件
+over_limit 超出限制，稍后再试
+unavailable / busy 暂不可用 / 繁忙，稍后再试
+另有：404upgrade_disabled（未开放）、503upgrade_unavailable（升级服务暂不可用，
+稍后重试）。
+下单（即 4.5，sku_id 用报价返回的 sku_id，quantity 必须为 1，报价码放进
+manual_form_data 的 field 字段）：
+{
+"sku_id":101,
+"quantity":1,
+"downstream_order_no":"A20261107000001",
+"callback_url":"https://your-site.example/callback",
+"manual_form_data":{"upgrade_quote":"UQA.xxxx"}
+}
+成功时 amount 等于报价的 price，订单状态为 paid，之后自动进入升级流
+程；升级完成后订单变为已交付，交付内容可通过 4.6 查询或 4.8 回
+调获得。
+
+余额不足：返回 payment_failed，订单自动取消、不扣款，但该报价
+码已作废——充值后请重新报价，并使用新的 downstream_order_no。
+
+
+相同 downstream_order_no 重复提交：无论这次的 SKU、报价码等参数
+是否相同，都只返回原订单（duplicate:true），不会重复扣款、不会
+重复升级，也不会消耗这次带上的新报价码。请务必核对返回的
+order_id 是否就是你要的那一单；若原订单已取消（如余额不足），
+会返回 409duplicate_downstream_order_no，请重新报价并换新的
+downstream_order_no。
+
+
+报价码重复使用：409upgrade_quote_used；报价码无效 / 过期 / 不属于
+你：400upgrade_quote_invalid。两种情况都不会创建订单或扣款。
+
+4.10 补差升级：查询升级进度
+GET/api/v1/upstream/upgrade/orders/{order_id}/status
+order_id 为 4.5 下单返回的 order_id，只能查询自己的订单。
+{"ok":true,"order_id":12345,"order_no":"DJ20261107120000123456","status":"paid",
+"upgrade_state":"processing"}
+upgrade_state 含义
+waiting 已付款，排队中
+processing 升级中
+completed 升级完成（订单随后变为已交付）
+refund_pending 升级失败，等待退款
+review 需人工核实，请联系客服
+not_found 升级服务暂未收到该订单（刚付款时可能短暂出现）
+pending_payment / canceled 订单未支付 / 已取消
+错误：404order_not_found（不存在或不属于你）、400not_upgrade_order（不是补差
+升级订单）、503upgrade_unavailable。建议每 30～60 秒轮询一次，或直接依
+赖 4.8 回调。
+Python 完整示例（复用 3.5 的 call 函数）：
+importjson,time,uuid
+session=json.load(open("session.json")) # 客户提供的会话 JSON
+q=call("POST","/api/v1/upstream/upgrade/quote",payload={"session_json":session})
+ifnotq.get("ok"):
+raiseSystemExit(f"报价失败:{q.get('error_code')}")
+opt=next(oforoinq["options"]ifo["target"]=="pro_5x")
+print("补差价",opt["price"],"元")
+order=call("POST","/api/v1/upstream/orders",payload={
+"sku_id":q["sku_id"],"quantity":1,
+"downstream_order_no":"UP"+uuid.uuid4().hex[:20],
+"manual_form_data":{q["field"]:opt["quote_code"]},
+})
+ifnotorder.get("ok"):
+raiseSystemExit(f"下单失败:{order.get('error_code')}")
+whileTrue:
+st=call("GET",f"/api/v1/upstream/upgrade/orders/{order['order_id']}/status")
+print(st.get("upgrade_state"))
+ifst.get("upgrade_state")in("completed","refund_pending","review","canceled"):
+break
+time.sleep(60)
+curl 示例（报价，签名方式同 3.6）：
+PATH_="/api/v1/upstream/upgrade/quote"
+BODY=$(jq-c'{session_json:.}'session.json)
+TS=$(date+%s)
+BODY_MD5=$(printf'%s'"$BODY"|md5sum|awk'{print$1}')
+SIGN=$(printf'POST\n%s\n%s\n%s'"$PATH_""$TS""$BODY_MD5"\
+|openssldgst-sha256-hmac"$API_SECRET"-hex|awk'{print$NF}')
+curl-s-XPOST"$BASE_URL$PATH_"\
+-H"Content-Type:application/json"\
+-H"Dujiao-Next-Api-Key:$API_KEY"\
+-H"Dujiao-Next-Timestamp:$TS"\
+-H"Dujiao-Next-Signature:$SIGN"\
+--data-raw"$BODY"
+4.11 半价 Plus 资格预检
+POST/api/v1/upstream/half-plus/precheck
+当平台开启半价资格校验（当前已开启）时，购买「ChatGPTPlus 半价」
+类商品必须先调用本接口，再把返回的令牌带到 4.5 下单。平台关闭该
+校验时，不必调用本接口，下单行为与旧版相同。
+请求参数：
+字段 类型 必
+填 说明
+session_json object 是 用于资格核验的会话 JSON 对象。请只在服务端保存和提交，不要写入日志或回显给无关方
+成功响应（HTTP200，verdict=eligible）：
+{
+"ok":true,
+"verdict":"eligible",
+"half_elig_token":"....",
+"expires_at":1763000000
+}
+将 half_elig_token 放入下单请求的同名字段，或放在请求头 X-Half-Elig-Token
+（请求头优先）。令牌为短时有效，过期或被改动后需要重新预检。
+其他结果（均未下单、未扣款）：
+HTTP error_code 含义
+400 half_elig_session_invalid session_json 无法用于核验
+400 half_elig_ineligible 当前会话不具备半价资格
+400 half_elig_subscribed 该会话对应账号已订阅，不满足半价条件
+502 half_elig_unavailable 资格核验暂时不可用，请稍后重试
+400 half_elig_required 出现在 4.5 下单：校验已开启但未提供有效令牌
+5. 错误码
+失败响应的统一格式：
+{"ok":false,"error_code":"insufficient_stock","error_message":"productstockisinsufficient"}
+HTTP
+状态 error_code 含义 处理建议
+401 missing_auth_headers 缺少 3 个鉴权请求头中的任意一个 检查请求头名称
+401 invalid_timestamp 时间戳不是整数 用 Unix 秒级整数
+401 timestamp_expired 时间戳与服务器时间相差超过 60 秒 同步服务器时钟，每次请求重新
+生成时间戳
+401 invalid_signature 签名校验失败
+检查 PATH 是否带了查询参数、
+body 是否与签名时一致、Secret
+是否已重新生成
+403 invalid_api_key API Key 不存在、未通过审核或已停用 在「个人中心 → API 对接」检
+查状态
+403 user_disabled 账号已被禁用 ——
+400 bad_request
+参数错误（缺少 sku_id / quantity、JSON 格式错
+误、manual_form_data 不符合要求、订单 ID 非
+法等）
+按 error_message 修正
+400 invalid_callback_url 回调地址格式不合法、超过 500 字符或指向
+内网 / 本机 使用公网 http(s) 地址
+400 invalid_downstream_order_no downstream_order_no 超过 64 字符（未下单、未
+扣款） 缩短订单号后重试
+400 sku_unavailable SKU 不存在或已停用 重新拉取商品列表
+400 product_unavailable 商品已下架或不存在 重新拉取商品列表
+409 insufficient_stock 库存不足（售罄） 稍后再试或换其他商品
+402 insufficient_balance 钱包余额不足 充值后重试
+200 payment_failed 钱包扣款失败（最常见原因是余额不足），
+订单已自动取消、未扣款
+充值后换一个新的
+downstream_order_no 重新下单
+404 product_not_found 商品不存在（已删除） ——
+404 order_not_found 订单不存在或不属于你 检查 order_id
+HTTP
+状态 error_code 含义 处理建议
+409 cancel_not_allowed 当前状态不允许取消 已扣款订单不能取消
+409 duplicate_downstream_order_no
+该 downstream_order_no 已被一笔已取消的订单
+使用（例如之前扣款失败），本次未下单、
+未扣款；响应中带原订单的 order_id / status
+换一个新的 downstream_order_no 重
+新下单
+400 upgrade_quote_invalid 补差升级报价码无效、已过期或不是签发给
+你的（未下单、未扣款） 重新调用 4.9 报价
+409 upgrade_quote_used 补差升级报价码已使用过（未下单、未扣款） 重新调用 4.9 报价
+400 upgrade_quote_single_item 补差升级订单数量必须为 1 quantity 传 1
+400 invoice_disabled 平台暂未开放开票，但请求里带了 invoice（未
+下单、未扣款） 去掉 invoice 或待开放后再传
+400 invoice_invalid
+开票字段不合法（类型、抬头、税号、邮箱
+或专票四项等） 按 error_message 修正
+400 half_elig_required 半价 Plus 资格校验已开启，但未提供有效预
+检令牌（未下单、未扣款）
+先调 4.11，再把令牌带到下单请
+求
+400
+half_elig_session_invalid /
+half_elig_ineligible /
+half_elig_subscribed
+半价预检未通过（见 4.11） 更换符合条件的会话后重试
+502 half_elig_unavailable 半价资格核验暂时不可用 稍后重试 4.11
+400 not_upgrade_order 查询升级进度的订单不是补差升级订单 检查 order_id
+404 upgrade_disabled 补差升级暂未开放 ——
+503 upgrade_unavailable 升级服务暂时不可用（报价 / 进度查询） 稍后重试
+500 internal_error 服务器内部错误；超出商品限购数量、商品
+暂未设置进货价等情况目前也会返回此码
+检查购买数量，稍后重试；下单
+接口遇到此错误先查订单再决定
+是否重下
+429 （格式不同，见下） 请求过于频繁 等待后重试
+频率限制：按「来源 IP+APIKey」计数，每 60 秒最多 60 次请求（所
+有接口合计），超出后封禁约 30 秒。被限流时返回 HTTP429，响应
+体格式与上表不同：
+{"status_code":429,"msg":"请求过于频繁，请在 30 秒后重试","data":null}
+（data 中可能带 request_id。）请以 HTTP 状态码 429 判断限流。
+6. 注意事项
+6.1 扣款按基准价
+
+API 下单的货款单价 = 商品列表中该 SKU 的 price_amount：默认
+是代理进货价；若你的账号对该商品设有专属价，列表里已经是
+专属价，下单也按这个数扣货款。
+
+
+你向终端客户如何定价由你自己决定，付给本站的只是上述基准
+货款。
+
+
+不叠加零售价、数量阶梯价（批发价）、促销活动价、会员价，
+也不能使用优惠券。
+
+
+若请求里带了 invoice，开票费按该基准货款计算，不按你的零售价，
+也不再叠加平台侧代理开票加价。钱包实扣以响应里的 amount 为
+准（= goods_amount+ invoice_fee_amount）。不开票时 amount 等于货款，与
+旧版兼容。
+
+
+基准价可能调整，建议下单前拉取最新价格。
+
+6.2 余额与余额不足
+
+订单只从钱包余额扣款，不会跳转第三方支付。请先在本站充值，
+再调用下单接口。
+
+
+下单前可以先调用 POST/api/v1/upstream/ping 查看 balance。
+
+
+余额不足时，下单接口一般返回 HTTP 200 + ok:false + error_code:
+payment_failed，订单会被自动取消、不会扣款。不要只看 HTTP 状
+态码判断成功，一定要检查 ok 字段。
+
+
+订单退款（如有）会退回钱包余额。
+
+6.3 幂等与重复下单
+
+请每次下单都传唯一的 downstream_order_no（最长 64 字符，首尾空格
+会被去掉）。同一 APIKey 下，一个 downstream_order_no 只会对应一
+笔订单（数据库唯一约束保证，并发重复提交也只会扣款一次）。
+
+
+再次提交相同的 downstream_order_no 时，接口不会新建订单、不会再
+次扣款，而是返回已有订单的 order_id/ status/ amount，并带 "duplicate":true。
+
+
+因此遇到网络超时、无法确定是否下单成功时，用同一个
+downstream_order_no 重试是安全的。
+
+
+注意以下几点：
+
+1.
+不传 downstream_order_no 时没有任何去重，每次调用都会新建
+订单并扣款。
+2.
+3.
+如果之前那笔订单已被取消（例如余额不足导致
+payment_failed），再用相同的 downstream_order_no 提交会返回 HTTP
+409 duplicate_downstream_order_no（不会下单、不会扣款），响应里
+带原订单的 order_id/ status。充值后请换一个新的订单号重新
+下单。
+4.
+5.
+downstream_order_no 超过 64 字符会直接返回 HTTP400
+invalid_downstream_order_no，不会下单。
+6.
+7.
+并发重复提交时，极少数情况下你的账号下会多出几笔「已
+取消」的未支付订单（未扣款），可以忽略。
+8.
+6.4 自动发货商品取货
+
+除 6.5 所列商品外，所有商品均为自动发货：下单扣款后由系统
+自动交付，通常几秒内完成，交付完成后推送 order.fulfilled 回调（如
+传了 callback_url）。
+
+
+用 GET/api/v1/upstream/orders/{order_id} 查询，status 为 completed/ delivered 且返
+回 fulfillment 时，fulfillment.payload 就是交付内容（卡密 / 激活链接等），
+多张卡密时一行一张。
+
+
+商品数据里的 fulfillment_type 是系统内部标识，自动发货商品也可能
+显示为 manual，请以订单 status 和 fulfillment.payload 为准，不要依据该
+字段决定是否等待人工。
+
+
+建议：优先使用回调；同时保留低频轮询兜底（例如下单后前 2 分
+钟每 10～15 秒查一次，之后每 1～5 分钟查一次，直到状态变
+为 delivered/ completed/ canceled/ refunded）。
+
+6.5 人工交付商品如何取货
+
+部分商品由工作人员交付，下单扣款后订单状态一般为 paid，处
+理完成后才会写入 fulfillment。时效、所需资料和交付格式一律以该
+商品详情（content）和订单查询结果为准，不要只根据商品名或
+fulfillment_type 判断。
+
+
+当前在售的人工交付类别包括（清单可能会随上下架变化，下单
+前请以商品列表 / 详情为准；已下架的旧商品不再售卖）：自定
+义域名开通费、Gemini 激活链接与月卡、GeminiUltra 家庭组、
+Muse 成品账号、Claude 官方充值与成品号、ChatGPTProiOS 月
+卡、静态住宅 IP、ChatGPT 会员补差升级等。旧文档中的「Gemini
+Ultra 家庭组」已下架，请不要再按「全站只有这一件人工商品」
+来对接。
+
+
+如果商品的 manual_form_schema.fields 不为空，下单时必须在
+manual_form_data 中按字段 key 提交所需信息（例如收货邮箱 / 账号；
+补差升级为 4.9 返回的报价码，字段名见报价里的 field）。每个
+字段的 type、required 等定义在 schema 里；必填项缺失或格式不对
+会返回 bad_request。
+
+
+交付后，GET/api/v1/upstream/orders/{order_id} 返回的 fulfillment.payload 就是交付
+内容（如激活链接、账号信息、操作说明），fulfillment.delivery_data 可
+能附带结构化信息。Claude 成品号等请按该商品详情中的格式解
+析，不要假设全站统一模板。
+
+
+人工交付完成后同样会推送 order.fulfilled 回调（如传了 callback_url）。
+轮询兜底建议每 5～10 分钟查一次即可；轮询请控制在频率限制
+（每分钟 60 次，所有接口合计）以内。
+
+
+ChatGPT 会员补差升级请走 4.9/4.10，不要把占位价或普通下单
+当成升级接口。
+
+6.6 库存
+
+以 stock_status 判断是现货还是售罄；out_of_stock 表示售罄，不要下单。
+
+
+库存实时变化，列表显示现货也可能在你下单时已售罄（返回
+insufficient_stock），请做好失败处理。
+
+6.7 其他
+
+商品列表每页最多 50 条，请按 total 分页拉完；同步时建议使用
+updated_after 增量拉取，并定期带 include_inactive=true 同步下架状态。
+
+
+所有 POST 接口的请求体请用 UTF-8 编码的紧凑 JSON，签名
+和发送使用同一串字节。
+
+
+请妥善保管 api_secret，只在服务端使用；如有泄露请立即在「个人
+中心 →API 对接」重新生成。
+

@@ -1,4 +1,24 @@
 #{include file="./Header.html"}
+#{if !empty($config.notice)}
+<style>
+  .shop-notice-dialog { width: min(520px, calc(100% - 32px)); max-height: min(80vh, 700px); padding: 0; border: 1px solid var(--glass-border, #e4e7ef); border-radius: 22px; background: var(--glass-bg-strong, #fff); color: var(--uc-ink, #202938); box-shadow: 0 24px 80px rgba(15, 23, 42, .3); }
+  .shop-notice-dialog::backdrop { background: rgba(15, 23, 42, .58); backdrop-filter: blur(4px); }
+  .shop-notice-dialog__inner { padding: 26px; }
+  .shop-notice-dialog__head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-size: 21px; font-weight: 750; }
+  .shop-notice-dialog__head .material-icons-outlined { color: var(--md-primary, #6b5cff); font-size: 26px; }
+  .shop-notice-dialog__body { max-height: min(50vh, 420px); overflow: auto; overflow-wrap: anywhere; line-height: 1.8; }
+  .shop-notice-dialog__body img { max-width: 100%; height: auto; }
+  .shop-notice-dialog__close { width: 100%; margin-top: 22px; padding: 12px; border: 0; border-radius: 12px; background: var(--md-primary, #6b5cff); color: #fff; font-weight: 700; cursor: pointer; }
+  @media (max-width: 480px) { .shop-notice-dialog__inner { padding: 21px; } }
+</style>
+<dialog class="shop-notice-dialog" aria-labelledby="shop-notice-title">
+  <div class="shop-notice-dialog__inner">
+    <div class="shop-notice-dialog__head" id="shop-notice-title"><span class="material-icons-outlined" aria-hidden="true">campaign</span>#{t("公告")}</div>
+    <div class="shop-notice-dialog__body">#{lang($config.notice)}</div>
+    <button class="shop-notice-dialog__close" type="button">#{t("我知道了")}</button>
+  </div>
+</dialog>
+#{/if}
 <main class="container py-4">
   <!-- 公告面板 -->
   <div class="panel">
@@ -31,5 +51,6 @@
     </div>
   </div>
 </main>
-#{ready("/assets/user/controller/index/index.js")}
+#{ready("/assets/user/controller/index/index.js?agent-prices=2&stock-status=20261116-2")}
+#{ready("/assets/user/controller/index/notice-dialog.js?v=20261116")}
 #{include file="./Footer.html"}

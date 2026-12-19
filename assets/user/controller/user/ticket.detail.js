@@ -2,7 +2,7 @@
     const $page = $('.uc-ticket-detail-page');
     if (!$page.length) return;
 
-    const TYPE = {0: {label: '售前咨询', className: 'is-presale'}, 1: {label: '售后支持', className: 'is-aftersale'}};
+    const TYPE = {0: {label: '售前咨询', className: 'is-presale'}, 1: {label: '售后支持', className: 'is-aftersale'}, 2: {label: '商品发布审核', className: 'is-presale'}};
     const PRIORITY = {0: {label: '低优先级', className: 'is-low'}, 1: {label: '中优先级', className: 'is-medium'}, 2: {label: '高优先级', className: 'is-high'}};
     const STATUS = {
         0: {label: '待客服回复', className: 'is-waiting', icon: 'schedule', hint: i18n('客服查看后会在这里回复')},

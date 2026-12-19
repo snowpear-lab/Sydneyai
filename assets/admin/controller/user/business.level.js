@@ -62,11 +62,11 @@
                             required: true
                         },
                         {
-                            title: "供货权限",
+                            title: "发布自有商品",
                             name: "supplier",
                             type: "switch",
                             text: "开启",
-                            tips: "开启后，该等级的商户拥有供货权限。"
+                            tips: "独立于分站权限。开启后，该等级的商户可发布自己的商品并管理分类、卡密、优惠券和订单；关闭后不可使用这些供货管理功能，但仍可按分站权限转售主站商品。已有商品不会自动下架。"
                         },
                         {
                             title: "分站权限",
@@ -138,7 +138,7 @@
             field: 'cost', title: '供货商手续费'
         }
         , {
-            field: 'supplier', title: '供货权限', type: "switch" , text :"ON|OFF"
+            field: 'supplier', title: '发布自有商品', type: "switch" , text :"ON|OFF"
         }
         , {
             field: 'substation', title: '分站权限', type: "switch" , text :"ON|OFF"

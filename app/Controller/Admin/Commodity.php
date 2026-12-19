@@ -42,6 +42,7 @@ class Commodity extends Manage
             'all' => number_format($all),
             'child' => number_format($child),
             'child_shelves' => number_format($childShelves),
+            'agent_levels' => \App\Model\BusinessLevel::query()->orderBy('price')->orderBy('id')->limit(3)->get(['id', 'name'])->toArray(),
         ];
 
         return $this->render("商品管理", "Trade/Commodity.html", $data);

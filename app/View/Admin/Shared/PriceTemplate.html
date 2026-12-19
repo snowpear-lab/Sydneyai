@@ -20,8 +20,8 @@
             <div class="alert alert-primary d-flex align-items-center mb-5">
                 <i class="fa-duotone fa-regular fa-circle-info fs-2 me-3"></i>
                 <div>
-                    <b>#{t("加价模板")}</b>
-                    #{t("：先定好一套定价规则（在成本价或当前售价基础上，按百分比或固定金额加价，并可为每个会员等级单独设定），再一键套用到一批商品。对接商品上游调价后，用它批量重算最省事。")}
+                    <b>#{t("优惠模板")}</b>
+                    #{t("：在成本价或当前售价基础上，按百分比或固定金额减价，也可为每个会员等级单独设定，再应用到商品。旧加价规则会保留原有计算，修改前请先调整为优惠值。")}
                 </div>
             </div>
 
@@ -48,5 +48,5 @@
     <!--end::Post-->
 </div>
 <!--end::Content-->
-#{ready("/assets/admin/controller/shared/priceTemplate.js?rev=1159-bound-scope-2")}
+#{ready("/assets/admin/controller/shared/priceTemplate.js?rev=20261115-discount-scope")}
 #{include file="../Footer.html"}

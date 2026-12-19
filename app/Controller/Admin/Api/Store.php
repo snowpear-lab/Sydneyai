@@ -134,12 +134,18 @@ class Store extends Manage
      * @return string
      * @throws JSONException
      */
-    private function sharedAppId(mixed $value): string
+    private function sharedAppId(mixed $value, int $type = 0): string
     {
         if (!is_scalar($value)) {
             throw new JSONException('商户 ID 格式不正确');
         }
         $appId = trim((string)$value);
+        if (in_array($type, [\App\Service\Bind\Shared::TYPE_DUJIAO_NEXT, \App\Service\Bind\Shared::TYPE_CCAI], true)) {
+            if (preg_match('/^[!-~]{1,128}$/D', $appId) !== 1) {
+                throw new JSONException('Dujiao API Key 必须是 1–128 位可打印字符');
+            }
+            return $appId;
+        }
         if (!preg_match('/^[A-Za-z0-9._:@-]{1,32}$/D', $appId)) {
             throw new JSONException('商户 ID 必须是 1–32 位字母、数字或 . _ : @ -');
         }
@@ -151,13 +157,20 @@ class Store extends Manage
      * @return string
      * @throws JSONException
      */
-    private function sharedAppKey(mixed $value): string
+    private function sharedAppKey(mixed $value, int $type = 0): string
     {
         if (!is_scalar($value)) {
             throw new JSONException('商户密钥格式不正确');
         }
         $appKey = (string)$value;
-        if (preg_match('/^[^\s\x00-\x1F\x7F]{1,64}$/uD', $appKey) !== 1) {
+        $maxLength = in_array($type, [\App\Service\Bind\Shared::TYPE_DUJIAO_NEXT, \App\Service\Bind\Shared::TYPE_CCAI, \App\Service\Bind\Shared::TYPE_MAPLE_PASS], true) ? 256 : 64;
+        if ($type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS && preg_match('/^mp_live_[!-~]{1,248}$/D', $appKey) !== 1) {
+            throw new JSONException('MaplePass API Key 必须是 mp_live_ 开头的有效密钥');
+        }
+        if (preg_match('/^[^\s\x00-\x1F\x7F]{1,' . $maxLength . '}$/uD', $appKey) !== 1) {
+            if ($type === \App\Service\Bind\Shared::TYPE_DUJIAO_NEXT) {
+                throw new JSONException('Dujiao API Secret 必须是 1–256 位且不能包含空白字符');
+            }
             throw new JSONException('商户密钥必须是 1–64 位且不能包含空白或控制字符');
         }
         return $appKey;
@@ -170,16 +183,30 @@ class Store extends Manage
      * @return array{name: string, balance: float}
      * @throws JSONException
      */
-    private function sharedConnectResult(mixed $connect): array
+    private function sharedConnectResult(mixed $connect, int $type = 0): array
     {
         if (!is_array($connect) || !is_scalar($connect['shopName'] ?? null) || !is_numeric($connect['balance'] ?? null)) {
             throw new JSONException('远端店铺返回的数据格式不正确');
         }
 
         $name = trim(strip_tags((string)$connect['shopName']));
+        $name = trim((string)preg_replace('/[\x00-\x1F\x7F]/u', '', $name));
+        if ($name === '') {
+            $name = match ($type) {
+                \App\Service\Bind\Shared::TYPE_DUJIAO_NEXT => 'Dujiao Next',
+                \App\Service\Bind\Shared::TYPE_CCAI => 'CCAI 权益站',
+                \App\Service\Bind\Shared::TYPE_MAPLE_PASS => 'MaplePass',
+                default => '',
+            };
+        }
+        if (function_exists('mb_substr')) {
+            $name = mb_substr($name, 0, 128, 'UTF-8');
+        } else {
+            $name = substr($name, 0, 128);
+        }
         $nameLength = function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name);
         $balance = (float)$connect['balance'];
-        if ($name === '' || $nameLength > 128 || preg_match('/[\x00-\x1F\x7F]/u', $name)) {
+        if ($name === '' || $nameLength < 1 || preg_match('//u', $name) !== 1) {
             throw new JSONException('远端店铺名称格式不正确');
         }
         if (!is_finite($balance) || $balance < 0 || $balance > 999999999999.99) {
@@ -590,6 +617,7 @@ class Store extends Manage
                 'name' => $name,
                 'placeholder' => $htmlText($entry['placeholder'] ?? '', 128, '提示'),
                 'type' => $type,
+                'required' => in_array($entry['required'] ?? false, [true, 1, '1'], true),
                 'regex' => $regex,
                 'error' => $htmlText($entry['error'] ?? '', 128, '错误提示'),
                 'dict' => implode(',', $dict),
@@ -806,11 +834,13 @@ class Store extends Manage
             'only_user' => $this->remoteInteger($item, 'only_user', 0, 1),
             'purchase_count' => $this->remoteInteger($item, 'purchase_count', 0, 4294967295),
             'minimum' => $this->remoteInteger($item, 'minimum', 0, 4294967295),
+            'maximum' => $this->remoteInteger($item, 'maximum', 0, 4294967295),
             'stock' => $this->remoteInteger($item, 'stock', 0, 2147483647),
             'widget' => $widget,
             'config' => $config,
             'price' => $this->remoteAmount($item, 'price'),
             'user_price' => $this->remoteAmount($item, 'user_price'),
+            'is_active' => ($item['is_active'] ?? true) === true,
         ];
     }
 
@@ -889,6 +919,8 @@ class Store extends Manage
      */
     public function save(): array
     {
+        \App\Util\Schema::ensureSharedAppIdLength();
+        \App\Util\Schema::ensureSharedAppKeyLength();
         \App\Util\Schema::ensureSharedCurrency();
         \App\Util\Schema::ensureSharedFactoryBase();
         $raw = $_POST;
@@ -906,14 +938,25 @@ class Store extends Manage
         }
 
         $typeValue = $raw['type'] ?? $existing?->type;
-        if (!is_scalar($typeValue) || !preg_match('/^[012]$/D', trim((string)$typeValue))) {
+        if (!is_scalar($typeValue) || !preg_match('/^[01234567]$/D', trim((string)$typeValue))) {
             throw new JSONException('共享协议不正确');
         }
         $type = (int)$typeValue;
-        $domain = $this->sharedDomain($raw['domain'] ?? $existing?->domain);
-        $appId = $this->sharedAppId($raw['app_id'] ?? $existing?->app_id);
+        $domain = match ($type) {
+            \App\Service\Bind\Shared::TYPE_HERO_SMS => 'https://hero-sms.com',
+            \App\Service\Bind\Shared::TYPE_PANDA => 'https://xmkami.com',
+            \App\Service\Bind\Shared::TYPE_MAPLE_PASS => \App\Service\MaplePass::DOMAIN,
+            default => $this->sharedDomain($raw['domain'] ?? $existing?->domain),
+        };
+        $appId = match ($type) {
+            \App\Service\Bind\Shared::TYPE_HERO_SMS => 'hero',
+            \App\Service\Bind\Shared::TYPE_MAPLE_PASS => 'maple',
+            default => $this->sharedAppId($raw['app_id'] ?? $existing?->app_id, $type),
+        };
 
-        $currency = $this->sharedCurrency($raw['currency'] ?? $existing?->currency);
+        $currency = $type === \App\Service\Bind\Shared::TYPE_MAPLE_PASS
+            ? 'USDT'
+            : $this->sharedCurrency($raw['currency'] ?? $existing?->currency);
         $currencyRate = $this->sharedCurrencyRate($raw['currency_rate'] ?? $existing?->currency_rate);
         //新接入的店铺默认按账号拿货价；老店铺保持原来的选择，没传就不改
         $factoryBase = $this->binaryFlag($raw['factory_base'] ?? ($existing ? (int)($existing->factory_base ?? 0) : 1), '成本价基准');
@@ -930,11 +973,14 @@ class Store extends Manage
         if (!is_scalar($newAppKey)) {
             throw new JSONException('商户密钥格式不正确');
         }
-        // An empty secret on edit is an explicit keep-existing operation. The
-        // current secret is only read on the server and is never sent to JS.
+        // 旧密钥只能继续用于原店铺，不能随协议或商户变更转发给其他上游。
+        if ((string)$newAppKey === '' && $existing
+            && ((int)$existing->type !== $type || (string)$existing->domain !== $domain || (string)$existing->app_id !== $appId)) {
+            throw new JSONException('更换共享协议、店铺地址或商户 ID 时，请重新填写密钥');
+        }
         $appKey = (string)$newAppKey === '' && $existing
             ? (string)$existing->app_key
-            : $this->sharedAppKey($newAppKey);
+            : $this->sharedAppKey($newAppKey, $type);
 
         $duplicate = Shared::query()->where('domain', $domain);
         if ($id > 0) {
@@ -949,10 +995,12 @@ class Store extends Manage
         // the submitted credential into JSON or DEBUG output.
         try {
             $connect = $this->shared->connect($domain, $appId, $appKey, $type);
+        } catch (\App\Util\SharedTradeFailure $exception) {
+            throw new JSONException('连接失败：' . trim(strip_tags($exception->getMessage())));
         } catch (\Throwable) {
             throw new JSONException('连接失败，请检查店铺地址、共享协议和商户凭据');
         }
-        $identity = $this->sharedConnectResult($connect);
+        $identity = $this->sharedConnectResult($connect, $type);
 
         $store = $existing ?? new Shared();
         //换了地址或协议就等于换了一家上游，之前探明的协议代次立刻作废，
@@ -1004,10 +1052,12 @@ class Store extends Manage
         }
         try {
             $connect = $this->shared->connect($shared->domain, $shared->app_id, $shared->app_key, $shared->type);
+        } catch (\App\Util\SharedTradeFailure $exception) {
+            throw new JSONException('连接失败：' . trim(strip_tags($exception->getMessage())));
         } catch (\Throwable) {
             throw new JSONException('连接失败，请检查店铺地址、共享协议和商户凭据');
         }
-        $identity = $this->sharedConnectResult($connect);
+        $identity = $this->sharedConnectResult($connect, (int)$shared->type);
         $shared->name = $identity['name'];
         $shared->balance = $identity['balance'];
         if (!$shared->save()) {
@@ -1078,6 +1128,51 @@ class Store extends Manage
             '$1=[已隐藏]'
         ], $message);
         return $message === '' ? '入库失败，未返回具体原因' : mb_substr($message, 0, 200, 'UTF-8');
+    }
+
+    private function assignImportedCategory(\App\Model\Commodity $commodity, int $mode, int $categoryId, ?string $remoteName, string $date, bool &$created): bool
+    {
+        if ((int)$commodity->owner !== 0) {
+            throw new JSONException('该商品属于商家，不能修改其分类');
+        }
+        $category = $this->importCategory($mode, $categoryId, $remoteName, $date, $created);
+        if ((int)$commodity->category_id === (int)$category->id) {
+            return false;
+        }
+        $commodity->category_id = (int)$category->id;
+        if (!$commodity->save()) {
+            throw new JSONException('商品分类更新失败');
+        }
+        return true;
+    }
+
+    private function importedItemResult(\App\Model\Commodity $commodity, bool $existing = false, bool $categoryCreated = false, bool $categoryChanged = false): array
+    {
+        $category = \App\Model\Category::query()->find($commodity->category_id);
+        $warnings = [];
+        if ((int)$commodity->status !== 1) $warnings[] = '商品未上架';
+        if ((int)$commodity->hide === 1) $warnings[] = '商品已隐藏';
+        if (!$category) {
+            $warnings[] = '商品分类不存在';
+        } else {
+            if ((int)$category->status !== 1) $warnings[] = '分类未启用';
+            if ((int)$category->hide === 1) $warnings[] = '分类已隐藏';
+        }
+        $categoryName = $category ? strip_tags((string)$category->name) : '已删除分类';
+        $message = $existing ? ($categoryChanged ? '商品已入库，已移至本次指定分类' : '商品已在指定分类，未重复创建') : '入库成功';
+        $message .= "（商品 #{$commodity->id}，" . ($categoryCreated ? '已创建分类：' : '实际分类：') . $categoryName . '）';
+        $message .= '；' . ($warnings === [] ? '已上架' : implode('，', $warnings));
+        return [
+            'success' => true,
+            'existing' => $existing,
+            'category_changed' => $categoryChanged,
+            'commodity_id' => (int)$commodity->id,
+            'category_id' => (int)$commodity->category_id,
+            'category_name' => $categoryName,
+            'status' => (int)$commodity->status,
+            'visibility_warnings' => $warnings,
+            'message' => $message,
+        ];
     }
 
     /**
@@ -1163,13 +1258,34 @@ class Store extends Manage
 
         foreach ($itemCodes as $itemCode) {
             try {
-                if ($resumeImport && \App\Model\Commodity::query()
-                    ->where('shared_id', $storeId)
-                    ->where('shared_code', $itemCode)
-                    ->exists()) {
-                    $success++;
-                    $results[] = ['success' => true, 'message' => '商品此前已完成入库'];
-                    continue;
+                if ($resumeImport) {
+                    $existing = \App\Model\Commodity::query()
+                        ->where('shared_id', $storeId)
+                        ->where('shared_code', $itemCode)
+                        ->first();
+                    if ($existing) {
+                        $categoryCreated = false;
+                        $categoryChanged = false;
+                        DB::transaction(function () use (&$existing, $storeId, $categoryMode, $categoryId, $remoteCategoryName, $date, &$categoryCreated, &$categoryChanged): void {
+                            if (!Shared::query()->whereKey($storeId)->lockForUpdate()->first(['id'])) {
+                                throw new JSONException('共享店铺已失效');
+                            }
+                            $existing = \App\Model\Commodity::query()->whereKey($existing->id)->lockForUpdate()->first();
+                            if (!$existing) {
+                                throw new JSONException('商品已变更，请重新入库');
+                            }
+                            $categoryChanged = $this->assignImportedCategory($existing, $categoryMode, $categoryId, $remoteCategoryName, $date, $categoryCreated);
+                        });
+                        if ($categoryChanged) {
+                            $ebIds = [(int)$existing->id];
+                            $ebAction = 'update';
+                            $ebBefore = null;
+                            hook(\App\Consts\Hook::COMMODITY_CHANGE_AFTER, $ebIds, $ebAction, $ebBefore);
+                        }
+                        $success++;
+                        $results[] = $this->importedItemResult($existing, true, $categoryCreated, $categoryChanged);
+                        continue;
+                    }
                 }
 
                 $remote = $this->shared->item($shared, $itemCode);
@@ -1182,7 +1298,7 @@ class Store extends Manage
                 $commodity->description = $item['description'];
                 $commodity->cover = $item['cover'];
 
-                $commodity->status = $shelves;
+                $commodity->status = $shelves && (($item['is_active'] ?? true) === true);
                 $commodity->owner = 0;
                 $commodity->create_time = $date;
                 $commodity->api_status = 0;
@@ -1225,12 +1341,11 @@ class Store extends Manage
                 $commodity->purchase_count = $item['purchase_count'];
                 $commodity->widget = $item['widget'];
                 $commodity->minimum = $item['minimum'];
+                $commodity->maximum = $item['maximum'];
                 $commodity->stock = $item['stock'];
 
                 $_config = Ini::toArray((string)$item['config']);
-                //没配置参数的商品成本只能落在 factory_price 这一列（种类/SKU 商品的成本在 config 的 category_cost / sku_cost，
-                //首次同步时写入）。按拿货价加价时它也是基准，所以在算价之前取。
-                $cost = empty($_config['category']) ? $this->shared->remoteCost($shared, $commodity, $remote) : null;
+                $cost = $this->shared->remoteCost($shared, $commodity, $remote);
 
                 //该按拿货价加价却查不到：这个商品接入失败并说明原因，不拿上游售价顶替
                 $factory = null;
@@ -1266,6 +1381,11 @@ class Store extends Manage
                 if (!empty($_config['category_cost'])) {
                     unset($config['config']['category_cost']);
                 }
+                $categoryCosts = $this->shared->remoteCategoryCosts($shared, $remote);
+                if ($categoryCosts !== []) {
+                    $config['config']['category_cost'] = $categoryCosts;
+                }
+                unset($config['config']['category_agent']);
 
                 $commodity->config = Ini::toConfig($config['config']);
                 $commodity->price = $config['price'];
@@ -1277,7 +1397,9 @@ class Store extends Manage
                 }
 
                 $alreadyImported = false;
+                $existingCommodity = null;
                 $categoryCreated = false;
+                $categoryChanged = false;
                 DB::transaction(function () use (
                     $categoryMode,
                     $categoryId,
@@ -1286,7 +1408,9 @@ class Store extends Manage
                     $commodity,
                     $resumeImport,
                     &$alreadyImported,
-                    &$categoryCreated
+                    &$existingCommodity,
+                    &$categoryCreated,
+                    &$categoryChanged
                 ): void {
                     $source = Shared::query()
                         ->whereKey($commodity->shared_id)
@@ -1295,13 +1419,16 @@ class Store extends Manage
                     if (!$source) {
                         throw new JSONException('共享店铺已失效');
                     }
-                    if (\App\Model\Commodity::query()
+                    $existing = \App\Model\Commodity::query()
                         ->where('shared_id', $commodity->shared_id)
                         ->where('shared_code', $commodity->shared_code)
                         ->lockForUpdate()
-                        ->exists()) {
+                        ->first();
+                    if ($existing) {
                         if ($resumeImport) {
                             $alreadyImported = true;
+                            $existingCommodity = $existing;
+                            $categoryChanged = $this->assignImportedCategory($existing, $categoryMode, $categoryId, $remoteCategoryName, $date, $categoryCreated);
                             return;
                         }
                         throw new JSONException('该远端商品已经接入');
@@ -1318,21 +1445,14 @@ class Store extends Manage
                         throw new JSONException('商品保存失败');
                     }
                 });
-                if ((int)$commodity->id > 0) {
-                    $ebIds = [(int)$commodity->id];
-                    $ebAction = 'create';
+                if ((int)$commodity->id > 0 || $categoryChanged) {
+                    $ebIds = [(int)($existingCommodity ?? $commodity)->id];
+                    $ebAction = $alreadyImported ? 'update' : 'create';
                     $ebBefore = null;
                     hook(\App\Consts\Hook::COMMODITY_CHANGE_AFTER, $ebIds, $ebAction, $ebBefore);
                 }
                 $success++;
-                $results[] = [
-                    'success' => true,
-                    'message' => match (true) {
-                        $alreadyImported => '商品此前已完成入库',
-                        $categoryCreated => "入库成功（已创建分类：{$remoteCategoryName}）",
-                        default => '入库成功'
-                    }
-                ];
+                $results[] = $this->importedItemResult($existingCommodity ?? $commodity, $alreadyImported, $categoryCreated, $categoryChanged);
             } catch (\Throwable $exception) {
                 $error++;
                 $results[] = [
@@ -1355,6 +1475,56 @@ class Store extends Manage
      * @param int $id
      * @return array
      */
+    public function syncCommodityImage(): array
+    {
+        $id = $this->sharedId($_POST['id'] ?? null);
+        $commodity = \App\Model\Commodity::query()->find($id);
+        if (!$commodity || (int)$commodity->shared_id <= 0 || trim((string)$commodity->shared_code) === '') {
+            throw new JSONException('该商品没有有效的上游商品');
+        }
+
+        $shared = Shared::query()->find((int)$commodity->shared_id);
+        if (!$shared) {
+            throw new JSONException('未找到该商品的上游店铺');
+        }
+
+        $remote = $this->shared->item($shared, (string)$commodity->shared_code);
+        $source = trim($this->remoteText($remote, 'cover', 2048));
+        $path = parse_url($source, PHP_URL_PATH);
+        if ($source === '' || !is_string($path) || rtrim(strtolower($path), '/') === '/favicon.ico') {
+            throw new JSONException('上游没有提供商品图片，原图片未修改');
+        }
+
+        $url = $this->remoteAssetUrl($shared, $source);
+        $downloaded = $this->image->downloadRemoteImage($url);
+        $cover = (string)($downloaded[0] ?? '');
+        if (!preg_match('#^/assets/cache/(?:general|user|\d+)/image/[A-Za-z0-9._/-]+$#i', $cover)) {
+            throw new JSONException('远端商品封面本地化结果不正确');
+        }
+
+        $updated = \App\Model\Commodity::query()
+            ->whereKey($commodity->id)
+            ->where('shared_id', $commodity->shared_id)
+            ->where('shared_code', $commodity->shared_code)
+            ->update(['cover' => $cover]);
+        if (!$updated && !\App\Model\Commodity::query()
+            ->whereKey($commodity->id)
+            ->where('shared_id', $commodity->shared_id)
+            ->where('shared_code', $commodity->shared_code)
+            ->where('cover', $cover)
+            ->exists()) {
+            throw new JSONException('商品或上游关联已发生变化，请刷新后重试');
+        }
+
+        $ebIds = [(int)$commodity->id];
+        $ebAction = 'sync';
+        $ebBefore = null;
+        hook(\App\Consts\Hook::COMMODITY_CHANGE_AFTER, $ebIds, $ebAction, $ebBefore);
+        ManageLog::log($this->getManage(), '[商品管理]同步上游商品图片，商品 ID：' . $commodity->id);
+
+        return $this->json(200, '上游图片同步成功');
+    }
+
     public function syncRemote(int $id): array
     {
         if ($id < 1 || !Shared::query()->whereKey($id)->exists()) {

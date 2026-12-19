@@ -553,6 +553,14 @@
                             entranceInput.removeAttribute('aria-disabled');
                         }
                     }
+                    if (res.data?.logo) {
+                        const logoMeta = document.querySelector('meta[name="site-logo"]');
+                        if (logoMeta) logoMeta.content = res.data.logo;
+                        document.querySelectorAll('link[rel~="icon"], #kt_header a[href="/admin/dashboard/index"] img')
+                            .forEach(element => element.setAttribute(element.tagName === 'LINK' ? 'href' : 'src', res.data.logo));
+                        const logoInput = document.querySelector('#data-form input[name="logo"]');
+                        if (logoInput && logoInput.value === payload.logo) logoInput.value = '/favicon.ico';
+                    }
                     layer.msg(res.msg);
                     emitFormState('admin:mobile:form-saved', revision);
                 },

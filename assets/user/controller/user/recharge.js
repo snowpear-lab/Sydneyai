@@ -5,6 +5,7 @@
     let paymentLoaded = false;
     // 单笔限额（#1129）：只登记有限额的通道，id => 限额
     const _limits = {};
+    const _fees = {};
 
     const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -20,6 +21,19 @@
 
     const money = v => format.currencySymbol() + formatAmount(v);
     const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => vars.hasOwnProperty(k) ? vars[k] : m);
+
+    function feeValue(fee) {
+        if (!fee || fee.cost <= 0) {
+            return money(0);
+        }
+        return fee.percent
+            ? `${Number((fee.cost * 100).toFixed(6))}%`
+            : money(Math.trunc(fee.cost * 100 + 1e-7) / 100);
+    }
+
+    function feeHint(fee) {
+        return fill(i18n('手续费 {amount}'), {amount: feeValue(fee)});
+    }
 
     // min/max 为 0 或缺省（旧版服务端）即不限，两头都不限的返回 null
     function payLimit(item) {
@@ -69,14 +83,16 @@
 
     // 状态样式与 item.js、acg.js 共用同一个 id，只认 acg-pay-* 自有类，套在哪个主题的按钮上都不改原有外观
     function payLimitStyle() {
-        if (document.getElementById('acg-pay-limit-style')) {
+        if (document.getElementById('acg-recharge-pay-fee-style')) {
             return;
         }
         const style = document.createElement('style');
-        style.id = 'acg-pay-limit-style';
+        style.id = 'acg-recharge-pay-fee-style';
         style.textContent = '.acg-pay-label{display:inline-block;min-width:0;max-width:100%;vertical-align:middle;text-align:start}' +
             '.acg-pay-name{display:block;overflow:hidden;text-overflow:ellipsis}' +
             '.acg-pay-limit{display:block;margin-top:2px;font-size:11px;font-size:max(11px,.78em);font-weight:500;line-height:1.3;letter-spacing:0;white-space:normal;opacity:.66;font-variant-numeric:tabular-nums}' +
+            '.acg-pay-limit:empty{display:none}' +
+            '.acg-pay-fee{display:block;margin-top:2px;font-size:11px;font-size:max(11px,.78em);font-weight:500;line-height:1.3;letter-spacing:0;white-space:normal;opacity:.78;font-variant-numeric:tabular-nums}' +
             '.acg-pay-limited>img,.acg-pay-limited .acg-pay-name,.acg-pay-limit{transition:opacity .2s ease,filter .2s ease,color .2s ease}' +
             '.acg-pay-limited{vertical-align:middle}' +
             ':has(>.acg-pay-limited)>*{vertical-align:middle}' +
@@ -98,6 +114,7 @@
                 .attr('aria-disabled', breach ? 'true' : null)
                 .attr('title', breach ? payReason(limit, breach) : null)
                 .find('.acg-pay-limit').text(limit ? payHint(limit, breach) : '');
+            $(this).find('.acg-pay-fee').text(feeHint(_fees[$(this).attr('data-id')]));
             clearIndicator(this);
         });
     }
@@ -169,6 +186,7 @@
         $('.uc-topup-gift').text(`+${format.currencySymbol()}${formatAmount(gift)}`);
         $('.uc-topup-energy').text(formatAmount(total));
         $('.uc-topup-total').text(formatAmount(total));
+        $('.uc-topup-fee').text(_PayId === undefined ? i18n('待选择支付方式') : feeValue(_fees[String(_PayId)]));
 
         const valid = error === '';
         const $status = $('.uc-topup-summary__status');
@@ -189,10 +207,13 @@
                 res?.data?.forEach(item => {
                     const limit = payLimit(item), name = esc(i18n(item.name));
                     limit && (_limits[String(item.id)] = limit);
-                    // recharge.js 同时服务 Cartoon 与 MountFuji：注入标记结构必须保持不变；有限额的通道才把名称和限额说明包一层。
-                    $('.pay-list').append(`<a class="button-click btn-pay${limit ? ' acg-pay-limited' : ''}" data-id="${esc(item.id)}" role="button" tabindex="0" aria-pressed="false" style="line-height: 22px;color: #db66ac;"> <img src="${esc(item.icon)}" class="pay-icon"> ${limit ? `<span class="acg-pay-label"><span class="acg-pay-name">${name}</span><small class="acg-pay-limit"></small></span>` : name}</a>`);
+                    _fees[String(item.id)] = {
+                        cost: Number.isFinite(+item.cost) ? Math.max(0, +item.cost) : 0,
+                        percent: item.cost_type == 1
+                    };
+                    $('.pay-list').append(`<a class="button-click btn-pay acg-pay-limited" data-id="${esc(item.id)}" role="button" tabindex="0" aria-pressed="false" style="line-height: 22px;color: #db66ac;"> <img src="${esc(item.icon)}" class="pay-icon"> <span class="acg-pay-label"><span class="acg-pay-name">${name}</span><small class="acg-pay-limit"></small><small class="acg-pay-fee"></small></span></a>`);
                 });
-                Object.keys(_limits).length > 0 && payLimitStyle();
+                payLimitStyle();
 
                 $('.btn-pay').on('keydown', payKey).click(function () {
                     const breach = breachOf($(this).attr('data-id'));

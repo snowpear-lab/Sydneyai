@@ -163,4 +163,56 @@ class Config extends Manage
             ],
         ]);
     }
+
+    public function promotion(): string
+    {
+        return $this->render("推广返佣", "Config/Promotion.html");
+    }
+
+    public function salesTicker(): string
+    {
+        $orders = \App\Model\Order::query()
+            ->with(['commodity' => fn($query) => $query->select(['id', 'name'])])
+            ->whereHas('commodity', fn($query) => $query->where('status', 1)->where('hide', 0))
+            ->where('status', 1)->unrefunded()
+            ->where('pay_time', '>=', date('Y-m-d H:i:s', time() - 86400))
+            ->where(fn($query) => $query->whereNull('substation_user_id')->orWhere('substation_user_id', 0))
+            ->orderBy('pay_time', 'desc')->orderBy('id', 'desc')->limit(100)
+            ->get(['id', 'commodity_id', 'trade_no', 'amount', 'pay_time']);
+        $recentOrders = [];
+        foreach ($orders as $order) {
+            if (!$order->commodity) {
+                continue;
+            }
+            $tradeNo = (string)$order->trade_no;
+            $recentOrders[] = [
+                'id' => $order->id,
+                'name' => strip_tags((string)$order->commodity->name),
+                'trade_no' => substr($tradeNo, 0, 4) . '****' . substr($tradeNo, -4),
+                'amount' => number_format((float)$order->amount, 2, '.', ''),
+                'pay_time' => $order->pay_time,
+            ];
+        }
+        return $this->render('成交卡片', 'Config/SalesTicker.html', [
+            'sales_settings_json' => json_encode(\App\Util\SalesTicker::settings(), JSON_UNESCAPED_UNICODE),
+            'sales_orders' => $recentOrders,
+        ]);
+    }
+
+    public function agentBenefits(): string
+    {
+        return $this->render("代理权益", "Config/AgentBenefits.html", [
+            'agent_groups' => \App\Util\AgentBenefits::groups(),
+            'agent_fields' => \App\Util\AgentBenefits::fields(),
+            'agent_values' => \App\Util\AgentBenefits::values(),
+            'agent_levels' => \App\Model\BusinessLevel::query()->orderBy('price')->get()->toArray(),
+            'agent_benefit_items' => [
+                ['price', 'sell'],
+                ['commission', 'hub'],
+                ['domain', 'language'],
+                ['supplier', 'inventory_2'],
+                ['fee', 'receipt_long'],
+            ],
+        ]);
+    }
 }

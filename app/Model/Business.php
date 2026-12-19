@@ -20,6 +20,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $create_time
  * @property int $master_display
  * @property int $premium 全店默认加价百分比（0=不加价）
+ * @property int $premium_type 全店默认加价方式：0=固定金额，1=百分比
+ * @property string $premium_fixed 全店默认固定金额加价
  * @property int $premium_rounding 全店默认加价取整，见 UserCommodity::ROUNDING_*
  */
 class Business extends Model
@@ -37,7 +39,7 @@ class Business extends Model
     /**
      * @var array
      */
-    protected $casts = ['id' => 'integer', 'user_id' => 'integer', 'master_display' => 'integer', 'premium' => 'integer', 'premium_rounding' => 'integer'];
+    protected $casts = ['id' => 'integer', 'user_id' => 'integer', 'master_display' => 'integer', 'premium' => 'integer', 'premium_type' => 'integer', 'premium_fixed' => 'float', 'premium_rounding' => 'integer'];
 
     /**
      * @return Business|mixed

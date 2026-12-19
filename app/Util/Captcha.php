@@ -46,10 +46,12 @@ class Captcha
      */
     public static function generate(string $sessionName): void
     {
-        $code = '';
-        for ($i = 0; $i < self::LEN; $i++) {
-            $code .= random_int(0, 9);
-        }
+        do {
+            $code = '';
+            for ($i = 0; $i < self::LEN; $i++) {
+                $code .= random_int(0, 9);
+            }
+        } while ($code === '0000');
         Session::set(self::key($sessionName), $code);
 
         //验证码是一次性凭据，任何一层缓存住都会让用户看到过期的图

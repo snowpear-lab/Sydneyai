@@ -2,6 +2,16 @@
     let table, _LogPid, mobileRefreshTimer;
     let connectGeneration = 0;
     const namespace = '.mdSharedStoreController';
+    const storeProtocolDict = [
+        {id: 0, name: format.badge(i18n("异次元(V3.1.2 重构后全新版)"), "a-badge-success")},
+        {id: 2, name: format.badge(i18n("异次元(V3.1.1 之前旧版)"), "a-badge-primary")},
+        {id: 1, name: format.badge(i18n("萌次元(V4.0)"), "a-badge-primary")},
+        {id: 3, name: format.badge(i18n("Dujiao Next API(v1.0)"), "a-badge-info")},
+        {id: 4, name: format.badge(i18n("HeroSMS（可导入，暂不可销售）"), "a-badge-info")},
+        {id: 5, name: format.badge(i18n("熊猫卡网（支持自动发货）"), "a-badge-info")},
+        {id: 6, name: format.badge(i18n("CCAI API(v1.1)"), "a-badge-info")},
+        {id: 7, name: format.badge(i18n("MaplePass Wholesale API"), "a-badge-info")}
+    ];
     const mobileAdminEnabled = () => Boolean(window.AdminMobile && window.AdminMobile.isEnabled && window.AdminMobile.isEnabled());
     const importStartIcon = '<svg class="md-message-send-icon md-import-start-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 8.5 12 4l8 4.5v9L12 22l-8-4.5Z"/><path d="m4 8.5 8 4.5 8-4.5M12 13v9M12 2v7m-3-3 3 3 3-3"/></svg>';
     const bindLayerFocus = ($layer, bringToFront = false) => {
@@ -1231,7 +1241,7 @@
         }
     };
     //对方货币可选项：CNY 之外的组合若无法按站点汇率自动换算，保存时后端会要求填结算汇率
-    const CURRENCY_OPTIONS = ['CNY', 'USD', 'EUR', 'JPY', 'GBP', 'HKD', 'TWD', 'KRW', 'SGD', 'MYR', 'THB', 'VND', 'IDR', 'PHP', 'RUB', 'AUD', 'CAD', 'BRL', 'INR', 'TRY']
+    const CURRENCY_OPTIONS = ['CNY', 'USD', 'USDT', 'EUR', 'JPY', 'GBP', 'HKD', 'TWD', 'KRW', 'SGD', 'MYR', 'THB', 'VND', 'IDR', 'PHP', 'RUB', 'AUD', 'CAD', 'BRL', 'INR', 'TRY']
         .map(code => ({id: code, name: code === 'CNY' ? `CNY（${i18n('人民币，默认')}）` : code}));
     const renderStoreName = (name, domain) => {
         const safeName = escapeHtml(name || '-');
@@ -1273,6 +1283,58 @@
     const modal = (title, assign = {}) => {
         const editing = Number(assign && assign.id) > 0;
         let submitting = false;
+        let heroPrevious = null;
+        let maplePrevious = null;
+        const updateHeroFields = (unique, value) => {
+            const $form = $('.' + unique);
+            const isHero = String(value) === '4';
+            const isPanda = String(value) === '5';
+            const isMaple = String(value) === '7';
+            const $domain = $form.find('input[name="domain"]');
+            const $appId = $form.find('input[name="app_id"]');
+            const $keyLabel = $form.find('.block-app_key > label');
+            const $key = $form.find('input[name="app_key"]');
+            const $currency = $form.find('select[name="currency"]');
+            const $rate = $form.find('input[name="currency_rate"]');
+            if (isMaple && !maplePrevious) {
+                maplePrevious = {currency: $currency.val(), rate: $rate.val(), placeholder: $key.attr('placeholder'), rateHint: $rate.attr('placeholder')};
+                $currency.val('USDT');
+                $rate.attr('placeholder', i18n('1 USDT 可兑换多少本站货币'));
+                if (!editing || Number(assign.type) !== 7) $rate.val('');
+                if (!editing) $key.attr('placeholder', 'mp_live_...');
+            } else if (!isMaple && maplePrevious) {
+                $currency.val(maplePrevious.currency);
+                $rate.val(maplePrevious.rate).attr('placeholder', maplePrevious.rateHint);
+                $key.attr('placeholder', maplePrevious.placeholder);
+                maplePrevious = null;
+            }
+            if ((isHero || isPanda || isMaple) && !heroPrevious) {
+                heroPrevious = {domain: $domain.val(), appId: $appId.val(), keyLabel: $keyLabel.html()};
+            } else if (!isHero && !isPanda && !isMaple && heroPrevious) {
+                $domain.val(heroPrevious.domain);
+                $appId.val(heroPrevious.appId);
+                $keyLabel.html(heroPrevious.keyLabel);
+                heroPrevious = null;
+            }
+            if (isHero) {
+                $domain.val('https://hero-sms.com');
+                $appId.val('hero');
+            } else if (isPanda) {
+                $domain.val('https://xmkami.com');
+                if (['hero', 'maple'].includes($appId.val())) $appId.val(heroPrevious?.appId || '');
+            } else if (isMaple) {
+                $domain.val('https://maple1189ai.com');
+                $appId.val('maple');
+            }
+            $form.find('.block-currency').toggle(!isMaple);
+            $form.find('.block-domain').toggle(!isHero && !isPanda && !isMaple);
+            $form.find('.block-app_id').toggle(!isHero && !isMaple);
+            $form.find('.block-app_key').show();
+            $form.find('.block-factory_base').toggle(!isHero && !isMaple);
+            if (isHero) $keyLabel.text('HeroSMS API Key');
+            else if (isMaple) $keyLabel.text('API Key');
+            else if (heroPrevious) $keyLabel.html(heroPrevious.keyLabel);
+        };
         // Only non-sensitive, editable values are allowed into Form.assign.
         // app_key is intentionally absent even if a stale caller still has it.
         const safeAssign = editing ? {
@@ -1317,34 +1379,38 @@
                             name: "type",
                             type: "select",
                             placeholder: "请选择协议",
-                            dict: "_shared_type",
+                            dict: storeProtocolDict,
                             default: 0,
-                            required: true
+                            required: true,
+                            change: (form, value) => {
+                                $('.' + form.getUnique()).find('input[name="app_key"]').val('');
+                                updateHeroFields(form.getUnique(), value);
+                            }
                         },
                         {
                             title: "店铺地址",
                             name: "domain",
                             type: "input",
-                            placeholder: "需要带http://或者https://(推荐,如果支持)",
+                            placeholder: "熊猫卡网填写 https://xmkami.com；HeroSMS 填写 https://hero-sms.com",
                             required: true
                         },
                         {
-                            title: "商户ID", name: "app_id", type: "input", placeholder: "请输入商户ID",
+                            title: "商户ID / API Key", name: "app_id", type: "input", placeholder: "HeroSMS 填写 hero；Dujiao 填写 api_key",
                             required: true,
                             regex: {
-                                value: '^[A-Za-z0-9._:@-]{1,32}$',
-                                message: i18n('商户ID必须是 1–32 位字母、数字或 . _ : @ -')
+                                value: '^[!-~]{1,128}$',
+                                message: i18n('API Key 必须是 1–128 位可打印字符')
                             }
                         },
                         {
                             title: "商户密钥",
                             name: "app_key",
                             type: "password",
-                            placeholder: editing ? i18n("不修改请留空") : i18n("请输入商户密钥"),
+                            placeholder: editing ? i18n("不修改请留空") : i18n("HeroSMS 填写 API Key；Dujiao 填写 api_secret"),
                             required: !editing,
                             regex: {
-                                value: '^[^\\s\\x00-\\x1F\\x7F]{1,64}$',
-                                message: i18n('商户密钥必须是 1–64 位且不能包含空白字符')
+                                value: '^[^\\s\\x00-\\x1F\\x7F]{1,256}$',
+                                message: i18n('API Secret 必须是 1–256 位且不能包含空白字符')
                             }
                         },
                         {
@@ -1371,7 +1437,7 @@
                             name: "factory_base",
                             type: "switch",
                             default: 1,
-                            tips: "加价模板选「成本价」时：开启按上游给本账号的拿货价加价，查不到拿货价就保持原价并记录错误；关闭按上游商品价加价。上游商品价已经是账号成本时请关闭。切换后，商品下次同步时按新口径改价。"
+                            tips: "优惠模板选「成本价」时：开启按上游给本账号的拿货价计算，查不到拿货价就保持原价并记录错误；关闭按上游商品价计算。上游商品价已经是账号成本时请关闭。切换后，商品下次同步时按新口径改价。"
                         },
                     ]
                 },
@@ -1393,7 +1459,7 @@
                     autocomplete: 'off',
                     autocapitalize: 'none',
                     spellcheck: 'false',
-                    maxlength: '32'
+                    maxlength: '128'
                 });
                 $form.find('input[name="app_key"]')
                     .attr({
@@ -1401,9 +1467,10 @@
                         autocomplete: 'new-password',
                         autocapitalize: 'none',
                         spellcheck: 'false',
-                        maxlength: '64'
+                        maxlength: '256'
                     })
                     .val('');
+                updateHeroFields(unique, editing ? safeAssign.type : 0);
             }
         });
     }
@@ -1435,7 +1502,7 @@
                 return '<span class="connect-' + item.id + '"><span class="badge badge-light-primary">' + i18n('连接中..') + '</span></span>'
             }
         }, {
-            field: 'type', title: '协议', dict: "_shared_type"
+            field: 'type', title: '协议', dict: storeProtocolDict
         },
         {
             field: 'operation', class: "nowrap", title: '操作', type: 'button', buttons: [
@@ -1708,6 +1775,7 @@
                                                 type: "treeSelect",
                                                 placeholder: "请选择商品分类",
                                                 dict: `category->owner=0,id,name,pid&tree=true`,
+                                                tips: "已入库商品会移到本次指定分类，不重复创建，也不覆盖已有价格和配置；日志显示商品编号及实际分类。",
                                                 required: true,
                                                 parent: false
                                             },
@@ -1745,7 +1813,7 @@
                                                 title: "立即上架",
                                                 name: "shelves",
                                                 type: "switch",
-                                                tips: "开启后，入库完毕后会立即上架"
+                                                tips: "开启后，新入库商品立即上架；关闭时仅入库。商品所属分类隐藏或停用时，前台仍不会显示。"
                                             },
                                             {
                                                 title: "加价模式",
@@ -1754,7 +1822,7 @@
                                                 dict: [
                                                     {id: 0, name: "普通金额加价"},
                                                     {id: 1, name: "百分比加价(99%的人选择)"},
-                                                    {id: 2, name: "套用加价模板"}
+                                                    {id: 2, name: "套用优惠模板"}
                                                 ],
                                                 default: 1,
                                                 required: true,
@@ -1764,15 +1832,16 @@
                                                 title: "加价数额",
                                                 name: "premium",
                                                 type: "input",
-                                                placeholder: "加价金额/百分比(小数代替)，留空为不加价"
+                                                placeholder: "固定金额或比例（20% 填 0.2）",
+                                                tips: "百分比加价按小数输入：0.2 表示 20%，20 表示 2000%。留空为不加价。"
                                             },
                                             {
-                                                title: "加价模板",
+                                                title: "优惠模板",
                                                 name: "premium_template",
                                                 type: "select",
                                                 dict: "price_template,id,name",
-                                                placeholder: "请选择加价模板",
-                                                tips: "在【店铺共享 - 加价模板】里维护。模板可以一次配好游客价、会员价、每个会员等级的价格，还能对价格取整。模板选「成本价」且这家店铺开了「成本价基准用账号拿货价」时，按上游给你的拿货价加价，其余情况按上游商品价加价。后续远端价变动时也会按同一个模板重算"
+                                                placeholder: "请选择优惠模板",
+                                                tips: "在【店铺共享 - 优惠模板】里维护。模板可设置游客价、会员价和会员等级价格。选择成本价基准并开启账号拿货价时按拿货价计算，否则按上游商品价计算；远端价变动时重新计算。"
                                             },
                                             {
                                                 title: false,
@@ -1859,7 +1928,7 @@
     table.setSearch([
         {title: '店铺名称', name: 'search-name', type: 'input'},
         {title: '店铺地址', name: 'search-domain', type: 'input'},
-        {title: '协议', name: 'equal-type', type: 'select', dict: '_shared_type'}
+        {title: '协议', name: 'equal-type', type: 'select', dict: storeProtocolDict}
     ]);
 
     table.onComplete((a, b, c) => {

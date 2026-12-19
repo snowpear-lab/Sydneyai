@@ -39,6 +39,7 @@ class Business extends User
         \App\Util\FundGuard::assert($this->getUser());
 
         $userId = (int)$this->getUser()->id;
+        \App\Util\Schema::ensureOrderRefund();
         DB::transaction(function () use ($levelId, $userId) {
             $observedUser = \App\Model\User::query()
                 ->select(['id', 'business_level'])
@@ -65,6 +66,21 @@ class Business extends User
             $level = $lockedLevels->get($levelId);
             if (!$level) {
                 throw new JSONException("该等级不存在");
+            }
+
+            $lowestLevelId = (int)BusinessLevel::query()->orderBy('price')->orderBy('id')->value('id');
+            if ($levelId === $lowestLevelId) {
+                $hasPurchase = \App\Model\Order::query()
+                    ->where('owner', $userId)
+                    ->where('status', 1)
+                    ->where('refund_status', \App\Model\Order::REFUND_NONE)
+                    ->where(function ($query) {
+                        $query->whereNull('substation_user_id')->orWhere('substation_user_id', 0);
+                    })
+                    ->exists();
+                if (!$hasPurchase) {
+                    throw new JSONException("请先登录并在主站购买任意商品，完成支付后即可开通最低级商户");
+                }
             }
 
             $user = \App\Model\User::query()->lockForUpdate()->find($userId);
@@ -131,10 +147,19 @@ class Business extends User
         $configDomain = (array)explode(",", Config::get("domain"));
 
         if (!$business->subdomain && $_POST['subdomain']) {
-            if (!in_array($_POST['suffix'], $configDomain)) {
+            $suffix = strtolower(trim((string)($_POST['suffix'] ?? '')));
+            $label = strtolower(trim(trim((string)$_POST['subdomain']), '.'));
+            if ($suffix === '' || !Validation::domain($suffix) || !in_array($suffix, $configDomain, true)) {
                 throw new JSONException("不支持该域名后缀");
             }
-            $business->subdomain = trim(trim((string)$_POST['subdomain']), ".") . "." . $_POST['suffix'];
+            if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/D', $label)) {
+                throw new JSONException("二级域名只能包含字母、数字和中间的连字符，最长 63 位");
+            }
+            $subdomain = $label . '.' . $suffix;
+            if (\App\Model\Business::query()->where('subdomain', $subdomain)->where('id', '!=', $business->id)->exists()) {
+                throw new JSONException("该二级域名已被绑定");
+            }
+            $business->subdomain = $subdomain;
 
             if ($business->subdomain == $cname) {
                 throw new JSONException("禁止使用CNAME域名");
@@ -142,7 +167,7 @@ class Business extends User
         }
 
         if (!$business->topdomain && $_POST['topdomain']) {
-            $_POST['topdomain'] = trim($_POST['topdomain']);
+            $_POST['topdomain'] = strtolower(trim($_POST['topdomain']));
 
             if ($level->top_domain != 1) {
                 throw new JSONException("您当前不支持绑定顶级域名");
@@ -163,6 +188,11 @@ class Business extends User
             if (in_array($_POST['topdomain'], $configDomain)) {
                 throw new JSONException("禁止使用主站域名");
             }
+
+            if (\App\Util\Throttle::tooMany('business-domain:' . $this->getUser()->id, 15, 600)) {
+                throw new JSONException("检测过于频繁，请稍后再试");
+            }
+            \App\Util\BusinessDomain::verify($_POST['topdomain'], (int)$this->getUser()->id);
 
             $business->topdomain = $_POST['topdomain'];
         }

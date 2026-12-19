@@ -42,6 +42,10 @@ class Order extends User
     public function trade(Request $request): array
     {
         $map = $request->post(flags: Filter::NORMAL);
+        $password = (string)($map['password'] ?? '');
+        if (mb_strlen($password) < 6 || mb_strlen($password) > 32) {
+            throw new JSONException("查询密码须为6至32个字符");
+        }
 
         //资金操作二次验证：仅余额支付(#system)且登录会员适用；开启开关的会员下单扣余额前需过 TOTP（步进窗口内免重复）。
         //必须放在验证码校验之前：42002 会让前端弹码后重放原请求，若此处先 Captcha::destroy，一次性验证码在重放时已失效。

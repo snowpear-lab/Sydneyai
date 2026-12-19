@@ -22,6 +22,22 @@ class Ticket extends Manage
         return $this->json(data: $this->ticket->adminData($filter));
     }
 
+    #[Interceptor(\App\Interceptor\Super::class, Interceptor::TYPE_API)]
+    public function review(): array
+    {
+        $decision = (string)$this->request->post('decision', Filter::NORMAL);
+        if (!in_array($decision, ['approve', 'reject'], true)) {
+            throw new \Kernel\Exception\JSONException('请选择通过或驳回');
+        }
+        \App\Service\CommodityReview::decide(
+            $this->getManage(),
+            (int)$this->request->post('id', Filter::INTEGER),
+            $decision === 'approve',
+            (string)$this->request->post('reason', Filter::NORMAL)
+        );
+        return $this->json(200, $decision === 'approve' ? '审核通过，商品已上架' : '审核已驳回');
+    }
+
     public function detail(): array
     {
         $id = (int)$this->request->post('id', Filter::INTEGER);

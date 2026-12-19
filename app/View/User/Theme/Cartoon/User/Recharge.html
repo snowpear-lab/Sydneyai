@@ -113,6 +113,7 @@
                         <div><span>#{t("活动赠送")}</span><strong class="uc-topup-gift">+#{$config.currency_symbol}0</strong></div>
                         <div><span>#{t("获得元气")}</span><strong><span class="uc-topup-energy">#{$presets[0]}</span> #{t("元气")}</strong></div>
                         <div><span>#{t("支付方式")}</span><strong class="uc-topup-method-name">#{t("待选择")}</strong></div>
+                        <div><span>#{t("支付手续费")}</span><strong class="uc-topup-fee">#{t("待选择支付方式")}</strong></div>
                     </div>
                     <div class="uc-topup-summary__status is-waiting">
                         <span class="material-icons-outlined">touch_app</span>
@@ -120,7 +121,7 @@
                     </div>
                     <div class="uc-topup-summary__note">
                         <span class="material-icons-outlined">info</span>
-                        <div><strong>#{t("温馨提示")}</strong><span>#{t("支付渠道可能收取服务费，最终支付金额以收银台展示为准。")}</span></div>
+                        <div><strong>#{t("温馨提示")}</strong><span>#{t("支付手续费在充值金额之外收取，最终支付金额以收银台展示为准。")}</span></div>
                     </div>
                     <div class="uc-topup-summary__safe">
                         <span class="material-icons-outlined">shield</span>
@@ -159,5 +160,5 @@
     </div>
 </div>
 
-#{ready("/assets/user/controller/user/recharge.js")}
+#{ready("/assets/user/controller/user/recharge.js?pay-fee=1")}
 #{include file="../Common/Footer.html"}

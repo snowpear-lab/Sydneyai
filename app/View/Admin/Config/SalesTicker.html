@@ -1,0 +1,71 @@
+#{include file="../Header.html"}
+#{include file="./ControlStyles.html"}
+<style>
+    .sales-settings { max-width:1100px; }
+    .sales-controls { display:flex; gap:20px; flex-wrap:wrap; align-items:end; }
+    .sales-controls label { min-width:150px; }
+    .sales-card-row { display:grid; grid-template-columns:70px minmax(160px,2fr) minmax(140px,1.3fr) minmax(100px,.7fr) auto; gap:10px; align-items:end; padding:14px; margin-bottom:10px; background:#f7f8fc; border-radius:12px; }
+    .sales-card-row label { min-width:0; }
+    .sales-card-row .form-label { font-size:12px; }
+    .sales-orders { max-height:420px; overflow:auto; }
+    @media(max-width:767px) { .sales-card-row { grid-template-columns:1fr 1fr; } .sales-card-row .sales-name { grid-column:1 / -1; } }
+</style>
+<div class="content d-flex flex-column flex-column-fluid" id="kt_content">
+    #{include file="../Toolbar.html"}
+    <div class="post d-flex flex-column-fluid" id="kt_post">
+        <div id="kt_content_container" class="container-fluid sales-settings">
+            <input type="hidden" id="sales-settings-json" value="#{$sales_settings_json}">
+            <div class="card mb-5">
+                <div class="card-header"><h3 class="card-title">成交卡片轮播</h3></div>
+                <div class="card-body">
+                    <p class="text-muted">用户停留在购物页面时，左下角轮播已选卡片。卡片间隔从上一张消失后开始计算；新成交订单会优先显示，不受轮播间隔限制。</p>
+                    <div class="sales-controls">
+                        <label class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" id="sales-enabled"><span class="form-check-label">开启轮播</span></label>
+                        <label><span class="form-label">每张停留（秒）</span><input class="form-control" type="number" id="sales-duration" min="1" max="60"></label>
+                        <label><span class="form-label">卡片间隔（秒）</span><input class="form-control" type="number" id="sales-interval" min="1" max="3600"></label>
+                        <button type="button" class="btn btn-primary sales-save">保存全部设置</button>
+                    </div>
+                </div>
+            </div>
+            <div class="card mb-5">
+                <div class="card-header"><h3 class="card-title">真实订单卡片</h3></div>
+                <div class="card-body">
+                    <label class="form-label" for="sales-order-mode">轮播范围</label>
+                    <select class="form-select mb-3" id="sales-order-mode">
+                        <option value="all">自动轮播最近订单</option>
+                        <option value="selected">只轮播下方勾选的订单</option>
+                        <option value="none">不轮播真实订单</option>
+                    </select>
+                    <p class="text-muted">仅展示主站最近 24 小时已付款、未退款的订单，订单号对访客部分隐藏。超过 24 小时或退款后自动移出。</p>
+                    <div class="sales-orders">
+                        <table class="table align-middle">
+                            <thead><tr><th>选择</th><th>商品</th><th>订单号</th><th>金额</th><th>支付时间</th></tr></thead>
+                            <tbody>
+                                #{foreach $sales_orders as $order}
+                                <tr><td><input class="form-check-input sales-order" type="checkbox" value="#{$order.id}" aria-label="选择订单 #{$order.trade_no}"></td><td>#{$order.name}</td><td>#{$order.trade_no}</td><td>#{$order.amount}</td><td>#{$order.pay_time}</td></tr>
+                                #{foreachelse}
+                                <tr><td colspan="5" class="text-muted">最近 24 小时暂无符合条件的订单。</td></tr>
+                                #{/foreach}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="card mb-5">
+                <div class="card-header"><h3 class="card-title">模拟卡片</h3></div>
+                <div class="card-body">
+                    <p class="text-muted">随机生成时仅选取当前有库存的主站商品，也可自行编辑。勾选的卡片才会参与轮播。</p>
+                    <div class="d-flex gap-2 flex-wrap mb-4">
+                        <button type="button" class="btn btn-light-primary" id="sales-generate">随机生成 5 张</button>
+                        <button type="button" class="btn btn-light" id="sales-add">添加空白卡片</button>
+                    </div>
+                    <div id="sales-cards"></div>
+                    <div class="text-muted" id="sales-empty">暂无模拟卡片。</div>
+                </div>
+            </div>
+            <button type="button" class="btn btn-primary sales-save mb-5">保存全部设置</button>
+        </div>
+    </div>
+</div>
+#{ready("/assets/admin/controller/config/salesTicker.js?v=20261116-3")}
+#{include file="../Footer.html"}

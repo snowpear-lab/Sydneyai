@@ -23,6 +23,39 @@ final class Schema
     /** @var array<string, true> 本次请求内已确认过的，避免重复 is_file */
     private static array $checked = [];
 
+    public static function ensureHeroSmsAttemptTable(): void
+    {
+        $connection = Manager::connection();
+        if ($connection->transactionLevel() !== 0) {
+            throw new \Kernel\Exception\JSONException('号码订单表不能在交易中初始化');
+        }
+        $schema = Manager::schema();
+        if (!$schema->hasTable('hero_sms_attempt')) {
+            try {
+                $schema->create('hero_sms_attempt', static function (Blueprint $table): void {
+                    $table->engine = 'InnoDB';
+                    $table->charset = 'utf8mb4';
+                    $table->bigIncrements('id');
+                    $table->unsignedInteger('order_id');
+                    $table->string('service', 32);
+                    $table->unsignedInteger('country');
+                    $table->decimal('max_price', 15, 6);
+                    $table->string('state', 16);
+                    $table->string('activation_id', 32)->nullable();
+                    $table->string('phone', 24)->nullable();
+                    $table->dateTime('created_at');
+                    $table->dateTime('updated_at');
+                    $table->unique('order_id', 'hero_sms_attempt_order');
+                    $table->unique('activation_id', 'hero_sms_attempt_activation');
+                });
+            } catch (\Throwable $exception) {
+                if (!$schema->hasTable('hero_sms_attempt')) {
+                    throw new \Kernel\Exception\JSONException('号码订单表初始化失败');
+                }
+            }
+        }
+    }
+
     /**
      * @param string $table 不带前缀的表名
      * @param string $column 列名
@@ -392,6 +425,15 @@ final class Schema
 
     public static function ensureCommodityControl(): void
     {
+        self::ensureColumn('commodity', 'promotion_commission', static function (Blueprint $table): void {
+            $table->decimal('promotion_commission', 12, 2)->nullable()->default(null);
+        });
+        self::ensureColumn('commodity', 'promotion_profit_percent', static function (Blueprint $table): void {
+            $table->decimal('promotion_profit_percent', 5, 2)->nullable()->default(null);
+        });
+        self::ensureColumn('commodity', 'merchant_prices', static function (Blueprint $table): void {
+            $table->text('merchant_prices')->nullable();
+        });
         self::ensureColumn('commodity', 'substation_disable', static function (Blueprint $table): void {
             $table->unsignedTinyInteger('substation_disable')->default(0)->comment('禁止分站销售：0=否，1=是');
         });
@@ -417,14 +459,32 @@ final class Schema
         self::ensureColumn('business', 'premium', static function (Blueprint $table): void {
             $table->unsignedInteger('premium')->default(0)->comment('全店默认加价百分比：0=不加价');
         });
+        self::ensureColumn('business', 'premium_type', static function (Blueprint $table): void {
+            $table->unsignedTinyInteger('premium_type')->default(1)->comment('全店默认加价方式：0=固定金额，1=百分比');
+        });
+        self::ensureColumn('business', 'premium_fixed', static function (Blueprint $table): void {
+            $table->decimal('premium_fixed', 10, 2)->unsigned()->default(0)->comment('全店默认固定金额加价');
+        });
         self::ensureColumn('business', 'premium_rounding', static function (Blueprint $table): void {
             $table->unsignedTinyInteger('premium_rounding')->default(0)->comment('全店默认加价取整：0=不取整，1=四舍五入到整元，2=向上取整到整元');
         });
         self::ensureColumn('user_category', 'premium', static function (Blueprint $table): void {
             $table->unsignedInteger('premium')->default(0)->comment('分类加价百分比：0=沿用全店规则');
         });
+        self::ensureColumn('user_category', 'premium_type', static function (Blueprint $table): void {
+            $table->unsignedTinyInteger('premium_type')->default(1)->comment('分类加价方式：0=固定金额，1=百分比');
+        });
+        self::ensureColumn('user_category', 'premium_fixed', static function (Blueprint $table): void {
+            $table->decimal('premium_fixed', 10, 2)->unsigned()->default(0)->comment('分类固定金额加价');
+        });
         self::ensureColumn('user_category', 'rounding', static function (Blueprint $table): void {
             $table->unsignedTinyInteger('rounding')->default(0)->comment('分类加价取整：0=不取整，1=四舍五入到整元，2=向上取整到整元');
+        });
+        self::ensureColumn('user_commodity', 'premium_type', static function (Blueprint $table): void {
+            $table->unsignedTinyInteger('premium_type')->default(1)->comment('商品加价方式：0=固定金额，1=百分比');
+        });
+        self::ensureColumn('user_commodity', 'premium_fixed', static function (Blueprint $table): void {
+            $table->decimal('premium_fixed', 10, 2)->unsigned()->default(0)->comment('商品固定金额加价');
         });
     }
 
@@ -487,6 +547,13 @@ final class Schema
         });
     }
 
+    public static function ensureOrderInvoice(): void
+    {
+        self::ensureColumn('order', 'invoice_info', static function (Blueprint $table): void {
+            $table->text('invoice_info')->nullable();
+        });
+    }
+
     /** 支付接口单笔限额：含手续费的实付金额超出范围时拒绝下单/充值（#1129，3.8.6） */
     public static function ensurePayAmountLimit(): void
     {
@@ -515,6 +582,64 @@ final class Schema
         self::ensureColumn('shared', 'currency_rate', static function (Blueprint $table): void {
             $table->decimal('currency_rate', 18, 6)->default(0)->comment('结算汇率：1 上游货币 = ? 本站货币；0 = 按站点汇率自动');
         });
+    }
+
+    /** Dujiao Next API 的 api_key 不沿用旧协议 32 位商户 ID 限制。 */
+    public static function ensureSharedAppIdLength(): void
+    {
+        $key = 'shared.app_id_length';
+        if (isset(self::$checked[$key])) {
+            return;
+        }
+        self::$checked[$key] = true;
+
+        $mark = self::MARK_DIR . '/' . str_replace('.', '_', $key);
+        if (is_file($mark)) {
+            return;
+        }
+
+        try {
+            $prefix = (string)Manager::connection()->getTablePrefix();
+            $table = '`' . str_replace('`', '``', $prefix . 'shared') . '`';
+            Manager::connection()->statement(
+                "ALTER TABLE {$table} MODIFY COLUMN `app_id` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '商户ID'"
+            );
+            if (!is_dir(self::MARK_DIR)) {
+                @mkdir(self::MARK_DIR, 0755, true);
+            }
+            @file_put_contents($mark, (string)time());
+        } catch (\Throwable $e) {
+            // 数据库账号没有 ALTER 权限时保留重试机会，保存接口会返回实际错误。
+        }
+    }
+
+    /** Dujiao Next API 的 api_secret 可能超过旧协议 64 位密钥限制。 */
+    public static function ensureSharedAppKeyLength(): void
+    {
+        $key = 'shared.app_key_length';
+        if (isset(self::$checked[$key])) {
+            return;
+        }
+        self::$checked[$key] = true;
+
+        $mark = self::MARK_DIR . '/' . str_replace('.', '_', $key);
+        if (is_file($mark)) {
+            return;
+        }
+
+        try {
+            $prefix = (string)Manager::connection()->getTablePrefix();
+            $table = '`' . str_replace('`', '``', $prefix . 'shared') . '`';
+            Manager::connection()->statement(
+                "ALTER TABLE {$table} MODIFY COLUMN `app_key` VARCHAR(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '密钥'"
+            );
+            if (!is_dir(self::MARK_DIR)) {
+                @mkdir(self::MARK_DIR, 0755, true);
+            }
+            @file_put_contents($mark, (string)time());
+        } catch (\Throwable $e) {
+            // 数据库账号没有 ALTER 权限时保留重试机会。
+        }
     }
 
     /**

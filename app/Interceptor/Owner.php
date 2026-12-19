@@ -11,7 +11,7 @@ use Kernel\Annotation\Interceptor;
 use Kernel\Annotation\InterceptorInterface;
 
 /**
- * Class Super
+ * Class Owner
  * @package App\Interceptor
  */
 class Owner implements InterceptorInterface
@@ -24,7 +24,7 @@ class Owner implements InterceptorInterface
     {
         $var = Context::get(\App\Consts\Manage::SESSION);
         $manageType = $var->type;
-        if ($manageType != 0) {
+        if (!in_array((int)$manageType, [0, 1], true)) {
             $this->kick("您暂时没有权限使用该功能", $type);
         }
     }

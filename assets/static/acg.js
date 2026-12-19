@@ -48,6 +48,22 @@ function acgPayFill(text, vars) {
     return String(text).replace(/\{(\w+)\}/g, (m, k) => vars.hasOwnProperty(k) ? vars[k] : m);
 }
 
+function acgPayFeeHint(fee, base, pricing) {
+    if (!fee) {
+        return acgT('手续费以结算为准');
+    }
+    if (fee.system || fee.cost <= 0) {
+        return acgPayFill(acgT('手续费 {amount}'), {amount: acgPayMoney(0)});
+    }
+    if (!pricing && base !== null && Number(base) <= 0) {
+        return acgPayFill(acgT('手续费 {amount}（本单免收）'), {amount: acgPayMoney(0)});
+    }
+    const value = fee.percent
+        ? `${Number((fee.cost * 100).toFixed(6))}%`
+        : acgPayMoney(Math.trunc(fee.cost * 100 + 1e-7) / 100);
+    return acgPayFill(acgT('手续费 {amount}'), {amount: value});
+}
+
 function acgPayHint(limit, breach) {
     if (breach) {
         return breach.over ? acgPayFill(acgT('超出上限 {amount}'), {amount: acgPayMoney(limit.max)}) : acgPayFill(acgT('低于下限 {amount}'), {amount: acgPayMoney(limit.min)});
@@ -65,14 +81,16 @@ function acgPayReason(limit, breach) {
 
 //状态样式与 item.js、recharge.js 共用同一个 id，只认 acg-pay-* 自有类，旧主题的按钮原有外观不受影响
 function acgPayLimitStyle() {
-    if (document.getElementById('acg-pay-limit-style')) {
+    if (document.getElementById('acg-legacy-pay-fee-style')) {
         return;
     }
     const style = document.createElement('style');
-    style.id = 'acg-pay-limit-style';
+    style.id = 'acg-legacy-pay-fee-style';
     style.textContent = '.acg-pay-label{display:inline-block;min-width:0;max-width:100%;vertical-align:middle;text-align:start}' +
         '.acg-pay-name{display:block;overflow:hidden;text-overflow:ellipsis}' +
         '.acg-pay-limit{display:block;margin-top:2px;font-size:11px;font-size:max(11px,.78em);font-weight:500;line-height:1.3;letter-spacing:0;white-space:normal;opacity:.66;font-variant-numeric:tabular-nums}' +
+        '.acg-pay-limit:empty{display:none}' +
+        '.acg-pay-fee{display:block;margin-top:2px;font-size:11px;font-size:max(11px,.78em);font-weight:500;line-height:1.3;letter-spacing:0;white-space:normal;opacity:.78;font-variant-numeric:tabular-nums}' +
         '.acg-pay-limited>img,.acg-pay-limited .acg-pay-name,.acg-pay-limit{transition:opacity .2s ease,filter .2s ease,color .2s ease}' +
         '.acg-pay-limited{vertical-align:middle}' +
         ':has(>.acg-pay-limited)>*{vertical-align:middle}' +
@@ -119,7 +137,7 @@ let acg = {
         }, cache: {
             raceId: "", payHtml: "", inventoryHidden: 0, order: [],
             //单笔限额：id => 限额；payBase 是最近一次询到的总价（null=还没询到），询价进行中不拦
-            payLimits: {}, payBase: null, payPricing: false, paySeq: 0
+            payLimits: {}, payFees: {}, payBase: null, payPricing: false, paySeq: 0
         }, setting: {
             cache: 0, cache_expire: 0
         },
@@ -377,9 +395,17 @@ let acg = {
                     return;
                 }
                 acg.property.cache.payLimits = {};
+                acg.property.cache.payFees = {};
                 res.forEach(item => {
                     const limit = acgPayLimit(item);
                     limit && (acg.property.cache.payLimits[String(item.id)] = limit);
+                    if (item.cost != null && Number.isFinite(+item.cost)) {
+                        acg.property.cache.payFees[String(item.id)] = {
+                            cost: Math.max(0, +item.cost),
+                            percent: item.cost_type == 1,
+                            system: item.handle === '#system' || Number(item.id) === 1
+                        };
+                    }
                     typeof opt.success === 'function' && opt.success(item);
                 });
                 typeof opt.yes === 'function' && opt.yes(res);
@@ -401,9 +427,6 @@ let acg = {
                     el.addEventListener('keydown', acgPayKey);
                 }
                 const limit = cache.payLimits[id];
-                if (!limit) {
-                    return;
-                }
                 let hint = el.querySelector('.acg-pay-limit');
                 if (!hint) {
                     //图标后面的名称（含余额等后缀）原样挪进 .acg-pay-name，下面再挂一行限额说明
@@ -426,11 +449,18 @@ let acg = {
                     el.appendChild(label);
                     el.classList.add('acg-pay-limited');
                 }
+                let feeHint = el.querySelector('.acg-pay-fee');
+                if (!feeHint) {
+                    feeHint = document.createElement('small');
+                    feeHint.className = 'acg-pay-fee';
+                    el.querySelector('.acg-pay-label').appendChild(feeHint);
+                }
                 const breach = acgPayBreach(limit, cache.payBase);
                 el.classList.toggle('acg-pay-off', !!breach);
                 breach ? el.setAttribute('aria-disabled', 'true') : el.removeAttribute('aria-disabled');
                 breach ? el.setAttribute('title', acgPayReason(limit, breach)) : el.removeAttribute('title');
-                hint.textContent = acgPayHint(limit, breach);
+                hint.textContent = limit ? acgPayHint(limit, breach) : '';
+                feeHint.textContent = acgPayFeeHint(cache.payFees[id], cache.payBase, cache.payPricing);
             });
         }, trade(opt) {
             acg.$post("/user/api/order/trade", opt.data, opt.success, opt.error);

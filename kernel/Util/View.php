@@ -39,6 +39,7 @@ class View
             $engine->assign($key, $item);
         }
         $result = $engine->fetch($template);
+        $result = \App\Util\SiteLogo::replaceReferences($result);
         if (\App\Util\Csp::enabled()) {
             $result = \App\Util\Csp::injectNonce($result);
         }

@@ -72,7 +72,7 @@ interface Shared
      * @param string $requestNo
      * @return string
      */
-    public function trade(\App\Model\Shared $shared, Commodity $commodity, string $contact, int $num, int $cardId, int $device, string $password, string $race, ?array $sku, ?string $widget, string $requestNo): string;
+    public function trade(\App\Model\Shared $shared, Commodity $commodity, string $contact, int $num, int $cardId, int $device, string $password, string $race, ?array $sku, ?string $widget, string $requestNo, ?array $invoice = null): string;
 
     /**
      * 重新向上游取货：先按请求号查，查不到才用同一个请求号重新下单（#1172）
@@ -194,13 +194,15 @@ interface Shared
     public function syncRemoteItem(Commodity|int $commodity): bool;
 
     /**
-     * 非种类商品在上游的拿货成本（已按汇率换算）。算不出来返回 null，调用方保持原值。
+     * 商品在上游的拿货成本（已按汇率换算）。算不出来返回 null，调用方保持原值。
      * @param \App\Model\Shared $shared
      * @param Commodity $commodity 需带 shared_code
      * @param array $remoteItem item() 的返回
      * @return string|null
      */
     public function remoteCost(\App\Model\Shared $shared, Commodity $commodity, array $remoteItem): ?string;
+
+    public function remoteCategoryCosts(\App\Model\Shared $shared, array $remoteItem): array;
 
     /**
      * 上游发货留言的入库形态（#972）。上游没给（老版本上游、平台对接）或内容放不进本地列时返回 null，调用方保持本地留言不动。

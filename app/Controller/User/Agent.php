@@ -5,18 +5,20 @@ namespace App\Controller\User;
 
 use App\Controller\Base\View\User;
 use App\Interceptor\UserSession;
+use App\Interceptor\UserVisitor;
 use App\Interceptor\Waf;
 use App\Model\UserGroup;
 use App\Util\Client;
 use Kernel\Annotation\Interceptor;
 
-#[Interceptor([Waf::class, UserSession::class])]
+#[Interceptor([Waf::class, UserVisitor::class])]
 class Agent extends User
 {
     /**
      * @throws \ReflectionException
      * @throws \Kernel\Exception\ViewException
      */
+    #[Interceptor(UserSession::class)]
     public function member(): string
     {
         return $this->theme("我的下级", "AGENT_MEMBER", "Agent/Member.html");
@@ -31,10 +33,13 @@ class Agent extends User
     public function promote(): string
     {
         if (!\App\Util\Promotion::enabled()) {
-            Client::redirect("/user/dashboard/index", "推广功能已关闭");
+            Client::redirect("/", "推广功能已关闭");
         }
 
         $user = $this->getUser();
+        if (!$user) {
+            return $this->theme("推广返佣", "AGENT_PROMOTE_GUEST", "Agent/PromoteGuest.html");
+        }
         $monthStart = date("Y-m-01 00:00:00");
         $data = [];
 

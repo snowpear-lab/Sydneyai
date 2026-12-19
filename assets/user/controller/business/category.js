@@ -49,7 +49,7 @@
                             default: 1000,
                             placeholder: "最低1000起，值越小，排名越靠前哦~"
                         },
-                        {title: "状态", name: "status", type: "switch", text: "启用"},
+                        {title: "状态", name: "status", type: "switch", text: "启用", default: 1},
                     ]
                 }
             ],

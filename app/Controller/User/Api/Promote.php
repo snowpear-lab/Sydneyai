@@ -127,7 +127,7 @@ class Promote extends User
                 $list[] = [
                     "group" => (string)$groupName,
                     "option" => (string)$optionName,
-                    "premium" => sprintf("%.2f", (float)($custom ? $custom->markup($premium) : $premium)),
+                    "premium" => sprintf("%.2f", (float)($custom ? $custom->markupExtra($premium) : $premium)),
                     "guest_price" => sprintf("%.2f", $quote['guest']),
                     "my_price" => sprintf("%.2f", $quote['mine']),
                     "profit" => sprintf("%.2f", $profit),
@@ -186,6 +186,30 @@ class Promote extends User
             $profit = (float)$rebate > (float)$divide ? $divide : "0";
         } else {
             $profit = (new Decimal($guest))->sub($mine)->getAmount();
+        }
+
+        if ((int)$commodity->owner === 0) {
+            $fixed = null;
+            if ($commodity->promotion_profit_percent !== null && $commodity->promotion_profit_percent !== '') {
+                $cost = $this->order->getCost($commodity, 1, $race, $sku);
+                $fixed = \App\Util\Promotion::profitCommission(
+                    $commodity->promotion_profit_percent,
+                    (string)$guest,
+                    (string)$cost,
+                    $this->business ? (string)$rebate : null
+                );
+            }
+            if ($fixed === null) {
+                $fixed = \App\Util\Promotion::fixedCommission(
+                    $commodity->promotion_commission,
+                    1,
+                    (string)$guest,
+                    $this->business ? (string)$rebate : null
+                );
+            }
+            if ($fixed !== null) {
+                $profit = $fixed;
+            }
         }
 
         if ($commodity->owner === $userId || ($this->business && $this->business->user_id === $userId)) {

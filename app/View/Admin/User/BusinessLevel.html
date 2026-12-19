@@ -31,6 +31,7 @@
                 </div>
                 <!--end::Header-->
                 <div class="card-body py-3">
+                    <div class="alert alert-info mb-4" role="note">#{t("购买商户会员后按等级获得权限。「分站权限」与「发布自有商品」可分别开关；修改后对该等级的所有商户生效。关闭发布自有商品会禁用供货管理入口与接口，不会自动下架已有商品。")}</div>
                     <table id="business-level-table"></table>
                 </div>
             </div>
@@ -44,5 +45,5 @@
 <!--end::Content-->
 
 
-#{ready("/assets/admin/controller/user/business.level.js?rev=1164-fee-visible-2")}
+#{ready("/assets/admin/controller/user/business.level.js?rev=20261114-own-products-1")}
 #{include file="../Footer.html"}

@@ -32,11 +32,11 @@
     ];
 
     const typeName = value => (TYPE.find(t => t.id === Number(value)) || {}).name || '-';
-    //加价值的可读写法：百分比 +30%、固定金额 +3.00 元；负数即为降价
     const ruleText = (type, value) => {
         const number = Number(value || 0);
-        const sign = number >= 0 ? '+' : '';
-        return Number(type) === 1 ? `${sign}${number}%` : `${sign}${number.toFixed(2)} 元`;
+        const amount = Math.abs(number);
+        const label = number < 0 ? '原加价' : '优惠';
+        return Number(type) === 1 ? `${i18n(label)} ${amount}%` : `${i18n(label)} ${amount.toFixed(2)} 元`;
     };
 
     /**
@@ -50,51 +50,52 @@
                     name: title,
                     form: [
                         {title: 'id', name: 'id', type: 'input', hide: true},
+                        {title: 'pricing_mode', name: 'pricing_mode', type: 'input', hide: true, default: 'discount'},
                         {title: 'level_config', name: 'level_config', type: 'textarea', hide: true},
                         {
                             title: '模板名称',
                             name: 'name',
                             type: 'input',
                             required: true,
-                            placeholder: '例如：对接商品-标准加价'
+                            placeholder: '例如：商品标准优惠'
                         },
                         {
-                            title: '加价基准',
+                            title: '优惠基准',
                             name: 'base',
                             type: 'radio',
                             dict: BASE,
                             default: 0,
-                            tips: '成本价＝商品的进货价；当前售价＝商品现在的游客价。对接商品要在共享店铺开启「成本价基准用账号拿货价」，才会按拿货价加价。'
+                            tips: '成本价＝商品的进货价；当前售价＝商品现在的游客价。对接商品需在共享店铺开启「成本价基准用账号拿货价」才按拿货价计算优惠。'
                         },
                         {
-                            title: '游客价加价方式',
+                            title: '游客价优惠方式',
                             name: 'guest_type',
                             type: 'radio',
                             dict: TYPE,
                             default: 1
                         },
                         {
-                            title: '游客价加价值',
+                            title: '游客价优惠值',
                             name: 'guest_value',
                             type: 'input',
                             inputmode: 'decimal',
                             default: '0',
-                            tips: '百分比填 30 表示在基准价上 +30%；固定金额填 3 表示 +3 元。填负数即为降价。'
+                            tips: '百分比填 30 表示减价 30%；固定金额填 3 表示减价 3 元。旧加价规则显示为负数，保存前请改为非负优惠值。'
                         },
                         {
-                            title: '会员价加价方式',
+                            title: '会员价优惠方式',
                             name: 'user_type',
                             type: 'radio',
                             dict: TYPE,
                             default: 1
                         },
                         {
-                            title: '会员价加价值',
+                            title: '会员价优惠值',
                             name: 'user_value',
                             type: 'input',
                             inputmode: 'decimal',
                             default: '0',
-                            tips: '登录用户看到的基准价（未单独设置等级价时生效）。'
+                            tips: '设置原会员价的优惠；商户代理价已单独设置时，以对应代理价格为准。'
                         },
                         {
                             title: '价格取整',
@@ -102,7 +103,7 @@
                             type: 'select',
                             dict: ROUNDING,
                             default: 0,
-                            tips: '按百分比加价后常出现小数，可统一取整到整元。'
+                            tips: '优惠后可统一取整到整元。'
                         },
                         {
                             title: false,
@@ -111,7 +112,7 @@
                             submit: false,
                             complete: (form, dom) => {
                                 const revision = ++groupRevision;
-                                dom.html(`<div class="mcy-card"><div class="text-gray-600 fs-7 mb-3">${i18n('会员等级加价：留空表示该等级不参与本模板，应用时保留商品原有的等级价。')}</div><table id="tpl-group-table"></table></div>`);
+                                dom.html(`<div class="mcy-card"><div class="text-gray-600 fs-7 mb-3">${i18n('会员等级优惠：留空表示该等级不参与本模板，应用时保留商品原有的等级价。旧加价显示为负数，保存前请改为非负优惠值。')}</div><table id="tpl-group-table"></table></div>`);
 
                                 util.get('/admin/api/group/data', res => {
                                     if (!controllerActive || form.isDestroyed || revision !== groupRevision) return;
@@ -141,7 +142,7 @@
                                             formatter: (_, row) => format.group(row)
                                         },
                                         {
-                                            field: 'rule_type', title: '加价方式', type: 'select', dict: TYPE,
+                                            field: 'rule_type', title: '优惠方式', type: 'select', dict: TYPE,
                                             change: (value, row) => {
                                                 config[row.id] = config[row.id] || {};
                                                 config[row.id].type = Number(value);
@@ -150,7 +151,7 @@
                                             }
                                         },
                                         {
-                                            field: 'rule_value', title: '加价值', type: 'input',
+                                            field: 'rule_value', title: '优惠值', type: 'input',
                                             //表格组件会把空值渲染成 "-"，这里还原成空白：本列留空＝该等级不参与模板
                                             formatter: value => (value === '-' ? '' : value),
                                             change: (value, row) => {
@@ -159,8 +160,8 @@
                                                     sync();
                                                     return;
                                                 }
-                                                if (isNaN(Number(value))) {
-                                                    layer.msg(i18n('加价值必须是数字'));
+                                                if (!Number.isFinite(Number(value)) || Number(value) < 0 || (Number(config[row.id]?.type ?? row.rule_type ?? 1) === 1 && Number(value) > 100)) {
+                                                    layer.msg(i18n('优惠值须为非负数字，百分比不能超过100'));
                                                     return;
                                                 }
                                                 config[row.id] = config[row.id] || {};
@@ -192,6 +193,7 @@
      * 应用弹窗：选范围 -> 预览命中数量与前几条价格变化 -> 确认执行。
      */
     const applyModal = row => {
+        const selectedProducts = new Set();
         component.popup({
             tab: [
                 {
@@ -206,22 +208,62 @@
                                 {id: 'bound', name: `${i18n('仅绑定此模板')}（${Number(row.bound_count || 0)}）`},
                                 {id: 'shared', name: '全部对接商品'},
                                 {id: 'category', name: '指定分类'},
+                                {id: 'selected', name: '指定商品'},
                                 {id: 'all', name: '全部自营商品'}
                             ],
                             default: 'bound',
                             tips: '绑定：商品的加价模式选了这个模板',
                             change: (form, value) => {
-                                value === 'category' ? form.show('category_id') : form.hide('category_id');
+                                value === 'category' ? form.show('category_ids') : form.hide('category_ids');
+                                value === 'selected' ? form.show('product_picker') : form.hide('product_picker');
                             }
                         },
                         {
                             title: '商品分类',
-                            name: 'category_id',
-                            type: 'select',
+                            name: 'category_ids',
+                            type: 'checkbox',
                             dict: 'category->owner=0,id,name',
-                            search: true,
                             hide: true,
-                            placeholder: '请选择分类'
+                            tips: '可选择多个分类，仅包含所选分类下的商品。'
+                        },
+                        {
+                            title: '选择商品',
+                            name: 'product_picker',
+                            type: 'custom',
+                            submit: false,
+                            hide: true,
+                            complete: (form, dom) => {
+                                dom.html(`<div class="text-muted mb-2">${i18n('可搜索并跨页选择主站商品')} · <span class="tpl-selected-count"></span></div><table class="tpl-products"></table>`);
+                                const $productTable = dom.find('.tpl-products');
+                                const updateCount = () => dom.find('.tpl-selected-count').text(`${i18n('已选择')} ${selectedProducts.size} ${i18n('件商品')}`);
+                                $productTable.on('check.bs.table uncheck.bs.table check-all.bs.table uncheck-all.bs.table', (event, value, previous) => {
+                                    const changed = event.type === 'uncheck-all' ? previous : value;
+                                    const rows = Array.isArray(changed) ? changed : [changed];
+                                    rows.filter(Boolean).forEach(product => {
+                                        const id = Number(product.id);
+                                        if (id > 0) {
+                                            event.type.startsWith('uncheck') ? selectedProducts.delete(id) : selectedProducts.add(id);
+                                        }
+                                    });
+                                    updateCount();
+                                });
+                                $productTable.on('load-success.bs.table', () => {
+                                    if (selectedProducts.size) $productTable.bootstrapTable('checkBy', {field: 'id', values: Array.from(selectedProducts)});
+                                    updateCount();
+                                });
+                                const products = new Table('/admin/api/commodity/data', $productTable);
+                                products.setWhere('display_scope', 1);
+                                products.setPagination(10, [10, 20, 50]);
+                                products.setColumns([
+                                    {checkbox: true},
+                                    {field: 'id', title: 'ID'},
+                                    {field: 'name', title: '商品名称', formatter: value => escapeHtml(plainText(value))},
+                                    {field: 'category_path', title: '分类', formatter: value => escapeHtml(Array.isArray(value) && value.length ? value.map(plainText).join(' / ') : '—')}
+                                ]);
+                                products.setSearch([{title: '商品名称', name: 'search-name', type: 'input'}]);
+                                products.render();
+                                updateCount();
+                            }
                         }
                     ]
                 }
@@ -239,6 +281,17 @@
             width: '600px',
             confirmText: i18n('预览影响'),
             submit: (data, index) => {
+                if (data.scope === 'category' && (!Array.isArray(data.category_ids) || data.category_ids.length === 0)) {
+                    message.error(i18n('请选择商品分类'));
+                    return false;
+                }
+                if (data.scope === 'selected') {
+                    data.list = Array.from(selectedProducts);
+                    if (!data.list.length) {
+                        message.error(i18n('请选择要应用的商品'));
+                        return false;
+                    }
+                }
                 util.post('/admin/api/priceTemplate/applyImpact', data, res => {
                     if (!controllerActive) return;
                     const impact = res.data || {};
@@ -250,7 +303,7 @@
                         return;
                     }
                     if (affected === 0) {
-                        message.alert(`${i18n('命中')} ${total} ${i18n('个商品，但它们的')}${escapeHtml(impact.base_label || '')}${i18n('都是 0，套用后价格会变成 0，已全部跳过。请先补齐')}${escapeHtml(impact.base_label || '')}${i18n('，或改用其他加价基准。')}`, 'warning');
+                        message.alert(`${i18n('命中')} ${total} ${i18n('个商品，但它们的')}${escapeHtml(impact.base_label || '')}${i18n('都是 0，已全部跳过。请先补齐')}${escapeHtml(impact.base_label || '')}${i18n('，或改用其他优惠基准。')}`, 'warning');
                         return;
                     }
                     if (impact.exceeded) {
@@ -271,13 +324,13 @@
                         const catTip = changes.length > 0
                             ? `<div style="font-size:11px;color:#9aa0a6;margin-top:2px;white-space:normal;">${catSame}${catList}${catMore}</div>`
                             : (Number(item.category_count || 0) > 0
-                                ? `<div style="font-size:11px;color:#9aa0a6;margin-top:2px;">${i18n('含')} ${Number(item.category_count)} ${i18n('个种类价，随配置参数一起加价')}</div>`
+                                ? `<div style="font-size:11px;color:#9aa0a6;margin-top:2px;">${i18n('含')} ${Number(item.category_count)} ${i18n('个种类价，随配置参数一起调整')}</div>`
                                 : '');
                         //种类商品（含对接来的：上游对种类商品固定发成本价 0，拿货价按种类放在配置参数里）：
                         //下单按所选种类收费，单价不参与，基准列留空、单价不高亮，免得把没变的单价看成「新价格」
                         const byCategory = item.base_source === 'category';
                         const sourceTip = byCategory
-                            ? `<div style="font-size:11px;color:#9aa0a6;margin-top:2px;white-space:normal;">${i18n('种类商品按所选种类计价，单价不参与加价')}</div>`
+                            ? `<div style="font-size:11px;color:#9aa0a6;margin-top:2px;white-space:normal;">${i18n('种类商品按所选种类计价，单价不参与优惠')}</div>`
                             : '';
                         const newCell = byCategory ? `${cell}text-align:right;color:#9aa0a6;` : `${cell}text-align:right;font-weight:700;color:#1a73e8;`;
                         return `<tr>
@@ -316,7 +369,7 @@
                             message.success(done.msg || i18n('已应用'));
                             layer.close(index);
                         });
-                    }, i18n('确认应用加价模板？'), i18n('确认应用'), {
+                    }, i18n('确认应用优惠模板？'), i18n('确认应用'), {
                         width: 'min(92vw, 860px)',
                         //style.bundle.css 给所有 Swal 的正文区写死了 max-height:200px，
                         //预览表格会被压成三四行；这里只对本弹窗放开
@@ -333,7 +386,7 @@
         {checkbox: true},
         {field: 'name', title: '模板名称'},
         {
-            field: 'base', title: '加价基准', class: 'nowrap',
+            field: 'base', title: '优惠基准', class: 'nowrap',
             formatter: value => format.badge((BASE.find(b => b.id === Number(value)) || {name: '-'}).name, 'a-badge-primary')
         },
         {
@@ -378,7 +431,7 @@
                     class: 'text-primary',
                     title: '编辑',
                     click: (event, value, row) => {
-                        modal(util.icon('fa-duotone fa-regular fa-pen-to-square') + ' ' + i18n('编辑加价模板'), row);
+                        modal(util.icon('fa-duotone fa-regular fa-pen-to-square') + ' ' + i18n('编辑优惠模板'), row);
                     }
                 }
             ]
@@ -388,7 +441,7 @@
     table.render();
 
     $('.btn-tpl-create').off(namespace).on('click' + namespace, () => {
-        modal(util.icon('fa-duotone fa-regular fa-circle-plus') + ' ' + i18n('新建加价模板'));
+        modal(util.icon('fa-duotone fa-regular fa-circle-plus') + ' ' + i18n('新建优惠模板'));
     });
 
     $('.btn-tpl-del').off(namespace).on('click' + namespace, () => {
@@ -403,7 +456,7 @@
                 message.success(res.msg || i18n('删除成功'));
                 table.refresh();
             });
-        }, i18n('确认删除加价模板？'), i18n('确认删除'));
+        }, i18n('确认删除优惠模板？'), i18n('确认删除'));
     });
 
     function destroy() {

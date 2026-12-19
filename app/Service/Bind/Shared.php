@@ -5,6 +5,7 @@ namespace App\Service\Bind;
 
 use App\Model\Commodity;
 use App\Model\PriceTemplate;
+use App\Service\MaplePass;
 use App\Util\Http;
 use App\Util\Ini;
 use App\Util\SharedCurrency;
@@ -20,8 +21,340 @@ use Kernel\Util\Decimal;
 
 class Shared implements \App\Service\Shared
 {
+    /** Dujiao Next API v1.0 的共享协议类型。 */
+    public const TYPE_DUJIAO_NEXT = 3;
+    public const TYPE_HERO_SMS = 4;
+    public const TYPE_PANDA = 5;
+    public const TYPE_CCAI = 6;
+    public const TYPE_MAPLE_PASS = 7;
+
+    private function requireHeroSmsReady(\App\Model\Shared $shared): void
+    {
+        if ((int)$shared->type === self::TYPE_HERO_SMS) {
+            throw new JSONException('HeroSMS 商品与订单功能尚未接入');
+        }
+    }
+
     #[Inject]
     private Client $http;
+
+    private function dujiaoText(mixed $value, string $fallback = ''): string
+    {
+        if (is_string($value)) {
+            return trim($value);
+        }
+        if (is_array($value)) {
+            foreach (['zh-CN', 'zh-TW', 'en-US'] as $language) {
+                if (isset($value[$language]) && is_scalar($value[$language]) && trim((string)$value[$language]) !== '') {
+                    return trim((string)$value[$language]);
+                }
+            }
+        }
+        return $fallback;
+    }
+
+    /** @throws JSONException */
+    private function dujiaoRequest(\App\Model\Shared $shared, string $method, string $path, array $query = [], ?array $payload = null): array
+    {
+        $body = $payload === null
+            ? ''
+            : (string)json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $timestamp = (string)time();
+        $isCcai = (int)$shared->type === self::TYPE_CCAI;
+        $target = $path . ($query ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : '');
+        $nonce = $isCcai ? bin2hex(random_bytes(16)) : '';
+        $signString = $isCcai
+            ? implode("\n", ['v1.1', strtoupper($method), $target, $timestamp, $nonce, hash('sha256', $body)])
+            : strtoupper($method) . "\n" . $path . "\n" . $timestamp . "\n" . md5($body);
+        $signature = hash_hmac('sha256', $signString, (string)$shared->app_key);
+        $options = [
+            'headers' => [
+                'Dujiao-Next-Api-Key' => (string)$shared->app_id,
+                'Dujiao-Next-Timestamp' => $timestamp,
+                'Dujiao-Next-Signature' => $signature,
+            ],
+            'timeout' => 30,
+            'allow_redirects' => false,
+            'http_errors' => false,
+        ];
+        if ($isCcai) {
+            $options['headers']['Dujiao-Next-Nonce'] = $nonce;
+        }
+        if (strtoupper($method) === 'POST') {
+            $options['headers']['Content-Type'] = 'application/json;charset=utf-8';
+        }
+        if ($payload !== null) {
+            $options['body'] = $body;
+        }
+        if ($query !== [] && !$isCcai) {
+            $options['query'] = $query;
+        }
+
+        try {
+            $response = Http::make()->request(strtoupper($method), rtrim((string)$shared->domain, '/') . ($isCcai ? $target : $path), $options);
+            $raw = (string)$response->getBody()->getContents();
+            $result = json_decode($raw, true);
+        } catch (\Throwable $exception) {
+            throw new SharedTradeFailure('上游暂时无法连接，请稍后重试', SharedTradeFailure::UNCERTAIN, 'Dujiao API 连接失败：' . $exception->getMessage());
+        }
+        if (!is_array($result)) {
+            throw new SharedTradeFailure('上游返回格式异常，请稍后重试', SharedTradeFailure::UNCERTAIN, 'Dujiao API 返回非 JSON');
+        }
+        if ($response->getStatusCode() < 200 || $response->getStatusCode() >= 300 || ($result['ok'] ?? false) !== true) {
+            $code = trim((string)($result['error_code'] ?? 'upstream_error'));
+            $message = trim(strip_tags((string)($result['error_message'] ?? $code)));
+            $kind = in_array($code, ['insufficient_stock', 'product_unavailable', 'sku_unavailable', 'insufficient_balance', 'payment_failed', 'bad_request', 'invoice_disabled', 'invoice_invalid'], true)
+                ? SharedTradeFailure::REJECTED
+                : SharedTradeFailure::UNCERTAIN;
+            throw new SharedTradeFailure(SharedPayload::upstreamError($message) ?: '上游下单失败', $kind, "Dujiao API {$code}: {$message}");
+        }
+        return $result;
+    }
+
+    private function dujiaoSkuId(Commodity $commodity, string $race = ''): int
+    {
+        $config = is_array($commodity->config) ? $commodity->config : Ini::toArray((string)$commodity->config);
+        $mapping = (array)($config['shared_mapping'] ?? []);
+        $key = $race !== '' ? $race : 'default';
+        $id = $mapping[$key] ?? ($mapping['default'] ?? null);
+        return is_numeric($id) ? (int)$id : 0;
+    }
+
+    private function dujiaoProduct(array $product, string $code, string $factor): array
+    {
+        $skus = [];
+        foreach ((array)($product['skus'] ?? []) as $sku) {
+            if (!is_array($sku) || !is_numeric($sku['id'] ?? null) || (int)$sku['id'] < 1 || ($sku['is_active'] ?? true) !== true) {
+                continue;
+            }
+            $spec = [];
+            foreach ((array)($sku['spec_values'] ?? []) as $name => $value) {
+                if (is_scalar($name) && is_scalar($value)) {
+                    $spec[] = trim((string)$name) . '：' . trim((string)$value);
+                }
+            }
+            $skus[] = [
+                'id' => (int)$sku['id'],
+                'label' => $spec === [] ? '默认规格' : implode(' / ', $spec),
+                'price' => (string)($sku['price_amount'] ?? $product['price_amount'] ?? '0'),
+                'stock' => ($sku['stock_status'] ?? '') === 'out_of_stock' ? 0 : ((int)($sku['stock_quantity'] ?? 0) < 0 || ($sku['stock_status'] ?? '') === 'unlimited' ? 10000000 : max(0, (int)($sku['stock_quantity'] ?? 0))),
+            ];
+        }
+        if ($skus === []) {
+            throw new JSONException('上游商品没有可用规格');
+        }
+        $config = ['shared_mapping' => ['default' => (string)$skus[0]['id']]];
+        if (count($skus) > 1) {
+            $config['category'] = [];
+            foreach ($skus as $sku) {
+                $key = trim((string)$sku['label']) !== '' ? (string)$sku['label'] : 'sku_' . $sku['id'];
+                $config['category'][$key] = SharedCurrency::amount($sku['price'], $factor);
+                $config['shared_mapping'][$key] = (string)$sku['id'];
+            }
+            $config['category_factory'] = $config['category'];
+        }
+
+        $widget = [];
+        foreach ((array)(($product['manual_form_schema'] ?? [])['fields'] ?? []) as $field) {
+            if (!is_array($field)) continue;
+            $name = trim((string)($field['key'] ?? $field['name'] ?? ''));
+            if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,31}$/D', $name)) continue;
+            $type = (string)($field['type'] ?? 'text');
+            if (!in_array($type, ['text', 'password', 'number', 'select', 'textarea', 'radio', 'checkbox'], true)) $type = 'text';
+            $dict = [];
+            foreach ((array)($field['options'] ?? []) as $option) {
+                if (is_array($option)) {
+                    $label = (string)($option['label'] ?? $option['name'] ?? $option['value'] ?? '');
+                    $value = (string)($option['value'] ?? $option['id'] ?? $label);
+                } else {
+                    $label = $value = (string)$option;
+                }
+                if ($label !== '' && $value !== '') $dict[] = strip_tags($label) . '=' . strip_tags($value);
+            }
+            $widget[] = [
+                'cn' => $this->dujiaoText($field['label'] ?? $field['title'] ?? $name, $name),
+                'name' => $name,
+                'placeholder' => $this->dujiaoText($field['placeholder'] ?? ''),
+                'type' => $type,
+                'regex' => !empty($field['required']) ? '.+' : '',
+                'error' => $this->dujiaoText($field['error'] ?? '请填写完整信息', '请填写完整信息'),
+                'dict' => implode(',', $dict),
+            ];
+        }
+        $price = SharedCurrency::amount($product['price_amount'] ?? $skus[0]['price'], $factor);
+        $stock = 0;
+        foreach ($skus as $sku) $stock = max($stock, (int)$sku['stock']);
+        return [
+            'id' => (int)($product['id'] ?? 0),
+            'name' => $this->dujiaoText($product['title'] ?? '', '未命名商品'),
+            'description' => $this->dujiaoText($product['content'] ?? $product['description'] ?? ''),
+            'cover' => (string)($product['images'][0] ?? '/favicon.ico'),
+            'code' => $code,
+            'contact_type' => 0,
+            'password_status' => 0,
+            'seckill_status' => 0,
+            'seckill_start_time' => '',
+            'seckill_end_time' => '',
+            'draft_status' => 0,
+            'draft_premium' => 0,
+            'inventory_hidden' => 0,
+            'only_user' => 0,
+            'purchase_count' => 0,
+            'minimum' => 0,
+            'stock' => $stock,
+            'widget' => json_encode($widget, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'config' => Ini::toConfig($config),
+            'price' => $price,
+            'user_price' => $price,
+            'factory_price' => $price,
+            'is_active' => (bool)($product['is_active'] ?? false),
+        ];
+    }
+
+    private function heroProduct(\App\Model\Shared $shared, string $code): array
+    {
+        if (!preg_match('/^[a-zA-Z0-9_]{1,32}$/D', $code)) {
+            throw new JSONException('上游服务编号不正确');
+        }
+        $client = new \App\Service\HeroSms((string)$shared->app_key);
+        $offers = $client->offers($code);
+        $countries = $client->countries();
+        $services = $client->services();
+        $names = [];
+        foreach ($countries as $country) {
+            if (!is_array($country) || !isset($country['id']) || !is_numeric($country['id'])) {
+                continue;
+            }
+            $name = trim((string)($country['chn'] ?? $country['eng'] ?? ''));
+            $name = (string)preg_replace('/[^\p{L}\p{N} _-]/u', '', $name);
+            $names[(string)(int)$country['id']] = mb_substr($name, 0, 40);
+        }
+        $serviceName = $code;
+        foreach ($services as $service) {
+            if (is_array($service) && ($service['code'] ?? null) === $code && is_scalar($service['name'] ?? null)) {
+                $serviceName = mb_substr(trim(strip_tags((string)$service['name'])), 0, 200) ?: $code;
+                break;
+            }
+        }
+        $factor = SharedCurrency::factor($shared);
+        $prices = [];
+        $stock = 0;
+        $minimum = null;
+        foreach ((array)($offers[$code] ?? []) as $countryId => $offer) {
+            if (!ctype_digit((string)$countryId) || !is_array($offer)) {
+                continue;
+            }
+            $price = $offer['prices']['default'] ?? null;
+            $count = $offer['counts']['defaultPrice'] ?? 0;
+            if (!is_numeric($price) || (float)$price <= 0 || !is_numeric($count) || (float)$count <= 0) {
+                continue;
+            }
+            $converted = SharedCurrency::amount($price, $factor);
+            if (!is_numeric($converted) || (float)$converted <= 0 || (float)$converted > 99999999.99) {
+                continue;
+            }
+            $id = (string)(int)$countryId;
+            $label = trim(($names[$id] ?? '') . ' ' . $id);
+            $prices[$label] = (string)$converted;
+            $minimum = $minimum === null || bccomp((string)$converted, $minimum, 2) < 0 ? (string)$converted : $minimum;
+            $stock = min(2147483647, $stock + min(2147483647, max(0, (int)$count)));
+        }
+        if ($prices === [] || $minimum === null) {
+            throw new JSONException('该上游服务暂无可用国家和报价');
+        }
+        return [
+            'name' => $serviceName,
+            'description' => '号码服务商品，订单功能尚未开放。',
+            'cover' => '',
+            'code' => $code,
+            'contact_type' => 0,
+            'password_status' => 0,
+            'seckill_status' => 0,
+            'seckill_start_time' => '',
+            'seckill_end_time' => '',
+            'draft_status' => 0,
+            'draft_premium' => 0,
+            'inventory_hidden' => 0,
+            'only_user' => 0,
+            'purchase_count' => 0,
+            'minimum' => 0,
+            'stock' => $stock,
+            'widget' => '[]',
+            'config' => ['category' => $prices],
+            'price' => $minimum,
+            'user_price' => $minimum,
+            'factory_price' => $minimum,
+            'is_active' => false,
+        ];
+    }
+
+    private function mapleClient(\App\Model\Shared $shared): MaplePass
+    {
+        if ((string)$shared->domain !== MaplePass::DOMAIN) {
+            throw new JSONException('MaplePass 店铺地址不正确');
+        }
+        return new MaplePass((string)$shared->app_key);
+    }
+
+    private function mapleProduct(\App\Model\Shared $shared, string $code): array
+    {
+        foreach ($this->mapleClient($shared)->products() as $product) {
+            if ($product['product'] === $code) {
+                return $this->mapleItem($product);
+            }
+        }
+        throw new JSONException('MaplePass 商品不存在');
+    }
+
+    private function mapleItem(array $product): array
+    {
+        $code = $product['product'];
+        $price = $product['unit_price_usdt'] ?? null;
+        if (!is_numeric($price) || !preg_match('/^\d+(?:\.\d{1,6})?$/D', (string)$price) || (float)$price <= 0) {
+            throw new JSONException('MaplePass 商品报价无效');
+        }
+        $stars = $code === 'telegram_stars_custom';
+        $minimum = $stars ? 50 : 1;
+        $maximum = $product['max_quantity'] ?? ($stars ? 50000 : 100);
+        if (!is_bool($product['in_stock'] ?? null) || !is_int($maximum) || $maximum < $minimum) {
+            throw new JSONException('MaplePass 商品库存或限购数量无效');
+        }
+        // 上游只公开有无库存，以单次限购量校验下单，前台不显示推算的库存数。
+        $stock = $product['in_stock'] ? $maximum : 0;
+        $widget = str_starts_with($code, 'telegram_') ? [[
+            'name' => 'recipient', 'cn' => 'Telegram 用户名', 'type' => 'text',
+            'placeholder' => '@username', 'required' => true, 'regex' => MaplePass::RECIPIENT_PATTERN,
+            'error' => '请填写有效的 Telegram 用户名（含 @）', 'dict' => '',
+        ]] : [];
+        $name = trim(strip_tags((string)($product['title'] ?? $product['titleEn'] ?? $code)));
+        $description = trim(strip_tags((string)($product['title_en'] ?? $product['titleEn'] ?? '')));
+        return [
+            'id' => (int)sprintf('%u', crc32($code)),
+            'name' => mb_substr($name !== '' ? $name : $code, 0, 255),
+            'description' => mb_substr($description, 0, 2000),
+            'cover' => '',
+            'code' => $code,
+            'contact_type' => 0,
+            'password_status' => 0,
+            'seckill_status' => 0,
+            'seckill_start_time' => '',
+            'seckill_end_time' => '',
+            'draft_status' => 0,
+            'draft_premium' => 0,
+            'inventory_hidden' => 1,
+            'only_user' => 0,
+            'purchase_count' => 0,
+            'minimum' => $minimum,
+            'maximum' => $maximum,
+            'stock' => $stock,
+            'widget' => json_encode($widget, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'config' => ['shared_mapping' => ['default' => $code]],
+            'price' => (string)$price,
+            'user_price' => (string)$price,
+            'factory_price' => (string)$price,
+            'is_active' => $stock > 0,
+        ];
+    }
 
     public function mcyRequest(string $url, string $appId, string $appKey, array $data = []): array
     {
@@ -72,6 +405,9 @@ class Shared implements \App\Service\Shared
 
     private function request(string $url, string $appId, string $appKey, array $data, bool $optional): ?array
     {
+        if (str_starts_with($url, 'https://xmkami.com/')) {
+            return $this->pandaRequest($url, $appId, $appKey, $data);
+        }
         $data = array_merge($data, ["app_id" => $appId, "app_key" => $appKey]);
         $data['sign'] = Str::generateSignature($data, $appKey);
         try {
@@ -114,6 +450,57 @@ class Shared implements \App\Service\Shared
         return (array)$result['data'];
     }
 
+    private function pandaRequest(string $url, string $appId, string $appKey, array $data): array
+    {
+        if ($appId === '' || $appKey === '') {
+            throw new JSONException('请在店铺共享中配置熊猫卡网商户凭据');
+        }
+        unset($data['app_key'], $data['sign']);
+        $data['app_id'] = $appId;
+        $data['sign'] = Str::generateSignature($data, $appKey);
+        try {
+            $response = Http::make()->post($url, [
+                'form_params' => $data,
+                'headers' => ['Content-Type' => 'application/x-www-form-urlencoded; charset=UTF-8'],
+                'timeout' => 30,
+                'allow_redirects' => false,
+                'http_errors' => false,
+            ]);
+            $result = json_decode((string)$response->getBody(), true, 512, JSON_BIGINT_AS_STRING);
+        } catch (\Throwable) {
+            throw new SharedTradeFailure('上游连接失败，请稍后重试', SharedTradeFailure::UNCERTAIN, '熊猫卡网连接失败');
+        }
+        if ($response->getStatusCode() < 200 || $response->getStatusCode() >= 300 || !is_array($result)) {
+            throw new SharedTradeFailure('上游返回异常，请稍后重试', SharedTradeFailure::UNCERTAIN, '熊猫卡网响应异常');
+        }
+        if (!isset($result['code']) || !is_int($result['code'])) {
+            throw new SharedTradeFailure('上游返回异常，请稍后重试', SharedTradeFailure::UNCERTAIN, '熊猫卡网响应缺少有效业务状态');
+        }
+        if (($result['code'] ?? null) !== 200) {
+            $message = str_replace([$appId, $appKey], '[已隐藏]', trim(strip_tags((string)($result['msg'] ?? ''))));
+            $kind = stripos($message, 'request ID already exists') !== false
+                ? SharedTradeFailure::DUPLICATE : SharedTradeFailure::REJECTED;
+            throw new SharedTradeFailure(SharedPayload::upstreamError($message) ?: '上游请求失败', $kind, $message ?: '熊猫卡网请求失败');
+        }
+        return is_array($result['data'] ?? null) ? $result['data'] : [];
+    }
+
+    private function pandaDelivered(array $result): bool
+    {
+        $secret = $result['secret'] ?? null;
+        if (!is_string($secret) || trim($secret) === '') {
+            return false;
+        }
+        if (array_key_exists('delivery_status', $result)) {
+            return (string)$result['delivery_status'] === '1';
+        }
+        $pattern = (string)getenv('PANDA_DELIVERY_PATTERN');
+        if ($pattern === '' || @preg_match($pattern, $secret, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+            return false;
+        }
+        return $matches[0][1] === 0 && strlen($matches[0][0]) === strlen($secret);
+    }
+
     /** 上一次 syncRemoteItem() 是否因查不到拿货价而没有改价 */
     private bool $priceSkipped = false;
 
@@ -132,6 +519,9 @@ class Shared implements \App\Service\Shared
      */
     private function protocolOf(\App\Model\Shared $shared): int
     {
+        if ((int)$shared->type === self::TYPE_PANDA) {
+            return self::PROTOCOL_MODERN;
+        }
         $value = (int)($shared->protocol ?? self::PROTOCOL_UNKNOWN);
         return in_array($value, [self::PROTOCOL_MODERN, self::PROTOCOL_LEGACY], true)
             ? $value
@@ -176,6 +566,36 @@ class Shared implements \App\Service\Shared
 
     public function connect(string $domain, string $appId, string $appKey, int $type = 0): ?array
     {
+        if ($type === self::TYPE_PANDA && strtolower(rtrim($domain, '/')) !== 'https://xmkami.com') {
+            throw new JSONException('熊猫卡网地址必须为 https://xmkami.com');
+        }
+        if ($type === self::TYPE_MAPLE_PASS) {
+            $shared = new \App\Model\Shared();
+            $shared->domain = $domain;
+            $shared->app_key = $appKey;
+            $balance = $this->mapleClient($shared)->balance();
+            $available = $balance['available'] ?? null;
+            if (!is_numeric($available) || ($balance['currency'] ?? '') !== 'USDT') {
+                throw new JSONException('MaplePass 余额格式异常');
+            }
+            return ['shopName' => 'MaplePass', 'balance' => (float)$available];
+        }
+        if ($type === self::TYPE_HERO_SMS) {
+            if (strtolower(rtrim($domain, '/')) !== 'https://hero-sms.com') {
+                throw new JSONException('HeroSMS 地址必须为 https://hero-sms.com');
+            }
+            return ['shopName' => 'HeroSMS', 'balance' => (float)(new \App\Service\HeroSms($appKey))->balance()];
+        }
+        if (in_array($type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            $shared = new \App\Model\Shared();
+            $shared->domain = $domain;
+            $shared->app_id = $appId;
+            $shared->app_key = $appKey;
+            $shared->type = $type;
+            $data = $this->dujiaoRequest($shared, 'POST', '/api/v1/upstream/ping');
+            $fallback = $type === self::TYPE_CCAI ? 'CCAI 权益站' : 'Dujiao Next';
+            return ['shopName' => $this->dujiaoText($data['site_name'] ?? '', $fallback), 'balance' => (float)($data['balance'] ?? 0)];
+        }
         if ($type == 1) {
             $data = $this->mcyRequest($domain . "/plugin/open-api/connect", $appId, $appKey);
             return ["shopName" => $data['username'], "balance" => $data['balance']];
@@ -247,7 +667,74 @@ class Shared implements \App\Service\Shared
 
     public function items(\App\Model\Shared $shared): ?array
     {
+        if ((int)$shared->type === self::TYPE_HERO_SMS) {
+            $services = (new \App\Service\HeroSms((string)$shared->app_key))->services();
+            $children = [];
+            $seenIds = [];
+            foreach ($services as $service) {
+                if (!is_array($service)) {
+                    continue;
+                }
+                $code = (string)($service['code'] ?? '');
+                $name = trim(strip_tags((string)($service['name'] ?? '')));
+                if (!preg_match('/^[a-zA-Z0-9_]{1,32}$/D', $code) || $name === '') {
+                    continue;
+                }
+                $id = (int)sprintf('%u', crc32($code));
+                if ($id < 1 || isset($seenIds[$id])) {
+                    throw new JSONException('上游服务编号冲突，无法安全显示商品列表');
+                }
+                $seenIds[$id] = true;
+                $children[] = ['id' => $id, 'code' => $code, 'name' => mb_substr($name, 0, 255)];
+            }
+            return [['id' => 0, 'name' => 'HeroSMS 服务（预览）', 'children' => $children]];
+        }
+        $this->requireHeroSmsReady($shared);
         $factor = SharedCurrency::factor($shared);
+
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            $groups = [['id' => 0, 'name' => 'MaplePass 商品', 'children' => []]];
+            $seenIds = [];
+            foreach ($this->mapleClient($shared)->products() as $product) {
+                $item = $this->mapleItem($product);
+                if ($item['id'] < 1 || isset($seenIds[$item['id']])) {
+                    throw new JSONException('MaplePass 商品编号冲突，无法安全同步');
+                }
+                $seenIds[$item['id']] = true;
+                $groups[0]['children'][] = SharedCurrency::item($item, $factor);
+            }
+            return $groups;
+        }
+
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            $categories = [];
+            $categoryResponse = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/categories');
+            foreach ((array)($categoryResponse['categories'] ?? []) as $category) {
+                if (is_array($category) && isset($category['id'])) {
+                    $categories[(string)$category['id']] = $this->dujiaoText($category['name'] ?? '', '未分类');
+                }
+            }
+            $groups = [];
+            $page = 1;
+            do {
+                $response = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/products', ['page' => $page, 'page_size' => 50, 'include_inactive' => 'true']);
+                foreach ((array)($response['items'] ?? []) as $product) {
+                    if (!is_array($product) || !isset($product['id'])) continue;
+                    $categoryId = (string)($product['category_id'] ?? '0');
+                    $name = $categories[$categoryId] ?? '未分类';
+                    $groups[$name] ??= ['name' => $name, 'id' => 0, 'children' => []];
+                    $groups[$name]['children'][] = [
+                        'id' => (int)$product['id'],
+                        'name' => $this->dujiaoText($product['title'] ?? '', '未命名商品'),
+                        'code' => (string)$product['id'],
+                    ];
+                }
+                $total = (int)($response['total'] ?? count($response['items'] ?? []));
+                $pageSize = max(1, (int)($response['page_size'] ?? 50));
+                $page++;
+            } while (($page - 1) * $pageSize < $total && $page <= 1000);
+            return array_values($groups);
+        }
 
         if ($shared->type == 1) {
             $data = $this->mcyRequest($shared->domain . "/plugin/open-api/items", $shared->app_id, $shared->app_key);
@@ -323,7 +810,23 @@ class Shared implements \App\Service\Shared
 
     public function item(\App\Model\Shared $shared, string $code): array
     {
+        if ((int)$shared->type === self::TYPE_HERO_SMS) {
+            return $this->heroProduct($shared, $code);
+        }
+        $this->requireHeroSmsReady($shared);
         $factor = SharedCurrency::factor($shared);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            return SharedCurrency::item($this->mapleProduct($shared, $code), $factor);
+        }
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            if (!ctype_digit($code) || (int)$code < 1) throw new JSONException('商品不存在');
+            $data = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/products/' . (int)$code);
+            $product = $data['product'] ?? null;
+            if (!is_array($product)) throw new JSONException('商品不存在');
+            $result = $this->dujiaoProduct($product, $code, $factor);
+            $result['config'] = Ini::toArray($result['config']);
+            return $result;
+        }
         if ($shared->type == 1) {
             $data = $this->mcyRequest($shared->domain . "/plugin/open-api/item", $shared->app_id, $shared->app_key, [
                 "id" => $code
@@ -361,11 +864,11 @@ class Shared implements \App\Service\Shared
 
             return SharedCurrency::item($b, $factor);
         }
-        $raw = $this->post($shared->domain . "/shared/commodity/item", $shared->app_id, $shared->app_key, [
-            "code" => $code,
-            //3.1.1 及以前读的是 sharedCode，两个一起发，新旧上游各取所需
-            "sharedCode" => $code
-        ]);
+        $itemParams = ["code" => $code];
+        if ((int)$shared->type !== self::TYPE_PANDA) {
+            $itemParams["sharedCode"] = $code;
+        }
+        $raw = $this->post($shared->domain . "/shared/commodity/item", $shared->app_id, $shared->app_key, $itemParams);
 
         $a = $this->unwrapRemoteItem($raw, $code);
 
@@ -383,12 +886,32 @@ class Shared implements \App\Service\Shared
         if (isset($a['config']) && !is_array($a['config'])) {
             $a['config'] = Ini::toArray((string)$a['config']);
         }
+        if ((int)$shared->type === self::TYPE_PANDA && is_array($a['config']['sku'] ?? null)) {
+            $options = [];
+            foreach ($a['config']['sku'] as $name => $value) {
+                if (is_array($value)) {
+                    $options[$name] = $value;
+                } elseif (str_contains((string)$name, '.')) {
+                    [$group, $choice] = explode('.', (string)$name, 2);
+                    $options[$group][$choice] = $value;
+                }
+            }
+            $a['config']['sku'] = $options;
+        }
 
         return SharedCurrency::item($a, $factor);
     }
 
     public function inventoryState(\App\Model\Shared $shared, Commodity $commodity, int $cardId, int $num, string $race): bool
     {
+        $this->requireHeroSmsReady($shared);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
+            return $num >= $item['minimum'] && $num <= $item['stock'];
+        }
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            return (int)$this->getItemStock($commodity, $shared, $commodity->shared_code, $race) >= $num;
+        }
         if ($shared->type == 1) {
             $config = Ini::toArray($commodity->config);
             $data = $this->mcyRequest($shared->domain . "/plugin/open-api/sku/state", $shared->app_id, $shared->app_key, [
@@ -408,9 +931,181 @@ class Shared implements \App\Service\Shared
         return true;
     }
 
-    public function trade(\App\Model\Shared $shared, Commodity $commodity, string $contact, int $num, int $cardId, int $device, string $password, string $race, ?array $sku, ?string $widget, string $requestNo): string
+    public function trade(\App\Model\Shared $shared, Commodity $commodity, string $contact, int $num, int $cardId, int $device, string $password, string $race, ?array $sku, ?string $widget, string $requestNo, ?array $invoice = null): string
     {
+        $this->requireHeroSmsReady($shared);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            $payload = [
+                'product' => (string)$commodity->shared_code,
+                'quantity' => $num,
+                'idempotency_key' => $requestNo,
+            ];
+            if (str_starts_with($payload['product'], 'telegram_')) {
+                $recipient = json_decode((string)$widget, true)['recipient']['value'] ?? null;
+                if (!is_string($recipient) || !preg_match('/' . MaplePass::RECIPIENT_PATTERN . '/D', $recipient)) {
+                    throw new JSONException('请填写有效的 Telegram 用户名（含 @）');
+                }
+                $payload['recipient'] = $recipient;
+            }
+            // 详情接口支持按幂等键查单。绑定原店铺，避免商品改绑后补单向其他店铺采购。
+            $reference = 'maple_order_id:' . $shared->id . ':';
+            try {
+                $result = $this->mapleClient($shared)->order($payload);
+                $delivery = MaplePass::delivery($result, $payload['product'], $num);
+            } catch (SharedTradeFailure $exception) {
+                throw new SharedTradeFailure($exception->getMessage(), $exception->kind(),
+                    $reference . $requestNo . ' ' . $exception->detail());
+            }
+            $orderId = $result['id'] ?? $result['order_number'] ?? null;
+            if (!is_string($orderId) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $orderId)) {
+                throw new SharedTradeFailure('上游订单号异常，请联系商家', SharedTradeFailure::UNCERTAIN, $reference . $requestNo);
+            }
+            \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, [
+                'trade_no' => $orderId,
+                'delivery_status' => $delivery['delivered'] ? 1 : null,
+            ]);
+            if ($delivery['delivered']) {
+                return $delivery['secret'];
+            }
+            throw new SharedTradeFailure(
+                '订单正在处理中，请稍后刷新订单状态',
+                SharedTradeFailure::UNCERTAIN,
+                $reference . $orderId
+            );
+        }
+        if ((int)$shared->type === self::TYPE_PANDA || strtolower(rtrim((string)$shared->domain, '/')) === 'https://xmkami.com') {
+            if ((string)$shared->app_id === '' || (string)$shared->app_key === '') {
+                throw new JSONException('请在店铺共享中配置熊猫卡网商户凭据');
+            }
+            $payload = [
+                'shared_code' => (string)$commodity->shared_code,
+                'num' => $num,
+                'contact' => $contact,
+                'card_id' => $cardId,
+                'device' => $device,
+                'race' => $race,
+                'sku' => $sku ?: [],
+            ];
+            if ($password !== '') {
+                $payload['password'] = $password;
+            }
+            foreach ((array)json_decode((string)$widget, true) as $key => $item) {
+                if (is_array($item) && array_key_exists('value', $item) && !array_key_exists((string)$key, $payload)
+                    && !in_array((string)$key, ['app_id', 'app_key', 'sign'], true)) {
+                    $payload[(string)$key] = $item['value'];
+                }
+            }
+            $requestId = \App\Service\PandaPurchase::claim($requestNo, (int)$shared->id, $payload);
+            $payload['request_no'] = $requestId;
+            try {
+                $result = $this->pandaRequest('https://xmkami.com/shared/commodity/trade', (string)$shared->app_id, (string)$shared->app_key, $payload);
+            } catch (SharedTradeFailure $exception) {
+                try {
+                    \App\Service\PandaPurchase::update($requestNo, ['state' => $exception->mayHaveSucceeded() ? 'uncertain' : 'rejected']);
+                } catch (\Throwable) {
+                    throw new SharedTradeFailure('采购结果待核查', SharedTradeFailure::UNCERTAIN, "熊猫卡网采购请求 {$requestId} 的结果保存失败");
+                }
+                throw $exception;
+            }
+            $tradeNo = is_scalar($result['tradeNo'] ?? null) ? trim((string)$result['tradeNo']) : '';
+            try {
+                if ($tradeNo === '') {
+                    \App\Service\PandaPurchase::update($requestNo, ['state' => 'uncertain']);
+                    throw new SharedTradeFailure('采购结果待核查', SharedTradeFailure::UNCERTAIN, "熊猫卡网采购请求 {$requestId} 未返回订单号");
+                }
+                \App\Service\PandaPurchase::update($requestNo, [
+                    'state' => 'purchased',
+                    'trade_no' => $tradeNo,
+                    'amount' => is_scalar($result['amount'] ?? null) ? (string)$result['amount'] : null,
+                    'secret' => is_string($result['secret'] ?? null) ? $result['secret'] : null,
+                ]);
+            } catch (SharedTradeFailure $exception) {
+                throw $exception;
+            } catch (\Throwable) {
+                throw new SharedTradeFailure('采购结果待核查', SharedTradeFailure::UNCERTAIN, "熊猫卡网采购请求 {$requestId} 的结果保存失败");
+            }
+            \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, [
+                'trade_no' => $tradeNo,
+                'delivery_status' => null,
+                'amount' => $result['amount'] ?? null,
+            ]);
+            if ($this->pandaDelivered($result)) {
+                \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, [
+                    'trade_no' => $tradeNo,
+                    'delivery_status' => 1,
+                    'amount' => $result['amount'] ?? null,
+                ]);
+                return $result['secret'];
+            }
+            throw new SharedTradeFailure('订单正在处理中，请联系客服', SharedTradeFailure::UNCERTAIN, "熊猫卡网上游订单 {$tradeNo}，请求号 {$requestId}；请核实交付内容后手动发货");
+        }
         $wg = (array)json_decode((string)$widget, true);
+
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            $skuId = $this->dujiaoSkuId($commodity, $race);
+            if ($skuId < 1) throw new JSONException('请选择有效商品规格');
+            $manual = [];
+            foreach ($wg as $key => $item) {
+                $manual[(string)$key] = $item['value'] ?? '';
+            }
+            $payload = [
+                'sku_id' => $skuId,
+                'quantity' => max(1, $num),
+                'downstream_order_no' => substr($requestNo, 0, 64),
+                'manual_form_data' => $manual,
+                'callback_url' => rtrim(\App\Util\Client::getUrl(), '/') . '/shared/callback/index',
+            ];
+            if ((int)$shared->type === self::TYPE_CCAI) {
+                if ($invoice !== null) throw new JSONException('CCAI 商品暂不支持开票信息');
+                if ($manual === []) unset($payload['manual_form_data']);
+                if (!str_starts_with(strtolower($payload['callback_url']), 'https://')) unset($payload['callback_url']);
+                $quote = $this->dujiaoRequest($shared, 'POST', '/api/v1/upstream/quote', [], ['sku_id' => $skuId, 'quantity' => $num]);
+                if (!is_string($quote['amount'] ?? null) || !preg_match('/^\d+(?:\.\d{1,2})?$/D', $quote['amount']) || ($quote['currency'] ?? '') !== 'CNY') {
+                    throw new JSONException('上游报价无效');
+                }
+                $payload['expected_amount'] = $quote['amount'];
+                if (strlen($requestNo) > 64) throw new JSONException('采购订单号过长');
+                \App\Service\CcaiPurchase::claim($requestNo, (int)$shared->id, $payload);
+            }
+            if ($invoice !== null) {
+                $details = $invoice['details'] ?? null;
+                $original = $invoice['quote'] ?? null;
+                if (!is_array($details) || !is_array($original) || !isset($details['type'], $original['goods'], $original['fee'])
+                    || !is_numeric($original['goods']) || !is_numeric($original['fee'])) {
+                    throw new JSONException('订单开票信息异常，请联系商家');
+                }
+                $commodity->setRelation('shared', $shared);
+                $current = \App\Util\DujiaoInvoice::quote($commodity, (string)$details['type'], $num, $race);
+                if (bccomp($current['goods'], (string)$original['goods'], 2) !== 0
+                    || bccomp($current['fee'], (string)$original['fee'], 2) !== 0) {
+                    throw new JSONException('上游价格或开票费用已变动，请联系商家处理');
+                }
+                $payload['invoice'] = $details;
+            }
+            try {
+                $response = $this->dujiaoRequest($shared, 'POST', '/api/v1/upstream/orders', [], $payload);
+            } catch (SharedTradeFailure $exception) {
+                if ((int)$shared->type === self::TYPE_CCAI && !str_starts_with($exception->detail(), 'Dujiao API 连接失败：') && $exception->detail() !== 'Dujiao API 返回非 JSON') {
+                    \App\Service\CcaiPurchase::update($requestNo, ['state' => 'reconcile']);
+                }
+                throw $exception;
+            }
+            $remoteId = (int)($response['order_id'] ?? 0);
+            if ($remoteId < 1) throw new SharedTradeFailure('上游订单号异常，请联系商家', SharedTradeFailure::UNCERTAIN, 'Dujiao API 未返回 order_id');
+            if ((int)$shared->type === self::TYPE_CCAI) {
+                if (!\App\Service\CcaiPurchase::rememberRemoteId($requestNo, (string)$remoteId)) throw new SharedTradeFailure('上游订单号不一致，请人工核查', SharedTradeFailure::UNCERTAIN, 'CCAI 订单号不一致');
+                \App\Service\CcaiPurchase::update($requestNo, ['state' => 'purchased']);
+            }
+            $status = (string)($response['status'] ?? 'paid');
+            $fulfillment = $response['fulfillment'] ?? null;
+            if (!is_array($fulfillment) || ((int)$shared->type === self::TYPE_CCAI && (($fulfillment['status'] ?? '') !== 'delivered' || !in_array($status, ['paid', 'fulfilling', 'delivered', 'completed'], true)))) {
+                throw new SharedTradeFailure('上游已扣款，商品正在交付中，请稍后刷新订单查看。', SharedTradeFailure::UNCERTAIN, 'dujiao_order_id:' . $remoteId);
+            }
+            $payload = (string)($fulfillment['payload'] ?? '');
+            if ($payload === '') throw new SharedTradeFailure('上游暂未返回交付内容，请稍后重试', SharedTradeFailure::UNCERTAIN, 'dujiao_order_id:' . $remoteId);
+            \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, ['trade_no' => (string)$remoteId, 'delivery_status' => 1]);
+            return $payload;
+        }
 
         if ($shared->type == 1) {
             $config = Ini::toArray($commodity->config);
@@ -513,6 +1208,88 @@ class Shared implements \App\Service\Shared
      */
     public function retrieve(\App\Model\Shared $shared, Commodity $commodity, \App\Model\Order $order): string
     {
+        $this->requireHeroSmsReady($shared);
+        $reason = trim((string)$order->shared_error);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS || str_starts_with($reason, 'maple_order_id:')) {
+            if ((int)$shared->type !== self::TYPE_MAPLE_PASS
+                || !preg_match('/^maple_order_id:(\d+):([A-Za-z0-9_-]{1,128})(?: |$)/D', $reason, $match)
+                || (int)$match[1] !== (int)$shared->id) {
+                throw new JSONException('原采购店铺与当前店铺不匹配，请人工核对');
+            }
+            $id = $match[2];
+            $result = $this->mapleClient($shared)->orderStatus($id);
+            if ($id !== (string)$order->trade_no && !in_array($id, [$result['id'] ?? null, $result['order_number'] ?? null], true)) {
+                throw new JSONException('上游订单号不匹配，请人工核对');
+            }
+            $delivery = MaplePass::delivery($result, (string)$commodity->shared_code, (int)$order->card_num);
+            if (!$delivery['delivered']) {
+                throw new SharedTradeFailure(
+                    '上游订单仍在处理中，请稍后再试',
+                    SharedTradeFailure::UNCERTAIN,
+                    'maple_order_id:' . $id . ' status:' . (string)($result['status'] ?? 'unknown')
+                );
+            }
+            \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, [
+                'trade_no' => (string)($result['id'] ?? $result['order_number'] ?? $id),
+                'delivery_status' => 1,
+            ]);
+            return $delivery['secret'];
+        }
+        if ((int)$shared->type === self::TYPE_PANDA || strtolower(rtrim((string)$shared->domain, '/')) === 'https://xmkami.com') {
+            $purchase = \App\Service\PandaPurchase::find((string)$order->trade_no);
+            if (!$purchase || (int)$purchase->shared_id !== (int)$shared->id || empty($purchase->trade_no)) {
+                throw new JSONException('没有上游订单号，请到熊猫卡网后台核对原采购记录');
+            }
+            $result = $this->pandaRequest('https://xmkami.com/shared/commodity/query', (string)$shared->app_id, (string)$shared->app_key, ['tradeNo' => (string)$purchase->trade_no]);
+            \App\Service\PandaPurchase::update((string)$order->trade_no, [
+                'secret' => is_string($result['secret'] ?? null) ? $result['secret'] : null,
+            ]);
+            if ((string)($result['status'] ?? '') === '1' && $this->pandaDelivered($result)) {
+                \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, [
+                    'trade_no' => (string)$purchase->trade_no,
+                    'delivery_status' => 1,
+                    'amount' => $purchase->amount,
+                ]);
+                return $result['secret'];
+            }
+            throw new JSONException('已查询上游订单 ' . (string)$purchase->trade_no . '，请核实支付及交付内容后手动发货');
+        }
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            $remoteId = '';
+            if ((int)$shared->type === self::TYPE_CCAI) {
+                $purchase = \App\Service\CcaiPurchase::find((string)$order->trade_no);
+                if (!$purchase || (int)$purchase->shared_id !== (int)$shared->id) throw new JSONException('找不到采购记录，请到上游核对');
+                $remoteId = (string)($purchase->remote_id ?? '');
+                if ($remoteId === '') {
+                    if ($purchase->state !== 'submitted') throw new JSONException('上游采购结果需要人工核对');
+                    $original = json_decode((string)$purchase->request_context, true);
+                    if (!is_array($original)) throw new JSONException('采购记录异常，请到上游核对');
+                    try {
+                        $created = $this->dujiaoRequest($shared, 'POST', '/api/v1/upstream/orders', [], $original);
+                    } catch (SharedTradeFailure $exception) {
+                        if (!str_starts_with($exception->detail(), 'Dujiao API 连接失败：') && $exception->detail() !== 'Dujiao API 返回非 JSON') {
+                            \App\Service\CcaiPurchase::update((string)$order->trade_no, ['state' => 'reconcile']);
+                        }
+                        throw $exception;
+                    }
+                    $remoteId = (string)($created['order_id'] ?? '');
+                    if (!ctype_digit($remoteId) || (int)$remoteId < 1) throw new JSONException('上游订单号异常，请到上游核对');
+                    if (!\App\Service\CcaiPurchase::rememberRemoteId((string)$order->trade_no, $remoteId)) throw new JSONException('上游订单号不一致，请人工核查');
+                    \App\Service\CcaiPurchase::update((string)$order->trade_no, ['state' => 'purchased']);
+                }
+            } elseif (preg_match('/^dujiao_order_id:(\d+)$/', trim((string)$order->shared_error), $match)) {
+                $remoteId = $match[1];
+            } else {
+                throw new JSONException('找不到上游订单号，请到上游后台核对');
+            }
+            $response = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/orders/' . $remoteId);
+            $fulfillment = $response['fulfillment'] ?? null;
+            if (!is_array($fulfillment) || ((int)$shared->type === self::TYPE_CCAI && (($fulfillment['status'] ?? '') !== 'delivered' || in_array((string)($response['status'] ?? ''), ['canceled', 'refunded', 'partially_refunded', 'partially_delivered'], true))) || trim((string)($fulfillment['payload'] ?? '')) === '') {
+                throw new SharedTradeFailure('上游仍在交付中，请稍后再试', SharedTradeFailure::UNCERTAIN, 'Dujiao API order ' . $remoteId . ' status ' . (string)($response['status'] ?? 'unknown'));
+            }
+            \App\Util\Context::set(\App\Consts\Hook::CONTEXT_SHARED_TRADE, ['trade_no' => $remoteId, 'delivery_status' => 1]);
+            return (string)$fulfillment['payload'];
+        }
         if ((int)$shared->type === 1) {
             throw new JSONException("这个货源用的协议不支持安全重试，请到上游后台核对这笔订单后，用「手动发货」补给买家");
         }
@@ -526,11 +1303,13 @@ class Shared implements \App\Service\Shared
             return (string)($found['secret'] ?? '');
         }
         return $this->trade($shared, $commodity, (string)$order->contact, (int)$order->card_num, (int)$order->card_id, (int)$order->create_device,
-            (string)$order->password, (string)$order->race, $order->sku ?: [], $order->widget, $requestNo);
+            (string)$order->password, (string)$order->race, $order->sku ?: [], $order->widget, $requestNo,
+            $order->invoice_info ? json_decode((string)$order->invoice_info, true) : null);
     }
 
     public function draftCard(\App\Model\Shared $shared, string $code, array $map = []): array
     {
+        $this->requireHeroSmsReady($shared);
         //转发前剔除 draft 以外的 <操作符>-<列> 过滤：预选列表只该按预览内容 draft 搜。否则会把访客构造的
         //search-secret/betweenStart-secret 原样转发到上游 /shared/commodity/draftCard，成为上游卡密盲注
         //预言机的跳板（哪怕上游没打补丁，本站也不当放大器）。
@@ -538,7 +1317,9 @@ class Shared implements \App\Service\Shared
 
         //≤3.1.1 的 draftCard 是 `#[Post] string $sharedCode, int $page, int $limit, string $race`
         //四个强类型注入参数，名字和必填性都和今天不一样。四个都补齐，新版本会忽略多出来的。
-        $post['sharedCode'] = $code;
+        if ((int)$shared->type !== self::TYPE_PANDA) {
+            $post['sharedCode'] = $code;
+        }
         $post['page'] = max(1, (int)($post['page'] ?? 0));
         $post['limit'] = max(1, (int)($post['limit'] ?? 0) ?: 10);
         $post['race'] = (string)($post['race'] ?? '');
@@ -601,10 +1382,11 @@ class Shared implements \App\Service\Shared
 
     public function getDraft(\App\Model\Shared $shared, string $code, int $cardId, ?string $race = null, ?array $sku = null): array
     {
+        $this->requireHeroSmsReady($shared);
         $payload = ["code" => $code, "card_id" => $cardId];
         //带上本单所选的种类与规格，让 3.8.4 起的上游在询价时就拒绝「规格不符的卡号」，别等付款后上游下单才失败；
         //更老的上游会忽略这两个参数
-        if ($race !== null || $sku !== null) {
+        if ((int)$shared->type !== self::TYPE_PANDA && ($race !== null || $sku !== null)) {
             $payload["race"] = (string)$race;
             $payload["sku"] = $sku ?: [];
         }
@@ -626,7 +1408,18 @@ class Shared implements \App\Service\Shared
 
     public function inventory(\App\Model\Shared $shared, Commodity $commodity, string $race = ""): array
     {
+        $this->requireHeroSmsReady($shared);
         $factor = SharedCurrency::factor($shared);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            $item = $this->mapleProduct($shared, (string)$commodity->shared_code);
+            $item['count'] = (int)$item['stock'];
+            return SharedCurrency::item($item, $factor);
+        }
+        if ((int)$shared->type === self::TYPE_CCAI) {
+            $item = $this->item($shared, (string)$commodity->shared_code);
+            $item['count'] = (int)$this->getItemStock($commodity, $shared, (string)$commodity->shared_code, $race);
+            return $item;
+        }
         if ($shared->type == 1) {
             $config = Ini::toArray($commodity->config);
 
@@ -678,6 +1471,25 @@ class Shared implements \App\Service\Shared
 
     public function getItemStock(Commodity $commodity, \App\Model\Shared $shared, string $code, ?string $race = null, ?array $sku = []): string
     {
+        $this->requireHeroSmsReady($shared);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            return (string)$this->mapleProduct($shared, $code)['stock'];
+        }
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true)) {
+            $config = is_array($commodity->config) ? $commodity->config : Ini::toArray((string)$commodity->config);
+            $mapping = (array)($config['shared_mapping'] ?? []);
+            $wanted = $race !== null && $race !== '' ? (int)($mapping[$race] ?? 0) : (int)($mapping['default'] ?? 0);
+            $data = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/products/' . (int)$code);
+            if (!(($data['product'] ?? [])['is_active'] ?? false)) return '0';
+            foreach ((array)(($data['product'] ?? [])['skus'] ?? []) as $skuRow) {
+                if ($wanted > 0 && (int)($skuRow['id'] ?? 0) !== $wanted) continue;
+                if (($skuRow['is_active'] ?? true) !== true || ($skuRow['stock_status'] ?? '') === 'out_of_stock') return '0';
+                if ((int)($skuRow['stock_quantity'] ?? 0) < 0) return '10000000';
+                if (($skuRow['stock_status'] ?? '') === 'unlimited') return '10000000';
+                return (string)max(0, (int)($skuRow['stock_quantity'] ?? 0));
+            }
+            return '0';
+        }
         if ($shared->type == 1) {
             $result = $this->inventory($shared, $commodity, $race);
             return isset($result['count']) ? (string)$result['count'] : "0";
@@ -750,7 +1562,48 @@ class Shared implements \App\Service\Shared
 
     public function getValuation(Commodity $commodity, \App\Model\Shared $shared, string $code, int $num, ?string $race = null, ?array $sku = [], ?int $cardId = 0): string|float|int
     {
+        $this->requireHeroSmsReady($shared);
         $factor = SharedCurrency::factor($shared);
+        if ((int)$shared->type === self::TYPE_MAPLE_PASS) {
+            $item = $this->mapleProduct($shared, $code);
+            if ($num < $item['minimum'] || $num > $item['maximum']) {
+                throw new JSONException("本商品单次可购买 {$item['minimum']} 至 {$item['maximum']} 件");
+            }
+            return SharedCurrency::amount(bcmul($item['price'], (string)$num, 6), $factor);
+        }
+        if ((int)$shared->type === self::TYPE_PANDA) {
+            $data = $this->pandaRequest('https://xmkami.com/shared/commodity/valuation', (string)$shared->app_id, (string)$shared->app_key, [
+                'code' => $code,
+                'num' => $num,
+                'race' => $race,
+                'sku' => $sku,
+                'card_id' => $cardId,
+            ]);
+            $price = $data['price'] ?? null;
+            if (!is_scalar($price) || !preg_match('/^\d+(?:\.\d+)?$/D', (string)$price)) {
+                throw new JSONException('上游报价无效，请稍后重试');
+            }
+            return (new Decimal((string)$price, 6))->mul($factor)->getAmount(6);
+        }
+        if ((int)$shared->type === self::TYPE_CCAI) {
+            $skuId = $this->dujiaoSkuId($commodity, (string)$race);
+            if ($skuId < 1) throw new JSONException('请选择有效商品规格');
+            $quote = $this->dujiaoRequest($shared, 'POST', '/api/v1/upstream/quote', [], ['sku_id' => $skuId, 'quantity' => $num]);
+            if (!is_string($quote['amount'] ?? null) || !preg_match('/^\d+(?:\.\d{1,2})?$/D', $quote['amount']) || ($quote['currency'] ?? '') !== 'CNY') throw new JSONException('上游报价无效');
+            return SharedCurrency::amount($quote['amount'], $factor);
+        }
+        if ((int)$shared->type === self::TYPE_DUJIAO_NEXT) {
+            $data = $this->dujiaoRequest($shared, 'GET', '/api/v1/upstream/products/' . (int)$code);
+            $product = $data['product'] ?? [];
+            $config = is_array($commodity->config) ? $commodity->config : Ini::toArray((string)$commodity->config);
+            $mapping = (array)($config['shared_mapping'] ?? []);
+            $wanted = $race !== null && $race !== '' ? (int)($mapping[$race] ?? 0) : (int)($mapping['default'] ?? 0);
+            foreach ((array)($product['skus'] ?? []) as $skuRow) {
+                if ($wanted > 0 && (int)($skuRow['id'] ?? 0) !== $wanted) continue;
+                return SharedCurrency::amount((float)($skuRow['price_amount'] ?? 0) * max(1, $num), $factor);
+            }
+            return 0;
+        }
         try {
             //config 为 null 的商品（没配种类/SKU）在 strict_types 下会让 Ini::toArray 抛
             //TypeError，被下面的 catch 吞成 0——表现是成本静默按本地口径记。补个转型。
@@ -982,8 +1835,28 @@ class Shared implements \App\Service\Shared
         return $this->AdjustmentAmount((int)$commodity->shared_premium_type, (float)$commodity->shared_premium, $amount);
     }
 
+    public function remoteCategoryCosts(\App\Model\Shared $shared, array $remoteItem): array
+    {
+        if ((int)$shared->type === 0
+            && $this->protocolOf($shared) === self::PROTOCOL_MODERN
+            && !array_key_exists('factory_price', $remoteItem)) {
+            return [];
+        }
+        $config = $remoteItem['config'] ?? [];
+        $config = is_array($config) ? $config : Ini::toArray((string)$config);
+        $costs = [];
+        foreach ((array)($config['category'] ?? []) as $name => $price) {
+            $value = $config['category_factory'][$name] ?? null;
+            if (!is_numeric($value) || !is_finite((float)$value) || (float)$value < 0 || (float)$value > 99999999.99) {
+                continue;
+            }
+            $costs[$name] = (new Decimal(sprintf('%.6F', (float)$value), 2))->getAmount();
+        }
+        return $costs;
+    }
+
     /**
-     * 非种类商品在上游的拿货成本，已按汇率换算。算不出来返回 null，调用方保持原值。
+     * 商品在上游的拿货成本，已按汇率换算。算不出来返回 null，调用方保持原值。
      *
      * 优先用 item() 里的 factory_price：3.6.5 起上游 item() 按请求方身份现算（calcAmount，
      * 与 inventory() 同口径，#842），不用多发请求。更早的上游 item() 不带这个字段，就改问
@@ -993,6 +1866,10 @@ class Shared implements \App\Service\Shared
     public function remoteCost(\App\Model\Shared $shared, Commodity $commodity, array $remoteItem): ?string
     {
         $value = $remoteItem['factory_price'] ?? null;
+        $categoryCosts = $this->remoteCategoryCosts($shared, $remoteItem);
+        if ($categoryCosts !== [] && (!is_numeric($value) || (float)$value <= 0)) {
+            $value = array_reduce($categoryCosts, static fn(?string $minimum, string $cost): string => $minimum === null || bccomp($cost, $minimum, 2) < 0 ? $cost : $minimum);
+        }
         if (!is_numeric($value)) {
             try {
                 $value = $this->inventory($shared, $commodity)['factory_price'] ?? null;
@@ -1050,14 +1927,9 @@ class Shared implements \App\Service\Shared
         $remoteConfig = Ini::toConfig($remoteItem['config'] ?: []);
         $_config = $remoteItem['config'] ?: [];
 
-        //没配置参数（非种类）商品的进货成本。种类/SKU 商品的成本就是下面写进 config 的
-        //category_cost / sku_cost，而没配置参数的商品成本只能落在 factory_price 这一列——
-        //以前这里从来不写、导入时又固定写 0，这类商品的成本就永远是 0。
-        //成本是上游的事实而不是加价，不受加价模板影响；但价格同步和配置同步都关着，
-        //说明站长要自己管，这里就不动它。按拿货价加价时它也是基准，所以在算价之前取。
         $cost = null;
         $followsRemote = (int)$commodity->shared_amount_sync === 1 || (int)$commodity->shared_config_sync === 1;
-        if (empty($_config['category']) && $followsRemote) {
+        if ($followsRemote) {
             $cost = $this->remoteCost($shared, $commodity, $remoteItem);
         }
 
@@ -1104,7 +1976,7 @@ class Shared implements \App\Service\Shared
         }
 
         if (!empty($_config['category'])) {
-            $base['config']['category_cost'] = $_config['category'];
+            $base['config']['category_cost'] = array_replace($_config['category'], $this->remoteCategoryCosts($shared, $remoteItem));
         }
 
         if ($cost !== null) {
@@ -1121,6 +1993,12 @@ class Shared implements \App\Service\Shared
         }
 
         if ($priceSyncable && $commodity->shared_config_sync === 1) {
+            $localConfig = Ini::toArray((string)$commodity->config);
+            if (is_array($localConfig['category_agent'] ?? null) && is_array($base['config']['category'] ?? null)) {
+                $base['config']['category_agent'] = array_intersect_key($localConfig['category_agent'], $base['config']['category']);
+            } else {
+                unset($base['config']['category_agent']);
+            }
             $commodity->config = Ini::toConfig($base['config']);
         }
 
@@ -1131,6 +2009,10 @@ class Shared implements \App\Service\Shared
             }
         }
 
+        if (in_array((int)$shared->type, [self::TYPE_DUJIAO_NEXT, self::TYPE_CCAI], true) && array_key_exists('is_active', $remoteItem) && !$remoteItem['is_active']) {
+            $commodity->status = 0;
+        }
+
         $commodity->draft_status = $remoteItem['draft_status'];
         if ($priceSyncable) {
             $commodity->draft_premium = $remoteItem['draft_premium'] > 0
@@ -1139,6 +2021,10 @@ class Shared implements \App\Service\Shared
         }
         $commodity->widget = is_array($remoteItem['widget']) ? json_encode($remoteItem['widget']) : $remoteItem['widget'];
         $commodity->stock = $remoteItem['stock'];
+        if (in_array((int)$shared->type, [self::TYPE_PANDA, self::TYPE_MAPLE_PASS], true)) {
+            $commodity->minimum = (int)($remoteItem['minimum'] ?? 0);
+            $commodity->maximum = (int)($remoteItem['maximum'] ?? 0);
+        }
 
         $commodity->shared_stock = [];
         $commodity->save();

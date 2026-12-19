@@ -44,10 +44,10 @@
                             title: "商品分类",
                             name: "category_id",
                             type: "treeSelect",
-                            placeholder: "请选择商品分类",
+                            placeholder: "点击选择已有分类，输入文字仅用于搜索",
                             dict: `category?tree=true`,
                             required: true,
-                            parent: false
+                            parent: true
                         },
                         {
                             title: "商品图标",
@@ -83,7 +83,7 @@
                             required: true
                         },
                         {title: "排序", name: "sort", type: "input", default: 1000, placeholder: "排序，越小越靠前"},
-                        {title: "状态", name: "status", type: "switch", text: "启用"},
+                        {title: "提交上架审核", name: "status", type: "switch", text: "提交|草稿", tips: "自有商品必须经管理端审核通过才会上架。修改商品内容后需重新审核，审核工单会自动创建。"},
                     ]
                 },
                 {
@@ -206,14 +206,6 @@
                     name: util.icon("fa-duotone fa-regular fa-shop-lock") + i18n(" 商品限制"),
                     form: [
                         {
-                            title: "最低购买数量",
-                            name: "minimum",
-                            type: "input",
-                            tips: "单次最低购买数量，0=不限制，默认0",
-                            default: 0,
-                            placeholder: "单次最低购买数量"
-                        },
-                        {
                             title: "最大购买数量",
                             name: "maximum",
                             type: "input",
@@ -332,6 +324,59 @@
             },
             height: "auto",
             width: "820px",
+            renderComplete: unique => {
+                const $block = $('.' + unique + ' .component-category_id');
+                const $hidden = $block.find('input[name="category_id"]');
+                const $help = $('<div class="form-text"></div>').text(i18n('请从下拉列表点击选择分类；如果没有分类，可以先快捷创建。'));
+                const $create = $('<button type="button" class="layui-btn layui-btn-primary layui-btn-sm" style="margin-top:8px"></button>').text(i18n('快捷创建分类'));
+                $block.append($help, $create);
+                $block.on('input', '.layui-select-title input', function () {
+                    if ($(this).val() !== $(this).data('selected-category')) {
+                        $hidden.val('');
+                    }
+                });
+                $block.on('click', '.ztree a', function () {
+                    setTimeout(() => {
+                        const $display = $block.find('.layui-select-title input');
+                        $display.data('selected-category', $display.val());
+                    }, 0);
+                });
+                $create.on('click', () => {
+                    const $display = $block.find('.layui-select-title input');
+                    const name = window.prompt(i18n('输入新分类名称'), $hidden.val() ? '' : ($display.val() || ''));
+                    if (name === null) return;
+                    if (!name.trim()) {
+                        message.error(i18n('分类名称不能为空'));
+                        return;
+                    }
+                    $create.prop('disabled', true);
+                    util.post('/user/api/category/quickCreate', {name: name.trim()}, response => {
+                        $create.prop('disabled', false);
+                        const id = Number(response?.data?.id);
+                        const categoryName = String(response?.data?.name || '');
+                        if (!id || !categoryName || !$block.closest('body').length) return;
+                        const filter = unique + 'category_id';
+                        const tree = layui.treeSelect.zTree(filter);
+                        if (!tree) {
+                            message.error(i18n('分类已创建，请重新打开商品表单选择'));
+                            return;
+                        }
+                        if (!tree.getNodeByParam('id', id, null)) {
+                            tree.addNodes(null, {id, name: categoryName});
+                        }
+                        layui.treeSelect.checkNode(filter, id);
+                        $hidden.val(id);
+                        $display.data('selected-category', categoryName);
+                        message.success(i18n('分类已选择，请继续填写商品'));
+                    }, response => {
+                        $create.prop('disabled', false);
+                        message.error(response?.msg || i18n('分类创建失败，请重试'));
+                    }, () => {
+                        $create.prop('disabled', false);
+                        message.error(i18n('网络异常，分类创建结果未知，请先检查分类列表'));
+                    });
+                });
+            },
             done: () => {
                 table.refresh();
             }
@@ -561,7 +606,23 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
             ]
         }
         , {
-            field: 'status', title: '状态', type: "switch", text: "上架|下架", reload: true, class: "nowrap", width: 96
+            field: 'status', title: '发布状态', class: 'nowrap', width: 150,
+            formatter: (value, item) => {
+                const review = Number(item.review_status);
+                const id = Number(item.id);
+                if (review === 2) {
+                    const checked = Number(value) === 1 ? 'checked' : '';
+                    return `<div class="nowrap layui-form layui-switch-text"><input ${checked} data-field="status" data-id="${id}" lay-filter="${table.unique}-switch" type="checkbox" lay-skin="switch" lay-text="${escapeHtml(i18n('上架|下架'))}" reload="true" aria-label="${escapeHtml(i18n('商品上下架'))}"></div>`;
+                }
+                if (review === 1) {
+                    const ticketId = Number(item.review_ticket_id);
+                    return ticketId > 0
+                        ? `<a class="a-badge a-badge-warning" href="/user/ticket/detail?id=${ticketId}">${escapeHtml(i18n('审核中 · 查看工单'))}</a>`
+                        : `<span class="a-badge a-badge-warning">${escapeHtml(i18n('审核中'))}</span>`;
+                }
+                const label = review === 3 ? i18n('已驳回 · 重新提交审核') : i18n('需要提交审核');
+                return `<button type="button" class="layui-btn layui-btn-sm submit-commodity-review" data-id="${id}">${escapeHtml(label)}</button>`;
+            }
         },
         {
             field: 'operation', title: '操作', type: 'button', class: 'nowrap', width: 210, buttons: [
@@ -653,9 +714,6 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
             field: 'purchase_count', title: '限购数量(需登录)'
         },
         {
-            field: 'minimum', title: '单次最低购买数量'
-        },
-        {
             field: 'level_disable', title: '禁用所有折扣(含优惠券)', dict: "_commodity_api_status"
         },
         {
@@ -676,6 +734,26 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
     $('.button-add').click(function () {
         modal(`<i class="fa-duotone fa-regular fa-circle-plus"></i> ${i18n('添加商品')}`);
     });
+
+    $(document).off('click.commodityReview', '.submit-commodity-review')
+        .on('click.commodityReview', '.submit-commodity-review', function () {
+            const $button = $(this);
+            const id = Number($button.attr('data-id'));
+            if (!Number.isSafeInteger(id) || id <= 0 || $button.prop('disabled')) return;
+            $button.prop('disabled', true);
+            util.post('/user/api/commodity/save', {id, status: 1}, response => {
+                message.success(response?.msg || i18n('商品已提交审核'));
+                table.refresh();
+            }, response => {
+                $button.prop('disabled', false);
+                message.error(response?.msg || i18n('提交审核失败'));
+                table.refresh();
+            }, () => {
+                $button.prop('disabled', false);
+                message.error(i18n('网络异常，请刷新列表确认提交结果'));
+                table.refresh();
+            });
+        });
 
 
     $(document).off("click", ".add-card").on("click", ".add-card", function () {

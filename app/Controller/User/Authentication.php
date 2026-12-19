@@ -7,6 +7,7 @@ use App\Controller\Base\View\User;
 use App\Model\Config;
 use App\Util\Client;
 use Kernel\Exception\ViewException;
+use Kernel\Util\Session;
 
 /**
  * Class Authentication
@@ -26,8 +27,14 @@ class Authentication extends User
             Client::redirect("/user/dashboard/index", "正在登录..", 1);
         }
 
+        Session::start();
+        Session::end();
+
         // return $this->render("登录", "Authentication/Login.html");
-        return $this->theme("登录", "LOGIN", "Authentication/Login.html");
+        return $this->theme("登录", "LOGIN", "Authentication/Login.html", [
+            'turnstile_enabled' => \App\Util\Turnstile::enabled(),
+            'turnstile_site_key' => \App\Util\Turnstile::siteKey(),
+        ]);
     }
 
     /**

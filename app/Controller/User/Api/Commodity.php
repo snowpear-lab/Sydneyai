@@ -36,6 +36,7 @@ class Commodity extends User
     public function data(): array
     {
         \App\Util\Schema::ensureCommodityControl();
+        \App\Service\CommodityReview::ready();
         $map = $_POST;
         $map['equal-owner'] = $this->getUser()->id;
         $get = new Get(\App\Model\Commodity::class);
@@ -89,6 +90,7 @@ class Commodity extends User
     public function save(Request $request): array
     {
         \App\Util\Schema::ensureCommodityControl();
+        \App\Service\CommodityReview::ready();
         $map = $request->post(flags: Filter::NORMAL);
         $user = $this->getUser();
 
@@ -155,10 +157,6 @@ class Commodity extends User
         if (($minimum !== null && $minimum < 0) || ($maximum !== null && $maximum < 0)) {
             throw new JSONException("购买数量限制不能为负数");
         }
-        if ($minimum && $maximum && $minimum > $maximum) {
-            throw new JSONException("最低购买数量不能大于最大购买数量");
-        }
-
         // widget 来自表单的 widget 组件，提交前恒做 encodeURIComponent（防输入清洗层伤 JSON）。
         // 旧版靠清洗层的隐式二次 urldecode 还原，清洗层修正（#833）后在消费点显式解码，
         // 与后台商品保存、插件/主题配置保存的惯例一致。
@@ -260,7 +258,7 @@ class Commodity extends User
             $save->addForceMap("config", (string)$map['config']);
         }
         $save->enableCreateTime();
-        $saved = DB::transaction(function () use ($save, $map, $id, $user) {
+        $saved = DB::transaction(function () use ($save, $map, $id, $user, $isCreate, $allowed) {
             // Keep the lock order identical to category deletion: target
             // Category first, then the existing Commodity row when editing.
             if (array_key_exists('category_id', $map)) {
@@ -274,6 +272,7 @@ class Commodity extends User
                 }
             }
 
+            $lockedCommodity = null;
             if ($id > 0) {
                 $lockedCommodity = \App\Model\Commodity::query()
                     ->where('owner', (int)$user->id)
@@ -288,7 +287,26 @@ class Commodity extends User
                 }
             }
 
-            return $this->query->save($save);
+            $contentChange = $isCreate || array_intersect(array_keys($map), array_diff($allowed, ['status'])) !== [];
+            $requested = (int)($map['status'] ?? $lockedCommodity?->status ?? 0) === 1;
+            $reviewRequired = $contentChange || (int)($lockedCommodity?->review_status ?? 0) !== 2;
+            if ($reviewRequired) {
+                $save->addForceMap('status', 0);
+            }
+            if (!$this->query->save($save)) {
+                throw new JSONException('商品保存失败');
+            }
+            $updated = $id > 0
+                ? \App\Model\Commodity::query()->findOrFail($id)
+                : \App\Model\Commodity::query()->where('code', (string)$map['code'])->firstOrFail();
+            if ($reviewRequired) {
+                $pending = $updated->review_ticket_id
+                    ? \App\Model\Ticket::query()->find($updated->review_ticket_id) : null;
+                if ($contentChange || !$requested || !$pending || (int)$pending->status >= 2) {
+                    \App\Service\CommodityReview::submit($updated, $user, $requested);
+                }
+            }
+            return true;
         });
         if (!$saved) {
             throw new JSONException("保存失败，请检查信息填写是否完整");
@@ -309,7 +327,10 @@ class Commodity extends User
                 LangRecycle::release(array_diff($before, $after));
             }
         }
-        return $this->json(200, '（＾∀＾）保存成功');
+        $updated = \App\Model\Commodity::query()->find($changedId);
+        return $this->json(200, (int)$updated?->review_status === 1
+            ? '商品已提交审核，审核工单已自动发送至管理端，通过后才会上架'
+            : '保存成功', ['review_status' => (int)$updated?->review_status]);
     }
 
 

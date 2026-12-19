@@ -370,6 +370,7 @@ class Commodity extends Manage
             $val['share_url'] = $url . "/item/{$val['id']}";
             //顶级分类 -> 子分类 -> 商品所属分类
             $val['category_path'] = \App\Model\Category::resolvePath((int)($val['category_id'] ?? 0), $categoryFlatMap);
+            $val['specification_prices'] = $this->specificationPrices($val);
             $outage = $skuOutages[(int)$val['id']] ?? null;
             $val['sku_combo_count'] = $outage['combos'] ?? 0;
             $val['sku_out_count'] = $outage['out'] ?? 0;
@@ -378,6 +379,70 @@ class Commodity extends Manage
 
 
         return $this->json(data: $data);
+    }
+
+    private function specificationPrices(array $item): array
+    {
+        try {
+            $config = Ini::toArray((string)($item['config'] ?? ''));
+        } catch (JSONException) {
+            return [];
+        }
+
+        $rows = [];
+        foreach ((array)($config['category'] ?? []) as $name => $price) {
+            if (!is_numeric($price)) continue;
+            $rows[] = [
+                'name' => (string)$name,
+                'price' => $price,
+                'cost' => $config['category_cost'][$name] ?? '',
+                'agents' => $config['category_agent'][$name] ?? [],
+            ];
+        }
+        return $rows;
+    }
+
+    private function applySpecificationPrices(string $source, mixed $payload, array $agentLevelIds, bool $shared): string
+    {
+        $rows = is_string($payload) ? json_decode(rawurldecode($payload), true) : null;
+        if (!is_array($rows) || $rows === [] || array_keys($rows) !== range(0, count($rows) - 1)) {
+            throw new JSONException('规格价格格式不正确');
+        }
+        $config = Ini::toArray($source);
+        $amount = static function (mixed $value, bool $allowZero): string {
+            if (!is_string($value) || !preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', $value) || (!$allowZero && (float)$value <= 0)) {
+                throw new JSONException('规格价格请输入有效金额，最多两位小数；对接售价和代理价必须大于零');
+            }
+            return bcadd($value, '0', 2);
+        };
+
+        foreach ($rows as $row) {
+            $name = $row['name'] ?? null;
+            if (!is_string($name) || !isset($config['category'][$name]) || !is_array($row['agents'] ?? null)) {
+                throw new JSONException('规格已变更，请刷新后重新编辑');
+            }
+            if (array_key_exists('price', $row)) {
+                $config['category'][$name] = $amount($row['price'], !$shared);
+            }
+            if (array_key_exists('cost', $row)) {
+                if ($row['cost'] === '') {
+                    unset($config['category_cost'][$name]);
+                } else {
+                    $config['category_cost'][$name] = $amount($row['cost'], true);
+                }
+            }
+            foreach ($row['agents'] as $levelId => $price) {
+                if ((string)(int)$levelId !== (string)$levelId || !in_array((int)$levelId, $agentLevelIds, true)) {
+                    throw new JSONException('代理等级已变更，请刷新后重新编辑');
+                }
+                if ($price === '') {
+                    unset($config['category_agent'][$name][$levelId]);
+                } else {
+                    $config['category_agent'][$name][$levelId] = $amount($price, false);
+                }
+            }
+        }
+        return Ini::toConfig($config);
     }
 
     /**
@@ -404,6 +469,7 @@ class Commodity extends Manage
      */
     public function save(Request $request): array
     {
+        \App\Service\CommodityReview::ready();
         \App\Util\Schema::ensureCommodityControl();
         \App\Util\Schema::ensureCommodityDeliveryAuto();
         \App\Util\Schema::ensureCommoditySharedLeaveMessage();
@@ -452,8 +518,30 @@ class Commodity extends Manage
             throw new JSONException('商品不存在');
         }
 
+        $agentLevels = \App\Model\BusinessLevel::query()->orderBy('price')->orderBy('id')->limit(3)->pluck('id');
+        $agentPriceUpdates = [];
+        foreach ($agentLevels as $agentLevelId) {
+            $key = 'agent_price_' . $agentLevelId;
+            if (!array_key_exists($key, $raw)) {
+                continue;
+            }
+            if (!is_scalar($raw[$key])) {
+                throw new JSONException('代理价格格式不正确');
+            }
+            $value = trim((string)$raw[$key]);
+            if ($value === '') {
+                $agentPriceUpdates[(string)$agentLevelId] = null;
+                continue;
+            }
+            if (!is_numeric($value) || !is_finite((float)$value) || (float)$value <= 0 || (float)$value > 99999999.99 || !preg_match('/^\d+(?:\.\d{1,2})?$/', $value)) {
+                throw new JSONException('代理价格请输入大于零的金额，最多保留两位小数；留空使用商品原有默认价格');
+            }
+            $agentPriceUpdates[(string)$agentLevelId] = number_format((float)$value, 2, '.', '');
+        }
+
         // create new
         if ($id === 0) {
+            $map['user_price'] ??= 0;
             if (trim((string)($map['name'] ?? '')) === '') {
                 throw new JSONException("商品名称不能为空哦(｡￫‿￩｡)");
             }
@@ -483,7 +571,7 @@ class Commodity extends Manage
             if ((int)$map['shared_premium_type'] === \App\Model\PriceTemplate::SHARED_PREMIUM_TYPE) {
                 $templateId = (int)($map['shared_premium_template'] ?? 0);
                 if ($templateId < 1 || !\App\Model\PriceTemplate::query()->whereKey($templateId)->exists()) {
-                    throw new JSONException('加价模式选择了加价模板，请再选择一个有效的模板');
+                    throw new JSONException('定价模式选择了优惠模板，请再选择一个有效的模板');
                 }
                 $map['shared_premium_template'] = $templateId;
             } else {
@@ -539,9 +627,6 @@ class Commodity extends Manage
         //封面是可选字段，允许清空（移除商品封面图）
         $save->allowEmpty = ['cover'];
         $save->setMap($map, $allowed);
-        if (array_key_exists('config', $map)) {
-            $save->addForceMap('config', $map['config'] ?? '');
-        }
         $newCode = '';
         if ($id === 0) {
             $newCode = strtoupper(Str::generateRandStr(16));
@@ -552,7 +637,7 @@ class Commodity extends Manage
         }
         $save->enableCreateTime();
         $owner = $current ? (int)$current->owner : 0;
-        $saved = DB::transaction(function () use ($save, $map, $id, $owner) {
+        $saved = DB::transaction(function () use ($save, $map, $id, $owner, $agentPriceUpdates, $raw, $agentLevels) {
             // Category deletion uses the same Category -> Commodity lock order.
             // Holding the target category row until the commodity write commits
             // prevents a create/move from racing a physical category deletion.
@@ -567,6 +652,8 @@ class Commodity extends Manage
                 }
             }
 
+            $agentPrices = [];
+            $lockedCommodity = null;
             if ($id > 0) {
                 $lockedCommodity = \App\Model\Commodity::query()
                     ->where('id', $id)
@@ -576,9 +663,39 @@ class Commodity extends Manage
                 if (!$lockedCommodity) {
                     throw new JSONException('商品不存在');
                 }
+                $agentPrices = json_decode((string)($lockedCommodity->merchant_prices ?? ''), true);
+                $agentPrices = is_array($agentPrices) ? $agentPrices : [];
                 if ((int)$lockedCommodity->ban === 1 && (int)($map['status'] ?? 0) === 1) {
                     throw new JSONException('该商品已被平台下架，请先解除平台下架');
                 }
+                if ($owner > 0 && (int)$lockedCommodity->review_status !== 2 && (int)($map['status'] ?? 0) === 1) {
+                    throw new JSONException('请先在商品审核工单中通过审核');
+                }
+                if ($owner > 0 && (int)$lockedCommodity->review_status === 1) {
+                    throw new JSONException('商品正在审核中，请通过审核工单处理；修改内容请让商户重新提交');
+                }
+            }
+
+            if ($agentPriceUpdates !== []) {
+                foreach ($agentPriceUpdates as $levelId => $price) {
+                    if ($price === null) {
+                        unset($agentPrices[$levelId]);
+                    } else {
+                        $agentPrices[$levelId] = $price;
+                    }
+                }
+                $save->addForceMap('merchant_prices', json_encode($agentPrices, JSON_THROW_ON_ERROR));
+            }
+
+            if (isset($raw['specification_prices']) && $raw['specification_prices'] !== '') {
+                $save->addForceMap('config', $this->applySpecificationPrices(
+                    (string)($map['config'] ?? $lockedCommodity?->config ?? ''),
+                    $raw['specification_prices'],
+                    $agentLevels->map(static fn($levelId): int => (int)$levelId)->all(),
+                    (int)($map['shared_id'] ?? $lockedCommodity?->shared_id ?? 0) > 0
+                ));
+            } elseif (array_key_exists('config', $map)) {
+                $save->addForceMap('config', $map['config'] ?? '');
             }
 
             return $this->query->save($save);
@@ -810,6 +927,7 @@ class Commodity extends Manage
      */
     public function status(): array
     {
+        \App\Service\CommodityReview::ready();
         $list = $this->commodityIds($_POST['list'] ?? []);
         $rawStatus = (string)($_POST['status'] ?? '');
         if ($list === [] || !in_array($rawStatus, ['0', '1'], true)) {
@@ -820,6 +938,9 @@ class Commodity extends Manage
         $count = \App\Model\Commodity::query()
             ->whereIn('id', $list)
             ->when($status === 1, fn(Builder $builder) => $builder->where('ban', 0))
+            ->when($status === 1, fn(Builder $builder) => $builder->where(function (Builder $query): void {
+                $query->where('owner', 0)->orWhere('review_status', 2);
+            }))
             ->update(['status' => $status]);
         if ($count > 0) {
             $ebAction = 'status';
@@ -927,7 +1048,7 @@ class Commodity extends Manage
                     ->update($sharedChanges);
             $template = $templateId > 0 ? $this->switchPriceTemplate($selectedIds, $templateId) : [];
             if ($template !== [] && $template['template_count'] === 0 && $baseChanges === [] && $sharedChanges === []) {
-                throw new JSONException('所选商品都不能切换加价模板：只有主站的对接商品可以切换，自动货源托管的商品请到托管设置里修改');
+                throw new JSONException('所选商品都不能切换优惠模板：只有主站的对接商品可以切换，自动货源托管的商品请到托管设置里修改');
             }
 
             return [
@@ -953,7 +1074,7 @@ class Commodity extends Manage
         if ($templateId > 0) {
             ManageLog::log(
                 $this->getManage(),
-                "[批量设置]商品 {$result['selected_count']} 个切换加价模板 #{$templateId}，实际切换 {$result['template_count']} 个"
+                "[批量设置]商品 {$result['selected_count']} 个切换优惠模板 #{$templateId}，实际切换 {$result['template_count']} 个"
             );
         }
         return $this->json(200, '更新成功', $result);
@@ -972,7 +1093,7 @@ class Commodity extends Manage
             || !preg_match('/^[1-9]\d{0,9}$/D', (string)$value)
             || !\App\Model\PriceTemplate::query()->whereKey((int)$value)->exists()
         ) {
-            throw new JSONException('请选择有效的加价模板');
+            throw new JSONException('请选择有效的优惠模板');
         }
         return (int)$value;
     }

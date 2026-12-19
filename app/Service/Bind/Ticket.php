@@ -146,7 +146,7 @@ class Ticket implements \App\Service\Ticket
         }
 
         $type = $this->filterValue($filter, 'type', 'equal-type');
-        if ($type !== null && in_array((int)$type, [0, 1], true)) {
+        if ($type !== null && in_array((int)$type, [0, 1, 2], true)) {
             $builder->where('type', (int)$type);
         }
 
@@ -221,6 +221,9 @@ class Ticket implements \App\Service\Ticket
 
     private function typeText(int $type): string
     {
+        if ($type === TicketModel::TYPE_COMMODITY_REVIEW) {
+            return '商品发布审核';
+        }
         return $type === TicketModel::TYPE_AFTER_SALE ? '售后支持' : '售前咨询';
     }
 
@@ -1094,6 +1097,9 @@ class Ticket implements \App\Service\Ticket
             }
             if ((int)$ticket->status >= TicketModel::STATUS_RESOLVED) {
                 throw new JSONException('工单已结束，无法继续回复');
+            }
+            if ((int)$ticket->type === TicketModel::TYPE_COMMODITY_REVIEW && $mode === 'resolve') {
+                throw new JSONException('商品审核工单请使用通过或驳回按钮处理');
             }
             $content = $this->cleanContent($content, null, $manage);
 

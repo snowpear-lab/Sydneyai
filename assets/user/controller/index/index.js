@@ -1,5 +1,64 @@
 !function () {
+    if (typeof window.__stockListDestroy === 'function') window.__stockListDestroy();
     const $SwitchCategory = $(`.switch-category`), $ItemList = $(`.item-list`), categoryId = getVar("CAT_ID");
+    let stockListActive = true;
+    let stockRefreshTimer;
+    let stockGeneration = 0;
+
+    function refreshStock() {
+        window.clearTimeout(stockRefreshTimer);
+        const generation = ++stockGeneration;
+        if (document.hidden) {
+            stockRefreshTimer = window.setTimeout(refreshStock, 30000);
+            return;
+        }
+        const cards = $ItemList.find('.item-card-cell').toArray();
+        let cursor = 0;
+        async function worker() {
+            while (stockListActive && generation === stockGeneration && cursor < cards.length) {
+                const card = cards[cursor++];
+                try {
+                    const response = await fetch('/user/api/index/stock', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                        body: new URLSearchParams({item_id: card.dataset.id})
+                    });
+                    const result = await response.json();
+                    if (!stockListActive || generation !== stockGeneration || result.code !== 200) continue;
+                    const state = Number(result.data.stock_state);
+                    if (!Number.isFinite(state)) continue;
+                    const soldOut = state === 0;
+                    const $card = $(card);
+                    const $body = $card.find('.acg-card').toggleClass('soldout', soldOut);
+                    $card.attr('href', soldOut ? 'javascript:void(0);' : `/item/${card.dataset.id}`);
+                    $card.find('.stock-status').removeClass('badge-soft-danger badge-soft-warning badge-soft-success')
+                        .addClass(soldOut ? 'badge-soft-danger' : state === 1 ? 'badge-soft-warning' : 'badge-soft-success')
+                        .text(i18n(soldOut ? '售罄' : state === -1 ? '库存待确认' : state === 1 ? '库存少量' : '库存充足'));
+                    if (soldOut && !$body.find('.soldout-ribbon').length) {
+                        $('<div class="soldout-ribbon"></div>').text(i18n('售罄')).appendTo($body);
+                    } else if (!soldOut) {
+                        $body.find('.soldout-ribbon').remove();
+                    }
+                } catch (error) {
+                }
+            }
+        }
+        Promise.all(Array.from({length: Math.min(4, cards.length)}, worker)).then(() => {
+            if (stockListActive && generation === stockGeneration) {
+                stockRefreshTimer = window.setTimeout(refreshStock, 30000);
+            }
+        });
+    }
+    function destroyStockList() {
+        stockListActive = false;
+        stockGeneration++;
+        window.clearTimeout(stockRefreshTimer);
+        $(document).off('pjax:beforeReplace.stockList', destroyStockList);
+        if (window.__stockListDestroy === destroyStockList) delete window.__stockListDestroy;
+    }
+    window.__stockListDestroy = destroyStockList;
+    $(document).off('pjax:beforeReplace.stockList').one('pjax:beforeReplace.stockList', destroyStockList);
 
 
     function _PushCommodityList(data) {
@@ -12,7 +71,9 @@
         }
 
         data.forEach(item => {
-            const isSoldOut = item.stock == 0;
+            const stockState = Number(item.stock_state);
+            const isSoldOut = stockState === 0;
+            const stockLabel = isSoldOut ? i18n('售罄') : stockState === -1 ? i18n('库存待确认') : stockState === 1 ? i18n('库存少量') : i18n('库存充足');
             $ItemList.append(`<a href="${!isSoldOut ? `/item/${item.id}` : `javascript:void(0);`}" class="item-card-cell" data-id="${item.id}">
           <div class="acg-card ${isSoldOut ? `soldout` : ``}">
             <div class="acg-thumb" style="background: url('${item.cover}') center/cover no-repeat;"></div>
@@ -23,15 +84,16 @@
               ${item.recommend == 1 ? `<span class="badge-soft badge-soft-primary">${i18n('推荐')}</span>` : ``}
               </div>
               <p class="goods-title">${i18n(item.name)}</p>
-              <div class="stat-row mb-1">
+              <div class="stat-row mb-1" style="flex-wrap:wrap;gap:6px">
                 <div class="price"><span class="unit">${format.currencySymbol()}</span>${item.price}</div>
+                <span class="badge-soft stock-status ${isSoldOut ? 'badge-soft-danger' : stockState === 1 ? 'badge-soft-warning' : 'badge-soft-success'}">${stockLabel}</span>
               </div>
-              <div class="stat-bottom"><span>${i18n('库存：')}${item.stock}</span><span>${i18n('已售：')}${item.order_sold}</span></div>
             </div>
             ${isSoldOut ? `<div class="soldout-ribbon">${i18n('售罄')}</div>` : ``}
           </div>
         </a>`);
         });
+        refreshStock();
     }
 
     //商品标签（#807）：后台配置的彩色标签，排在系统徽章之前

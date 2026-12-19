@@ -37,6 +37,7 @@ class Ticket extends Model
 {
     public const TYPE_PRE_SALE = 0;
     public const TYPE_AFTER_SALE = 1;
+    public const TYPE_COMMODITY_REVIEW = 2;
 
     public const PRIORITY_LOW = 0;
     public const PRIORITY_MEDIUM = 1;

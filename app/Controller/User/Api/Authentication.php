@@ -124,7 +124,7 @@ class Authentication extends User
         $user->app_key = strtoupper(Str::generateRandStr(16));
         $user->create_time = Date::current();
         $user->status = 1;
-        $user->avatar = "/favicon.ico";
+        $user->avatar = '/favicon.ico';
 
         //分站上级
         if ($business = \App\Model\Business::get()) {
@@ -171,6 +171,12 @@ class Authentication extends User
 
 
         hook(Hook::USER_API_AUTH_REGISTER_AFTER, $user);
+        if ($user->email !== null && (string)$user->email !== '') {
+            try {
+                $this->email->sendWelcome((string)$user->email, (string)$user->username);
+            } catch (\Throwable) {
+            }
+        }
         if ($riskHeld) {
             return $this->json(200, $risk->message("注册成功，账号正在人工审核中，通过后即可登录"));
         }
@@ -364,6 +370,8 @@ class Authentication extends User
         if (Throttle::tooMany("login:ip:{$ip}", 30, 300)) {
             throw new JSONException("登录尝试过于频繁，请稍后再试");
         }
+
+        \App\Util\Turnstile::verify($this->request->post('turnstile_token', flags: Filter::NORMAL), Client::getDomain());
 
         $loginVerification = (int)Config::get("login_verification");
 

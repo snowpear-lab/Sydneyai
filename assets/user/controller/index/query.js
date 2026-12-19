@@ -3,11 +3,12 @@
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[c]);
 
-    function _QueryOrders(keywords) {
+    function _QueryOrders(keywords, password) {
         util.post({
             url: "/user/api/index/query",
             data: {
                 keywords: keywords,
+                password: password,
                 page: 1,
                 limit: 10
             },
@@ -266,7 +267,7 @@
         }
 
         _ShowLoading();
-        _QueryOrders(keywords);
+        _QueryOrders(keywords, data?.password ?? '');
     });
 
     if (/^\d{18}$/.test(util.getParam("tradeNo"))) {

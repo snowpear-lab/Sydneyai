@@ -27,6 +27,7 @@ use App\Util\Client;
 use App\Util\Currency;
 use App\Util\Date;
 use App\Util\Ini;
+use App\Util\MerchantPricing;
 use App\Util\PayConfig;
 use App\Util\PayFactory;
 use App\Util\PayProfile;
@@ -51,6 +52,9 @@ class Order implements \App\Service\Order
         'factory_price',
         'price',
         'user_price',
+        'merchant_prices',
+        'promotion_commission',
+        'promotion_profit_percent',
         'delivery_way',
         'delivery_auto_mode',
         'delivery_message',
@@ -120,31 +124,31 @@ class Order implements \App\Service\Order
 
     public function calcAmount(int $owner, int $num, Commodity $commodity, ?UserGroup $group, ?string $race = null, bool $disableSubstation = false, ?array $sku = []): float
     {
-        $premium = 0;
-
-        $bus = Business::get(Client::getDomain());
-        if ($bus && !$disableSubstation) {
-            if ($userCommodity = UserCommodity::getCustom($bus->user_id, $commodity->id)) {
-                $premium = (float)$userCommodity->premium;
-            }
-        }
-
         $commodity = clone $commodity;
+        if (MerchantPricing::usesMemberPrice($commodity, $num)) {
+            $group = null;
+        }
 
         $userDefinedConfig = Commodity::parseGroupConfig((string)$commodity->level_price, $group);
 
         $this->parseConfig($commodity, $group);
         $config = (array)$commodity->config;
 
-        //会员价留空(0)时回退零售价，避免"忘填会员价 = 登录用户 0 元白嫖"
-        $price = $owner == 0 ? $commodity->price : $commodity->memberPrice();
+        //会员价是商户拿货价：普通登录用户仍按零售价；主站商户满 5 件、分站/共享商户按会员价。
+        $price = MerchantPricing::basePrice($commodity, $num);
+
+        $ratio = MerchantPricing::memberPriceRatio($commodity, $num);
+        if ($ratio !== null) {
+            MerchantPricing::scaleConfigSections($config, $ratio);
+        }
+        MerchantPricing::applyCategoryAgentPrice($commodity, $config, $num, $race);
 
         if (!empty($race) && isset($config['category'][$race])) {
             $price = (float)$config['category'][$race];
         }
 
         if ($commodity->level_disable == 1) {
-            return (int)(string)(($num * ($price + $premium)) * 100) / 100;
+            return (int)(string)(($num * $price) * 100) / 100;
         }
 
         if ($userDefinedConfig && $userDefinedConfig['amount'] > 0) {
@@ -186,7 +190,6 @@ class Order implements \App\Service\Order
             }
         }
 
-        $price += $premium;
         return (int)(string)(($num * $price) * 100) / 100;
     }
 
@@ -207,8 +210,12 @@ class Order implements \App\Service\Order
         }
 
         $commodity = clone $commodity;
-        //会员价留空(0)时回退零售价，避免"忘填会员价 = 登录用户 0 元白嫖"
-        $price = (new Decimal($group ? $commodity->memberPrice() : $commodity->price, 2));
+        if (MerchantPricing::usesMemberPrice($commodity, $num)) {
+            $group = null;
+        }
+        //会员价留空(0)时回退零售价，避免"忘填会员价 = 登录用户 0 元白嫖"；
+        //会员价本身只给开通商户权限且满足拿货门槛的账号使用。
+        $price = new Decimal(MerchantPricing::basePrice($commodity, $num), 2);
 
         $levelPrice = $this->userDefinedPrice($commodity, $group);
         if ($levelPrice && $levelPrice['amount'] > 0 && $levelPrice['amount'] < $price->getAmount()) {
@@ -216,6 +223,14 @@ class Order implements \App\Service\Order
         }
 
         $this->parseConfig($commodity, $group);
+
+        $ratio = MerchantPricing::memberPriceRatio($commodity, $num);
+        $config = (array)$commodity->config;
+        if ($ratio !== null) {
+            MerchantPricing::scaleConfigSections($config, $ratio);
+        }
+        MerchantPricing::applyCategoryAgentPrice($commodity, $config, $num, $race);
+        $commodity->config = $config;
 
         if (!empty($race) && !empty($commodity->config['category'])) {
             $_race = $commodity->config['category'];
@@ -225,7 +240,7 @@ class Order implements \App\Service\Order
             }
 
             $price = (new Decimal($_race[$race], 2));
-            if (is_array($commodity->config['category_wholesale'])) {
+            if (is_array($commodity->config['category_wholesale'] ?? null)) {
                 if (array_key_exists($race, $commodity->config['category_wholesale'])) {
                     $list = $commodity->config['category_wholesale'][$race];
                     krsort($list);
@@ -240,7 +255,7 @@ class Order implements \App\Service\Order
             }
 
         } else {
-            if (is_array($commodity->config['wholesale'])) {
+            if (is_array($commodity->config['wholesale'] ?? null)) {
                 $list = $commodity->config['wholesale'];
                 krsort($list);
                 foreach ($list as $k => $v) {
@@ -390,13 +405,8 @@ class Order implements \App\Service\Order
 
         $config = Ini::toArray($commodity->config ?: "") ?: [];
 
-        if (!empty($race) && !empty($config['category_cost'])) {
-            $_race = $config['category_cost'];
-            if (isset($_race[$race])) {
-                $price = (new Decimal($_race[$race], 2));
-            } else {
-                $price = (new Decimal(0, 2));
-            }
+        if ($race !== null && isset($config['category_cost'][$race])) {
+            $price = new Decimal($config['category_cost'][$race], 2);
         }
 
         if (!empty($sku) && !empty($config['sku_cost'])) {
@@ -682,6 +692,15 @@ class Order implements \App\Service\Order
             throw new JSONException("商品不存在");
         }
 
+        $invoiceDetails = \App\Util\DujiaoInvoice::details($map);
+        $invoice = null;
+        if ($invoiceDetails !== null) {
+            $invoice = [
+                'details' => $invoiceDetails,
+                'quote' => \App\Util\DujiaoInvoice::quote($commodity, $invoiceDetails['type'], $num, $race),
+            ];
+        }
+
         if ($commodity->status != 1) {
             throw new JSONException("当前商品已停售");
         }
@@ -695,10 +714,6 @@ class Order implements \App\Service\Order
             if ($owner == 0) {
                 throw new JSONException("请先登录后再购买哦");
             }
-        }
-
-        if ($commodity->minimum > 0 && $num < $commodity->minimum) {
-            throw new JSONException("本商品最少购买{$commodity->minimum}个");
         }
 
         if ($commodity->maximum > 0 && $num > $commodity->maximum) {
@@ -808,8 +823,14 @@ class Order implements \App\Service\Order
             $stock = $shopService->getItemStock($commodity, $race, $sku);
         }
 
-        if (($stock == 0 || $num > $stock)) {
+        if (!is_numeric($stock) && (int)($commodity->shared?->type ?? -1) === \App\Service\Bind\Shared::TYPE_PANDA) {
+            $this->shared->inventoryState($commodity->shared, $commodity, $cardId, $num, $race);
+        } elseif (!is_numeric($stock) || (float)$stock <= 0 || $num > (float)$stock) {
             throw new JSONException("库存不足");
+        }
+
+        if ($invoice !== null && (!is_numeric($rent) || bccomp((string)$rent, $invoice['quote']['goods'], 2) !== 0)) {
+            throw new JSONException('商品价格已变动，请刷新页面后重新下单');
         }
 
         PurchaseLimit::assert($commodity, (int)$owner, (int)$num);
@@ -828,7 +849,7 @@ class Order implements \App\Service\Order
                 $_level = BusinessLevel::query()->find($_user->business_level);
                 $rebate = (new Decimal($amount))->sub((new Decimal($amount))->mul($_level->cost)->getAmount())->getAmount();
             } else {
-                $amount = $shopService->getSubstationPrice($commodity, $amount);
+                $amount = $shopService->getSubstationPrice($commodity, $amount, $num);
                 $_userGroup = UserGroup::get($_user->recharge);
 
                 $rebate = (new Decimal($amount))->sub($this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $_userGroup))->getAmount();
@@ -847,8 +868,31 @@ class Order implements \App\Service\Order
 
             $x_amount = $this->valuation($commodity, $num, $race, $sku, $cardId, $coupon, $x_userGroup);
 
-            if ($rebate > 0) {
-                $x_amount = $shopService->getSubstationPrice($commodity, $x_amount);
+            $fixed = null;
+            if ((int)$commodity->owner === 0) {
+                $sellerShare = $business ? (string)$rebate : null;
+                $fixed = \App\Util\Promotion::profitCommission(
+                    $commodity->promotion_profit_percent,
+                    (string)$amount,
+                    (string)$rent,
+                    $sellerShare
+                );
+                if ($fixed === null) {
+                    $fixed = \App\Util\Promotion::fixedCommission(
+                        $commodity->promotion_commission,
+                        $num,
+                        (string)$amount,
+                        $sellerShare
+                    );
+                }
+            }
+            if ($fixed !== null) {
+                $divideAmount = $fixed;
+                if ($business && bccomp($fixed, '0', 2) > 0) {
+                    $rebate = bcsub((string)$rebate, $fixed, 2);
+                }
+            } elseif ($rebate > 0) {
+                    $x_amount = $shopService->getSubstationPrice($commodity, $x_amount, $num);
 
                 $x_divideAmount = (new Decimal($amount))->sub($x_amount)->getAmount();
                 if ($rebate > $x_divideAmount) {
@@ -864,6 +908,18 @@ class Order implements \App\Service\Order
 
         if ($commodity->shared) {
             $this->assertNotBelowUpstreamCost((int)$commodity->id, $quotedRent, $amount, $rebate, $divideAmount, !empty($coupon) && $num == 1);
+        }
+
+        if ($invoice !== null) {
+            $customerFee = \App\Util\DujiaoInvoice::customerFee($invoiceDetails['type'], (string)$amount, $invoice['quote']);
+            $expectedFee = $map['dj_invoice_fee_expected'] ?? null;
+            if (!is_scalar($expectedFee) || !preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', (string)$expectedFee)
+                || bccomp((string)$expectedFee, $customerFee, 2) !== 0) {
+                throw new JSONException('开票费用已变动，请刷新价格后重新下单');
+            }
+            $invoice['customer_fee'] = $customerFee;
+            $amount = (new Decimal($amount, 2))->add($customerFee)->getAmount();
+            $rent = (new Decimal($rent, 2))->add($invoice['quote']['fee'])->getAmount();
         }
 
         $pay = Pay::query()->find($payId);
@@ -885,8 +941,11 @@ class Order implements \App\Service\Order
 
         //挂起订单要写 shared_error；补列是 DDL，会隐式提交，必须在事务外做
         \App\Util\Schema::ensureOrderSharedError();
+        if ($invoice !== null) {
+            \App\Util\Schema::ensureOrderInvoice();
+        }
         DB::connection()->getPdo()->exec("set session transaction isolation level serializable");
-        $result = Db::transaction(function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain) {
+        $result = Db::transaction(function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
 
             if ((int)$lockedCommodity->status !== 1) {
@@ -897,9 +956,6 @@ class Order implements \App\Service\Order
 
             if (((int)$lockedCommodity->only_user === 1 || (int)$lockedCommodity->purchase_count > 0) && $owner === 0) {
                 throw new JSONException('请先登录后再购买哦');
-            }
-            if ((int)$lockedCommodity->minimum > 0 && $num < (int)$lockedCommodity->minimum) {
-                throw new JSONException("本商品最少购买{$lockedCommodity->minimum}个");
             }
             if ((int)$lockedCommodity->maximum > 0 && $num > (int)$lockedCommodity->maximum) {
                 throw new JSONException("本商品单次最多购买{$lockedCommodity->maximum}个");
@@ -926,6 +982,9 @@ class Order implements \App\Service\Order
             $date = Date::current();
             $order = new  \App\Model\Order();
             $order->widget = $widget;
+            if ($invoice !== null) {
+                $order->invoice_info = json_encode($invoice, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            }
 
             $order->leave_message = $lockedCommodity->leave_message;
             $order->owner = $owner;
@@ -1240,7 +1299,7 @@ class Order implements \App\Service\Order
         if ($shared) {
             \App\Util\Context::set(Hook::CONTEXT_SHARED_TRADE, null);
             try {
-                $order->secret = $this->shared->trade($shared, $commodity, $order->contact, $order->card_num, (int)$order->card_id, $order->create_device, (string)$order->password, (string)$order->race, $order->sku ?: [], $order->widget, $order->trade_no);
+                $order->secret = $this->shared->trade($shared, $commodity, $order->contact, $order->card_num, (int)$order->card_id, $order->create_device, (string)$order->password, (string)$order->race, $order->sku ?: [], $order->widget, $order->trade_no, $order->invoice_info ? json_decode((string)$order->invoice_info, true) : null);
                 $held = false;
             } catch (JSONException $e) {
                 if (!$this->shouldHoldSharedFailure($e)) {
@@ -1252,6 +1311,13 @@ class Order implements \App\Service\Order
                 $order->delivery_status = 0;
                 $order->shared_error = self::sharedFailureReason($e);
                 $held = true;
+            }
+            if ((int)$shared->type === \App\Service\Bind\Shared::TYPE_PANDA) {
+                $actualTrade = (array)\App\Util\Context::get(Hook::CONTEXT_SHARED_TRADE);
+                $actualAmount = $actualTrade['amount'] ?? null;
+                if (is_scalar($actualAmount) && preg_match('/^\d+(?:\.\d+)?$/D', (string)$actualAmount)) {
+                    $order->rent = \App\Util\SharedCurrency::amount((string)$actualAmount, \App\Util\SharedCurrency::factor($shared));
+                }
             }
             if (!$held) {
                 $order->delivery_status = 1;
@@ -1450,6 +1516,9 @@ class Order implements \App\Service\Order
         if ((int)$order->status !== 1) {
             throw new JSONException("仅已支付订单可以重新取货");
         }
+        if ((int)$order->refund_status !== \App\Model\Order::REFUND_NONE || (int)$order->delivery_status === 1) {
+            throw new JSONException("已退款或已发货的订单不能重新取货");
+        }
         if (trim((string)$order->shared_error) === '') {
             throw new JSONException("这笔订单没有上游异常，不需要重新取货");
         }
@@ -1470,6 +1539,11 @@ class Order implements \App\Service\Order
         $order->delivery_status = 1;
         $order->shared_error = null;
         $sharedTrade = (array)\App\Util\Context::get(Hook::CONTEXT_SHARED_TRADE) + ['trade_no' => '', 'delivery_status' => null];
+        if ((int)$shared->type === \App\Service\Bind\Shared::TYPE_PANDA
+            && is_scalar($sharedTrade['amount'] ?? null)
+            && preg_match('/^\d+(?:\.\d+)?$/D', (string)$sharedTrade['amount'])) {
+            $order->rent = \App\Util\SharedCurrency::amount((string)$sharedTrade['amount'], \App\Util\SharedCurrency::factor($shared));
+        }
         hook(Hook::ORDER_SHARED_TRADE_AFTER, $order, $commodity, $shared, $sharedTrade);
         if (!$order->save()) {
             throw new JSONException("保存订单失败，请重试");
@@ -1478,6 +1552,39 @@ class Order implements \App\Service\Order
             $this->sendDeliveryEmail($order, $commodity);
         }
         return $order;
+    }
+
+    public function completeSharedDelivery(\App\Model\Order $order, string $secret, string $remoteTradeNo = ''): \App\Model\Order
+    {
+        if (trim($secret) === '' || strlen($secret) > 1048576) {
+            throw new JSONException('上游交付内容不正确');
+        }
+
+        $wasDelivered = false;
+        $updated = DB::transaction(function () use ($order, $secret, &$wasDelivered): \App\Model\Order {
+            $locked = \App\Model\Order::query()->with(['commodity', 'pay'])->lockForUpdate()->find((int)$order->id);
+            if (!$locked || (int)$locked->status !== 1) {
+                throw new JSONException('订单不存在或未支付');
+            }
+            if ((int)$locked->delivery_status === 1 || (int)$locked->refund_status !== \App\Model\Order::REFUND_NONE) {
+                $wasDelivered = true;
+                return $locked;
+            }
+            $commodity = $locked->commodity;
+            if (!$commodity || !$commodity->shared || !in_array((int)$commodity->shared->type, [\App\Service\Bind\Shared::TYPE_DUJIAO_NEXT, \App\Service\Bind\Shared::TYPE_CCAI], true)) {
+                throw new JSONException('订单不是该上游商品订单');
+            }
+            $locked->secret = $secret;
+            $locked->delivery_status = 1;
+            $locked->shared_error = null;
+            $locked->save();
+            return $locked;
+        });
+
+        if ((int)$updated->delivery_status === 1 && !$wasDelivered) {
+            $this->sendDeliveryEmail($updated, $updated->commodity);
+        }
+        return $updated;
     }
 
     public function callback(string $tradeNo, array $map): string
@@ -1601,10 +1708,6 @@ class Order implements \App\Service\Order
 
         $data['card_count'] = $shopService->getItemStock($commodityId, $race, $sku);
 
-        if ($commodity->minimum != 0 && $num < $commodity->minimum) {
-            throw new JSONException("本商品单次最少购买{$commodity->minimum}个");
-        }
-
         if ($commodity->maximum != 0 && $num > $commodity->maximum) {
             throw new JSONException("本商品单次最多购买{$commodity->maximum}个");
         }
@@ -1620,6 +1723,11 @@ class Order implements \App\Service\Order
         $amount = $this->calcAmount($ow, $num, $commodity, $userGroup, $race, sku: $sku);
         if ($cardId != 0 && $commodity->draft_status == 1) {
             $amount = $amount + $commodity->draft_premium;
+        }
+        $business = Business::get();
+        if ($business) {
+            $shopService = Di::inst()->make(\App\Service\Shop::class);
+            $amount = (float)$shopService->getSubstationPrice($commodity, $amount, $num);
         }
 
         $couponMoney = 0;

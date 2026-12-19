@@ -94,86 +94,8 @@ final class FeishuOrder
                 $manual = !$delivered && (!$held || $sharedFailed) && self::canManualDeliver($order, $commodity);
                 $status = $sharedFailed ? '上游取货失败，待手动发货' : ($held ? '待人工审核' : ($delivered ? '已发货' : ($manual ? '处理中，待手动发货' : '待发货')));
                 $title = $sharedFailed ? '订单上游取货失败' : ($manual ? '订单待手动发货' : '订单已付款');
-                $amount = Currency::format((float)$order->amount, false) . ' ' . Currency::code();
-                $lines = ["订单号：{$order->trade_no}", "订单 ID：{$order->id}", "商品：{$commodity->name}"];
-                if ((string)$order->race !== '') {
-                    $lines[] = "种类：{$order->race}";
-                }
-                foreach (Sku::toArray($order->sku) as $name => $value) {
-                    $lines[] = "{$name}：{$value}";
-                }
-                array_push($lines, "数量：{$order->card_num}", "金额：{$amount}", "状态：{$status}");
-                $summary = implode("\n", $lines);
-                $card = self::card($title, $summary);
-                if ($manual && self::canOperate($settings)) {
-                    $waiting = hash('sha256', (string)$order->secret);
-                    $card['body']['elements'][] = [
-                        'tag' => 'form',
-                        'name' => 'delivery',
-                        'elements' => [
-                            [
-                                'tag' => 'input', 'name' => 'delivery_secret', 'input_type' => 'multiline_text',
-                                'required' => true, 'max_length' => self::DELIVERY_LIMIT, 'rows' => 3,
-                                'placeholder' => self::text('填写发货内容，提交后买家可在网站订单中查看'),
-                            ],
-                            [
-                                'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认发货'),
-                                'form_action_type' => 'submit', 'name' => 'confirm_delivery',
-                                'behaviors' => [[
-                                    'type' => 'callback',
-                                    'value' => [
-                                        'action' => 'confirm_delivery', 'order_id' => (string)$order->id,
-                                        'waiting' => $waiting, 'proof' => self::proof($order, $waiting, $settings),
-                                    ],
-                                ]],
-                            ],
-                        ],
-                    ];
-                }
-                if (self::canOperate($settings)) {
-                    // 飞书要求表单和内部按钮的 name 在整张卡片中唯一。
-                    $card['body']['elements'][] = [
-                        'tag' => 'form', 'name' => 'confirm_order_form', 'elements' => [[
-                            'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认订单'),
-                            'form_action_type' => 'submit', 'name' => 'confirm_order',
-                            'behaviors' => [['type' => 'callback', 'value' => [
-                                'action' => 'confirm_order', 'order_id' => (string)$order->id,
-                                'proof' => self::actionProof($order, 'confirm_order', $settings),
-                            ]]],
-                        ]],
-                    ];
-                    $card['body']['elements'][] = [
-                        'tag' => 'form', 'name' => 'register_refund_form', 'elements' => [
-                            [
-                                'tag' => 'input', 'name' => 'refund_reason', 'input_type' => 'multiline_text',
-                                'required' => true, 'max_length' => self::REFUND_REASON_LIMIT, 'rows' => 2,
-                                'placeholder' => self::text('填写退款原因，提交后进入后台审核'),
-                            ],
-                            [
-                                'tag' => 'button', 'type' => 'default', 'text' => self::text('登记退款'),
-                                'form_action_type' => 'submit', 'name' => 'register_refund',
-                                'behaviors' => [['type' => 'callback', 'value' => [
-                                    'action' => 'register_refund', 'order_id' => (string)$order->id,
-                                    'proof' => self::actionProof($order, 'register_refund', $settings),
-                                ]]],
-                            ],
-                        ],
-                    ];
-                }
+                [$card, $details] = self::notificationCard($order, $commodity, $settings, $title, $status, $manual);
                 $uuid = 'shop-paid-' . $order->id . '-' . $order->trade_no;
-                $details = !$delivered && self::allowsManualDelivery($commodity) ? self::fulfillmentDetails($order) : '';
-                if ($details !== '') {
-                    $detailsElement = ['tag' => 'div', 'text' => self::text("买家填写的信息\n{$details}")];
-                    $cardWithDetails = $card;
-                    array_splice($cardWithDetails['body']['elements'], 1, 0, [$detailsElement]);
-                    $encodedCard = json_encode($cardWithDetails, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-                    if (strlen(json_encode($encodedCard, JSON_THROW_ON_ERROR)) <= 28000) {
-                        $card = $cardWithDetails;
-                        $details = '';
-                    } else {
-                        $card['body']['elements'][0]['text']['content'] .= "\n买家填写的信息见后续卡片";
-                    }
-                }
                 try {
                     self::send($settings, $card, $uuid);
                 } catch (JSONException $e) {
@@ -251,11 +173,11 @@ final class FeishuOrder
 
     private static function ticketTypeText(int $type): string
     {
-        return match ($type) {
-            Ticket::TYPE_AFTER_SALE => '售后支持',
-            Ticket::TYPE_COMMODITY_REVIEW => '商品发布审核',
-            default => '售前咨询',
-        };
+        // 未启用商品审核的旧版工单模型没有该常量。
+        if (defined(Ticket::class . '::TYPE_COMMODITY_REVIEW') && $type === Ticket::TYPE_COMMODITY_REVIEW) {
+            return '商品发布审核';
+        }
+        return $type === Ticket::TYPE_AFTER_SALE ? '售后支持' : '售前咨询';
     }
 
     private static function ticketPriorityText(int $priority): string
@@ -274,6 +196,92 @@ final class FeishuOrder
         return mb_strlen($content, 'UTF-8') > $limit
             ? mb_substr($content, 0, $limit, 'UTF-8') . '…'
             : $content;
+    }
+
+    private static function notificationCard(
+        Order $order, Commodity $commodity, array $settings, string $title, string $status,
+        bool $manual, bool $afterDelivery = false
+    ): array {
+        $amount = Currency::format((float)$order->amount, false) . ' ' . Currency::code();
+        $lines = ["订单号：{$order->trade_no}", "订单 ID：{$order->id}", "商品：{$commodity->name}"];
+        if ((string)$order->race !== '') {
+            $lines[] = "种类：{$order->race}";
+        }
+        foreach (Sku::toArray($order->sku) as $name => $value) {
+            $lines[] = "{$name}：{$value}";
+        }
+        array_push($lines, "数量：{$order->card_num}", "金额：{$amount}", "状态：{$status}");
+        $summary = implode("\n", $lines);
+        $card = self::card($title, $summary, $afterDelivery ? 'green' : 'blue');
+        if ($manual && self::canOperate($settings)) {
+            $waiting = hash('sha256', (string)$order->secret);
+            $card['body']['elements'][] = [
+                'tag' => 'form',
+                'name' => 'delivery',
+                'elements' => [
+                    [
+                        'tag' => 'input', 'name' => 'delivery_secret', 'input_type' => 'multiline_text',
+                        'required' => true, 'max_length' => self::DELIVERY_LIMIT, 'rows' => 3,
+                        'placeholder' => self::text('填写发货内容，提交后买家可在网站订单中查看'),
+                    ],
+                    [
+                        'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认发货'),
+                        'form_action_type' => 'submit', 'name' => 'confirm_delivery',
+                        'behaviors' => [[
+                            'type' => 'callback',
+                            'value' => [
+                                'action' => 'confirm_delivery', 'order_id' => (string)$order->id,
+                                'waiting' => $waiting, 'proof' => self::proof($order, $waiting, $settings),
+                            ],
+                        ]],
+                    ],
+                ],
+            ];
+        }
+        if (self::canOperate($settings)) {
+            // 飞书要求表单和内部按钮的 name 在整张卡片中唯一。
+            $card['body']['elements'][] = [
+                'tag' => 'form', 'name' => 'confirm_order_form', 'elements' => [[
+                    'tag' => 'button', 'type' => 'primary_filled', 'text' => self::text('确认订单'),
+                    'form_action_type' => 'submit', 'name' => 'confirm_order',
+                    'behaviors' => [['type' => 'callback', 'value' => [
+                        'action' => 'confirm_order', 'order_id' => (string)$order->id,
+                        'proof' => self::actionProof($order, 'confirm_order', $settings),
+                    ]]],
+                ]],
+            ];
+            $card['body']['elements'][] = [
+                'tag' => 'form', 'name' => 'register_refund_form', 'elements' => [
+                    [
+                        'tag' => 'input', 'name' => 'refund_reason', 'input_type' => 'multiline_text',
+                        'required' => true, 'max_length' => self::REFUND_REASON_LIMIT, 'rows' => 2,
+                        'placeholder' => self::text('填写退款原因，提交后进入后台审核'),
+                    ],
+                    [
+                        'tag' => 'button', 'type' => 'default', 'text' => self::text('登记退款'),
+                        'form_action_type' => 'submit', 'name' => 'register_refund',
+                        'behaviors' => [['type' => 'callback', 'value' => [
+                            'action' => 'register_refund', 'order_id' => (string)$order->id,
+                            'proof' => self::actionProof($order, 'register_refund', $settings),
+                        ]]],
+                    ],
+                ],
+            ];
+        }
+        $details = ($afterDelivery || (int)$order->delivery_status !== 1) && self::allowsManualDelivery($commodity) ? self::fulfillmentDetails($order) : '';
+        if ($details !== '') {
+            $detailsElement = ['tag' => 'div', 'text' => self::text("买家填写的信息\n{$details}")];
+            $cardWithDetails = $card;
+            array_splice($cardWithDetails['body']['elements'], 1, 0, [$detailsElement]);
+            $encodedCard = json_encode($cardWithDetails, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            if (strlen(json_encode($encodedCard, JSON_THROW_ON_ERROR)) <= 28000) {
+                $card = $cardWithDetails;
+                $details = '';
+            } else {
+                $card['body']['elements'][0]['text']['content'] .= "\n买家填写的信息见后续卡片";
+            }
+        }
+        return [$card, $details];
     }
 
     private static function fulfillmentDetails(Order $order): string
@@ -594,7 +602,7 @@ final class FeishuOrder
             throw new JSONException('请填写发货内容，最多 ' . self::DELIVERY_LIMIT . ' 字');
         }
 
-        $changed = ManualOrderDelivery::deliver($id, $secret, authorize: static function (Order $order, Commodity $commodity) use ($settings, $waiting, $proof): void {
+        $changed = ManualOrderDelivery::deliver($id, $secret, authorize: static function (Order $order, Commodity $commodity) use ($settings, $waiting, $proof, &$deliveryOrder, &$deliveryCommodity): void {
             $delivered = (int)$order->delivery_status === 1;
             if (!self::inScope($order, $commodity) || (!$delivered && !self::canManualDeliver($order, $commodity))
                 || (int)$order->refund_status !== Order::REFUND_NONE
@@ -602,14 +610,17 @@ final class FeishuOrder
                 || (!$delivered && !hash_equals($waiting, hash('sha256', (string)$order->secret)))) {
                 throw new JSONException('订单状态已变更，请到网站后台核对');
             }
+            $deliveryOrder = $order;
+            $deliveryCommodity = $commodity;
         });
 
         if ($changed) {
             self::log("订单 ID {$id} 由飞书用户 {$operator} 确认发货");
         }
+        [$card] = self::notificationCard($deliveryOrder, $deliveryCommodity, $settings, '订单已发货', '已发货', false, true);
         return [
             'toast' => ['type' => 'success', 'content' => $changed ? '发货成功' : '此订单已发货'],
-            'card' => ['type' => 'raw', 'data' => self::card('订单已发货', "订单 ID：{$id}\n状态：已发货", 'green')],
+            'card' => ['type' => 'raw', 'data' => $card],
         ];
     }
 

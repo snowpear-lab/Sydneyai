@@ -41,6 +41,21 @@
 "/assets/user/js/trade.js",
 "/assets/user/js/treasure.js"
 ])}
+<style>
+    .recent-sale { position: fixed; left: 20px; bottom: 20px; z-index: 1050; width: min(320px, calc(100vw - 32px)); pointer-events: none; }
+    .recent-sale__card { display: flex; gap: 11px; align-items: center; padding: 12px 14px; border: 1px solid var(--glass-border, #e4e8ef); border-radius: 16px; background: var(--glass-bg-strong, #fff); color: var(--uc-ink, #202938); box-shadow: var(--glass-shadow, 0 10px 30px rgba(20, 30, 50, .15)); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+    .recent-sale__icon { display:flex; flex:0 0 36px; align-items:center; justify-content:center; width:36px; height:36px; border-radius:12px; color:var(--md-primary, #1f2733); background:rgba(var(--md-primary-rgb, 31, 39, 51), .1); font-size:23px; }
+    .recent-sale__content { flex: 1; min-width: 0; font-size: 12px; }
+    .recent-sale__header, .recent-sale__details { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .recent-sale__header strong { font-size:14px; font-weight:750; }
+    .recent-sale__header span { color:var(--uc-ink-med, #697386); font-size:11px; white-space:nowrap; }
+    .recent-sale__order { display:block; margin-top:2px; font-size:12px; overflow-wrap:anywhere; }
+    .recent-sale__name { margin:3px 0; color:var(--uc-ink-med, #697386); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .recent-sale__details { color:var(--uc-ink-med, #697386); font-size:11px; }
+    .recent-sale__details span { color:var(--md-primary, #1f2733); font-weight:700; }
+    @media (max-width: 767px) { .recent-sale { left: 16px; bottom: 16px; } }
+</style>
+#{ready("/assets/user/controller/index/recent-sales.js?v=20261117-1")}
 <!--start::HOOK-->
 #{hook(\App\Consts\Hook::USER_GLOBAL_VIEW_BODY)}
 #{hook(\App\Consts\Hook::USER_VIEW_INDEX_BODY)}

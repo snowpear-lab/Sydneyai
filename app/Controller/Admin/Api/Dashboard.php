@@ -321,7 +321,7 @@ class Dashboard extends \App\Controller\Base\API\Manage
             'stats' => $stats,
             'todo' => $todo,
             //提现/充值明细页只对站长开放（F-12），前端据此决定待办是否可点击跳转
-            'is_owner' => $manage && (int)$manage->type === 0,
+            'is_owner' => $manage && in_array((int)$manage->type, [0, 1], true),
         ]);
     }
 

@@ -111,6 +111,9 @@ interface Order
      */
     public function retrySharedDelivery(\App\Model\Order $order): \App\Model\Order;
 
+    /** 接收共享货源异步回调中的最终交付内容。 */
+    public function completeSharedDelivery(\App\Model\Order $order, string $secret, string $remoteTradeNo = ''): \App\Model\Order;
+
     /**
      * @param string $handle
      * @param array $map

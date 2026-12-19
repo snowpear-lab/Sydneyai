@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="keywords" content="#{$config.keywords}"/>
     <meta name="description" content="#{$config.description}"/>
-    <link href="#{$favicon}?v=#{$app.version}" rel="icon">
+    <link href="#{$favicon}" rel="icon">
     <title>#{$title} - #{$config.shop_name}</title>
     #{css(
     [
@@ -31,6 +31,27 @@
     #{js("/assets/common/js/ready.js")}
     #{index_var()}
     <script>(function(){try{var t=localStorage.getItem('uc-theme')||'auto';var d=t==='dark'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
+    <style>
+        .shop-nav__item.shop-agent-link, .shop-drawer__link.shop-agent-link {
+            color: #fff;
+            background: linear-gradient(115deg, #7145e8, #126ad4);
+            box-shadow: 0 4px 14px rgba(80, 76, 220, .28);
+            font-weight: 700;
+        }
+        .shop-nav__item.shop-agent-link:hover, .shop-drawer__link.shop-agent-link:hover {
+            color: #fff;
+            filter: brightness(1.1);
+        }
+        .shop-agent-link:focus-visible { outline: 3px solid #a997ff; outline-offset: 3px; }
+        .shop-nav__item.shop-promote-link, .shop-drawer__link.shop-promote-link {
+            color: #fff;
+            background: linear-gradient(115deg, #db5016, #b71f47);
+            box-shadow: 0 4px 14px rgba(199, 62, 40, .28);
+            font-weight: 700;
+        }
+        .shop-nav__item.shop-promote-link:hover, .shop-drawer__link.shop-promote-link:hover { color: #fff; filter: brightness(1.1); }
+        .shop-promote-link:focus-visible { outline: 3px solid #ffad87; outline-offset: 3px; }
+    </style>
     <!--start::HOOK-->
     #{hook(\App\Consts\Hook::USER_GLOBAL_VIEW_HEADER)}
     #{hook(\App\Consts\Hook::USER_VIEW_INDEX_HEADER)}
@@ -49,6 +70,12 @@
             <ul class="shop-nav__list">
                 #{foreach user_header_nav() as $nav}
                     <li><a class="shop-nav__item #{if $nav.match}#{active($nav.match)}#{/if}" href="#{$nav.url}" target="#{$nav.target}">#{user_nav_icon($nav, 'nav-icon')}#{$nav.name}</a></li>
+                    #{if $nav.key == 'query'}
+                    <li><a class="shop-nav__item shop-agent-link" href="/user/business/index"><span class="material-icons-outlined nav-icon" aria-hidden="true">storefront</span>#{t("代理权益")}</a></li>
+                    #{if $config.promote_state != '0'}
+                    <li><a class="shop-nav__item shop-promote-link" href="/user/agent/promote"><span class="material-icons-outlined nav-icon" aria-hidden="true">campaign</span>#{t("推广返佣")}</a></li>
+                    #{/if}
+                    #{/if}
                 #{/foreach}
             </ul>
 
@@ -114,6 +141,10 @@
     <a class="shop-drawer__brand" href="/"><img src="#{$favicon}" alt="logo"><span>#{$config.shop_name}</span></a>
     #{foreach user_header_nav() as $nav}
         <a class="shop-drawer__link #{if $nav.match}#{active($nav.match)}#{/if}" href="#{$nav.url}" target="#{$nav.target}">#{user_nav_icon($nav, 'nav-icon')}#{$nav.name}</a>
+        #{if $nav.key == 'query'}
+        <a class="shop-drawer__link shop-agent-link" href="/user/business/index"><span class="material-icons-outlined" aria-hidden="true">storefront</span>#{t("代理权益")}</a>
+        #{if $config.promote_state != '0'}<a class="shop-drawer__link shop-promote-link" href="/user/agent/promote"><span class="material-icons-outlined" aria-hidden="true">campaign</span>#{t("推广返佣")}</a>#{/if}
+        #{/if}
     #{/foreach}
     #{if $config.service_url}
         <a class="shop-drawer__link" href="#{$config.service_url}" target="_blank" rel="noopener noreferrer"><i class="fa-duotone fa-regular fa-headset"></i>#{t("联系客服")}</a>

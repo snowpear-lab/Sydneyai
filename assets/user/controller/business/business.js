@@ -7,11 +7,79 @@
         {id: 2, name: "向上取整到整元"}
     ];
 
-    // "20% · 向上取整" style label for a markup rule.
-    const premiumLabel = (premium, rounding) => {
+    const premiumTypeDict = [
+        {id: 1, name: "百分比加价"},
+        {id: 0, name: "固定金额加价"}
+    ];
+
+    const premiumType = rule => Number(rule?.premium_type ?? 1) === 0 ? 0 : 1;
+
+    const premiumValue = rule => {
+        if (!rule) return 0;
+        return Number(premiumType(rule) === 0 ? (rule.premium_fixed ?? rule.premium) : rule.premium) || 0;
+    };
+
+    // "20%" / "+¥10.00" style label for a markup rule.
+    const premiumLabel = (rule, rounding = rule?.rounding) => {
         rounding = Number(rounding || 0);
         const mark = rounding === 1 ? ` · ${i18n('四舍五入')}` : (rounding === 2 ? ` · ${i18n('向上取整')}` : '');
-        return `${premium}%${mark}`;
+        const value = typeof rule === 'object' && rule !== null ? premiumValue(rule) : Number(rule || 0);
+        const type = typeof rule === 'object' && rule !== null ? premiumType(rule) : 1;
+        const label = type === 0
+            ? `+${format.currencySymbol()}${format.amountRemoveTrailingZeros(value)}`
+            : `${format.amountRemoveTrailingZeros(value)}%`;
+        return `${label}${mark}`;
+    };
+
+    const premiumForm = (name, placeholder, tips, roundingTips) => [
+        {
+            title: "加价方式",
+            name: "premium_type",
+            type: "select",
+            dict: premiumTypeDict,
+            default: 1,
+            change: form => syncPremiumUnit(form.getUnique()),
+            complete: form => syncPremiumUnit(form.getUnique()),
+            tips: "百分比：按售价比例加价；固定金额：每件商品在售价基础上增加固定金额。"
+        },
+        {
+            title: "加价值",
+            name: "premium",
+            type: "input",
+            placeholder,
+            tips
+        },
+        {
+            title: "价格取整",
+            name: "rounding",
+            type: "select",
+            dict: roundingDict,
+            default: 0,
+            tips: roundingTips
+        }
+    ];
+
+    const premiumAssign = rule => ({
+        premium: rule ? premiumValue(rule) : '',
+        premium_type: rule ? premiumType(rule) : 1,
+        premium_fixed: rule ? premiumValue(rule) : 0,
+        rounding: Number(rule?.rounding || 0)
+    });
+
+    const syncPremiumUnit = unique => {
+        const $popup = $('.' + unique);
+        const $type = $popup.find('[name=premium_type]');
+        const $value = $popup.find('[name=premium]');
+        if (!$type.length || !$value.length) return;
+        const type = Number($type.val() ?? 1);
+        $type.closest('.layui-form-item').find('.layui-form-label').text(i18n('加价方式'));
+        $value.attr('placeholder', type === 0 ? '例如 10 = 每件加固定金额' : '例如 20 = 加价 20%');
+    };
+
+    const premiumPopupOpen = unique => {
+        const $type = $('.' + unique).find('[name=premium_type]');
+        $type.off('change.premiumUnit').on('change.premiumUnit', () => syncPremiumUnit(unique));
+        syncPremiumUnit(unique);
     };
 
     function _OpenBusinessGroup() {
@@ -77,23 +145,14 @@
                         name: `<i class="fa-duotone fa-regular fa-hand-holding-dollar"></i> ${globalCategoryName ? `${i18n('分类加价：')}<span class="text-success">${globalCategoryName}</span>` : i18n("全店默认加价")}`,
                         form: [
                             {title: "cid", name: "category_id", type: "input", hide: true},
-                            {
-                                title: "加价百分比",
-                                name: "premium",
-                                type: "input",
-                                placeholder: "0 = 不加价",
-                                tips: globalCategoryId
-                                    ? "这个分类下没有单独设置加价的商品按此加价，之后上架到这个分类的新商品也会自动套用；填 0 则沿用全店默认加价。"
-                                    : "没有单独设置加价、所在分类也没有加价规则的商品按此加价，之后主站上架的新商品也会自动套用。比如市场价 100 元，填写 50，售价就是 150 元。"
-                            },
-                            {
-                                title: "价格取整",
-                                name: "rounding",
-                                type: "select",
-                                dict: roundingDict,
-                                default: 0,
-                                tips: "按百分比加价后价格出现小数时的处理方式，例如加价后 3.66 元：四舍五入 → 4 元、向上取整 → 4 元；加价后 3.20 元：四舍五入 → 3 元、向上取整 → 4 元。"
-                            },
+                            ...premiumForm(
+                                "premium",
+                                "0 = 不加价",
+                                globalCategoryId
+                                    ? "这个分类下没有单独设置加价的商品按此加价，之后上架到这个分类的新商品也会自动套用；填 0 则沿用全店默认加价。百分比模式按售价比例，固定金额模式按每件增加金额。"
+                                    : "没有单独设置加价、所在分类也没有加价规则的商品按此加价，之后主站上架的新商品也会自动套用。百分比示例：100 元填写 50 售价 150 元；固定金额示例：填写 10 每件加 10 元。",
+                                "加价后价格出现小数时的处理方式，例如加价后 3.66 元：四舍五入 → 4 元、向上取整 → 4 元；加价后 3.20 元：四舍五入 → 3 元、向上取整 → 4 元。"
+                            ),
                             {
                                 title: "统一覆盖",
                                 name: "override",
@@ -107,7 +166,8 @@
                         ]
                     }
                 ],
-                assign: {category_id: globalCategoryId, premium: rule.premium || '', rounding: rule.rounding || 0, override: 1},
+                assign: Object.assign({category_id: globalCategoryId, override: 1}, premiumAssign(rule)),
+        renderComplete: unique => premiumPopupOpen(unique),
                 autoPosition: true,
                 height: "auto",
                 width: "480px",
@@ -119,7 +179,7 @@
 
             if (globalCategoryId) {
                 const row = ($('#master_category').bootstrapTable('getData') || []).find(item => Number(item.id) === Number(globalCategoryId));
-                openPopup({premium: row?.user_category?.premium, rounding: row?.user_category?.rounding});
+                openPopup(row?.user_category || {});
                 return;
             }
             util.post("/user/api/master/premiumRule", {}, res => openPopup(res.data || {}));
@@ -229,10 +289,10 @@
             {
                 field: 'premium', title: '分类加价', class: "normal", formatter: function (val, item) {
                     const rule = item.user_category;
-                    if (!rule || !(Number(rule.premium) > 0)) {
+                    if (!rule || !(premiumValue(rule) > 0)) {
                         return '-';
                     }
-                    return format.badge(premiumLabel(rule.premium, rule.rounding), "a-badge-success");
+                    return format.badge(premiumLabel(rule), "a-badge-success");
                 }
             },
             {
@@ -280,19 +340,18 @@
                                                 height: 48,
                                                 placeholder: "自定义分类名称，不填写代表使用主站的，支持各种HTML美化代码"
                                             },
-                                            {
-                                                title: "分类加价百分比",
-                                                name: "premium",
-                                                type: "input",
-                                                placeholder: "0 = 沿用全店默认加价",
-                                                tips: "这个分类下没有单独设置加价的商品按此加价，之后上架到这个分类的新商品也会自动套用。"
-                                            },
-                                            {title: "价格取整", name: "rounding", type: "select", dict: roundingDict, default: 0},
+                                            ...premiumForm(
+                                                "premium",
+                                                "0 = 沿用全店默认加价",
+                                                "这个分类下没有单独设置加价的商品按此加价，之后上架到这个分类的新商品也会自动套用。百分比模式按售价比例，固定金额模式按每件增加金额。",
+                                                "加价后价格出现小数时的处理方式。"
+                                            ),
                                             {title: "状态", name: "status", type: "switch", text: "显示|隐藏", default: 1} // 首次设置还没有记录，默认显示，否则保存即隐藏(#922)
                                         ]
                                     }
                                 ],
-                                assign: values,
+                                assign: Object.assign({}, values, premiumAssign(values)),
+                                renderComplete: unique => premiumPopupOpen(unique),
                                 autoPosition: true,
                                 height: "auto",
                                 width: "480px",
@@ -315,7 +374,7 @@
         _ItemTable.setColumns([
             {field: 'cover', title: '#', type: "image"},
             {field: 'name', title: '商品名称'}
-            , {field: 'user_price', title: '会员价', class: "normal"}
+            , {field: 'user_price', title: '当前等级拿货价', class: "normal"}
             , {field: 'price', title: '游客价', class: "normal"}
             , {
                 field: 'status',
@@ -370,12 +429,12 @@
                 }
             }
             , {
-                field: 'premium', title: '加价百分比', class: "normal", formatter: function (val, item) {
+                field: 'premium', title: '加价规则', class: "normal", formatter: function (val, item) {
                     const rule = item.premium_rule;
                     if (!rule) {
                         return '-';
                     }
-                    const label = premiumLabel(rule.premium, rule.rounding);
+                    const label = premiumLabel(rule);
                     if (rule.source === 'category') {
                         return format.badge(`${label} · ${i18n('分类规则')}`, "a-badge-info");
                     }
@@ -423,26 +482,18 @@
                                                 placeholder: "不填写代表使用主站的商品介绍，支持HTML",
                                                 tips: "主站的介绍里可能带有主站自己的广告或联系方式，可以在这里改成你自己的。留空则继续沿用主站介绍。"
                                             },
-                                            {
-                                                title: "加价百分比",
-                                                name: "premium",
-                                                type: "input",
-                                                placeholder: "0 = 按分类规则或全店默认加价",
-                                                tips: "单独给这件商品设置加价，优先于分类规则和全店默认加价。比如市场价 100 元，填写 50，售价就是 100 + (100 × 0.5) = 150 元。"
-                                            },
-                                            {
-                                                title: "价格取整",
-                                                name: "rounding",
-                                                type: "select",
-                                                dict: roundingDict,
-                                                default: 0,
-                                                tips: "按百分比加价后价格出现小数时的处理方式。仅对设置了加价的商品生效。"
-                                            },
+                                            ...premiumForm(
+                                                "premium",
+                                                "0 = 按分类规则或全店默认加价",
+                                                "单独给这件商品设置加价，优先于分类规则和全店默认加价。百分比示例：100 元填写 50 售价 150 元；固定金额示例：填写 10 每件加 10 元。",
+                                                "加价后价格出现小数时的处理方式。仅对设置了加价的商品生效。"
+                                            ),
                                             {title: "状态", name: "status", type: "switch", text: "显示|隐藏", default: 1} // 首次设置还没有记录，默认显示，否则保存即隐藏(#922)
                                         ]
                                     }
                                 ],
-                                assign: values,
+                                assign: Object.assign({}, values, premiumAssign(values)),
+                                renderComplete: unique => premiumPopupOpen(unique),
                                 autoPosition: true,
                                 height: "auto",
                                 width: "480px",

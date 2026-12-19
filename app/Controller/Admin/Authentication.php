@@ -10,6 +10,7 @@ use App\Service\ManageWebauthnService;
 use App\Util\AdminLock;
 use App\Util\Client;
 use Kernel\Exception\ViewException;
+use Kernel\Util\Session;
 
 /**
  * Class Authentication
@@ -28,7 +29,12 @@ class Authentication extends Manage
         if (array_key_exists(ManageConst::SESSION, $_COOKIE) && isset($_COOKIE[ManageConst::SESSION])) {
             Client::redirect("/admin/dashboard/index", "正在登录..", 1);
         }
-        return $this->render("登录", "Authentication/Login.html");
+        Session::start();
+        Session::end();
+        return $this->render("登录", "Authentication/Login.html", [
+            'turnstile_enabled' => \App\Util\Turnstile::enabled(),
+            'turnstile_site_key' => \App\Util\Turnstile::siteKey(),
+        ]);
     }
 
     public function logout(): void

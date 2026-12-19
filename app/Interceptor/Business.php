@@ -26,7 +26,7 @@ class Business implements InterceptorInterface
         }
 
         if ($var->businessLevel->supplier != 1) {
-            $this->kick("您暂时没有供货权限，请升级商户等级后在使用该功能", $type);
+            $this->kick("您当前的商户等级未开启发布自有商品权限，请联系管理员或升级商户等级", $type);
         }
     }
 

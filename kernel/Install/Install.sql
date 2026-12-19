@@ -31,6 +31,8 @@ CREATE TABLE `__PREFIX__business`  (
                                        `master_display` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '主站显示：0=否，1=是',
                                        `create_time` datetime NOT NULL COMMENT '创建时间',
                                        `premium` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '全店默认加价百分比：0=不加价',
+                                        `premium_type` tinyint UNSIGNED NOT NULL DEFAULT 1 COMMENT '全店默认加价方式：0=固定金额，1=百分比',
+                                        `premium_fixed` decimal(10,2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '全店默认固定金额加价',
                                        `premium_rounding` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '全店默认加价取整：0=不取整，1=四舍五入到整元，2=向上取整到整元',
                                        PRIMARY KEY (`id`) USING BTREE,
                                        UNIQUE INDEX `user_id`(`user_id` ASC) USING BTREE,
@@ -163,6 +165,8 @@ CREATE TABLE `__PREFIX__commodity`  (
                                         `factory_price` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '成本单价',
                                         `price` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '商品单价(未登录)',
                                         `user_price` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '商品单价(会员价)',
+                                        `merchant_prices` text DEFAULT NULL,
+                                        `promotion_profit_percent` decimal(5,2) DEFAULT NULL,
                                         `status` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态：0=下架，1=上架',
                                         `owner` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '所属会员：0=系统，其他等于会员UID',
                                         `create_time` datetime NOT NULL COMMENT '创建时间',
@@ -266,6 +270,7 @@ INSERT INTO `__PREFIX__config` VALUES (28, 'cash_type_wechat', '1');
 INSERT INTO `__PREFIX__config` VALUES (29, 'cash_cost', '5');
 INSERT INTO `__PREFIX__config` VALUES (30, 'cash_min', '100');
 INSERT INTO `__PREFIX__config` VALUES (31, 'cname', '');
+INSERT INTO `__PREFIX__config` VALUES (62, 'cname_dcv', '');
 INSERT INTO `__PREFIX__config` VALUES (32, 'background_url', '/assets/admin/images/login/bg.jpg');
 INSERT INTO `__PREFIX__config` VALUES (33, 'default_category', '0');
 INSERT INTO `__PREFIX__config` VALUES (34, 'substation_display_list', '[]');
@@ -439,6 +444,7 @@ CREATE TABLE `__PREFIX__order`  (
                                     `refund_amount` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '退回会员余额的金额',
                                     `refund_time` datetime NULL DEFAULT NULL COMMENT '退款时间',
                                     `shared_error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '向上游下单失败的原因：非空=已付款但没取到货，等待重新向上游取货',
+                                    `invoice_info` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
                                     PRIMARY KEY (`id`) USING BTREE,
                                     UNIQUE INDEX `trade_no`(`trade_no` ASC) USING BTREE,
                                     UNIQUE INDEX `request_no`(`request_no` ASC) USING BTREE,
@@ -549,8 +555,8 @@ CREATE TABLE `__PREFIX__shared`  (
                                      `type` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '对接类型：0=内置，其他待扩展',
                                      `name` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '店铺名称',
                                      `domain` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '店铺地址',
-                                     `app_id` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '商户ID',
-                                     `app_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '密钥',
+                                     `app_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '商户ID',
+                                     `app_key` varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '密钥',
                                      `create_time` datetime NOT NULL COMMENT '创建时间',
                                      `balance` decimal(14, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '余额(缓存)',
                                      `currency` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'CNY' COMMENT '上游站点货币代码',
@@ -684,6 +690,8 @@ CREATE TABLE `__PREFIX__user_category`  (
                                             `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '自定义分类名称',
                                             `status` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态：0=屏蔽，1=显示',
                                             `premium` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '分类加价百分比：0=沿用全店规则',
+                                            `premium_type` tinyint UNSIGNED NOT NULL DEFAULT 1 COMMENT '分类加价方式：0=固定金额，1=百分比',
+                                            `premium_fixed` decimal(10,2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '分类固定金额加价',
                                             `rounding` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '分类加价取整：0=不取整，1=四舍五入到整元，2=向上取整到整元',
                                             PRIMARY KEY (`id`) USING BTREE,
                                             UNIQUE INDEX `user_id`(`user_id` ASC, `category_id` ASC) USING BTREE,
@@ -701,6 +709,8 @@ CREATE TABLE `__PREFIX__user_commodity`  (
                                              `user_id` int UNSIGNED NOT NULL COMMENT '商家id',
                                              `commodity_id` int UNSIGNED NOT NULL COMMENT '商品id',
                                              `premium` float(10, 2) UNSIGNED NULL DEFAULT 0.00 COMMENT '商品加价',
+  `premium_type` tinyint UNSIGNED NOT NULL DEFAULT 1 COMMENT '商品加价方式：0=固定金额，1=百分比',
+  `premium_fixed` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '商品固定金额加价',
   `rounding` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '价格取整：0=不取整，1=四舍五入到整元，2=向上取整到整元',
   `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '自定义名称',
   `description` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL COMMENT '自定义商品介绍，NULL/空=沿用主站',

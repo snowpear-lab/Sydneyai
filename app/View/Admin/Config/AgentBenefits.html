@@ -1,0 +1,111 @@
+#{include file="../Header.html"}
+<style>
+    .agent-editor { max-width: 1150px; margin: 0 auto; color: #202440; }
+    .agent-editor__bar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+    .agent-editor__bar h2 { margin:0 0 6px; font-size:22px; }
+    .agent-editor__bar p { margin:0; color:#73809b; }
+    .agent-editor__surface { padding:24px; border:1px solid #e5e9f3; border-radius:20px; background:#fff; box-shadow:0 8px 30px rgba(46,58,95,.06); margin-bottom:20px; }
+    .agent-editor__head { display:flex; align-items:center; gap:10px; margin:0 0 18px; font-size:19px; font-weight:750; }
+    .agent-editor__head .material-icons-outlined, .agent-editor__icon { color:#7661eb; }
+    .agent-edit-field { display:block; min-width:0; margin:0 0 12px; }
+    .agent-edit-label { display:block; color:#8993a8; font-size:12px; font-weight:600; margin-bottom:5px; }
+    .agent-edit-field input, .agent-edit-field textarea { box-sizing:border-box; display:block; width:100%; padding:10px 12px; border:1px solid #e2e7f3; border-radius:10px; color:#202440; background:#f9faff; font:inherit; line-height:1.6; resize:vertical; transition:border-color .15s, box-shadow .15s; }
+    .agent-edit-field input:focus, .agent-edit-field textarea:focus { outline:0; border-color:#8c7af2; box-shadow:0 0 0 3px rgba(118,97,235,.12); background:#fff; }
+    .agent-editor__quote { padding:12px 14px 1px; margin-bottom:12px; border-left:4px solid #8a76f0; border-radius:8px; background:#f5f2ff; }
+    .agent-editor__row { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+    .agent-editor__subhead { margin:22px 0 12px; font-size:16px; font-weight:750; }
+    .agent-editor__plans { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:10px 0 18px; }
+    .agent-editor__plan { padding:16px; border:1px solid #e3e8f2; border-radius:14px; background:#fafbff; }
+    .agent-editor__plan img { width:30px; height:30px; object-fit:contain; vertical-align:middle; margin-right:6px; }
+    .agent-editor__plan strong { display:block; margin-top:10px; color:#7661eb; font-size:20px; }
+    .agent-editor__tip { color:#7b879c; font-size:12px; line-height:1.7; }
+    .agent-editor__benefits { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+    .agent-editor__benefit { display:flex; gap:12px; padding:16px; border:1px solid #e8eafa; border-radius:14px; background:#faf9ff; }
+    .agent-editor__benefit > div { flex:1; min-width:0; }
+    .agent-editor__benefit .agent-edit-field:last-child { margin-bottom:0; }
+    .agent-editor__qq { text-align:center; border-color:rgba(75,115,237,.45); background:linear-gradient(120deg,#eee8ff,#e1efff); }
+    .agent-editor__qq .agent-edit-field { max-width:600px; margin:0 auto 12px; }
+    .agent-editor__qq input { text-align:center; background:rgba(255,255,255,.65); }
+    .agent-editor__qq .agent-editor__qq-number input { color:#1267dd; font-size:32px; font-weight:800; letter-spacing:.07em; }
+    .agent-editor__notice { max-width:650px; margin:0 auto; }
+    .agent-editor a { color:#6b5ce7; }
+    @media(max-width:767px) { .agent-editor__surface { padding:18px; } .agent-editor__row, .agent-editor__benefits { grid-template-columns:1fr; } }
+</style>
+<div class="content d-flex flex-column flex-column-fluid" id="kt_content">
+    #{include file="../Toolbar.html"}
+    <div class="post d-flex flex-column-fluid" id="kt_post">
+        <div id="kt_content_container" class="container-fluid">
+            <form id="agent-benefits-form" class="agent-editor">
+                <div class="agent-editor__bar">
+                    <div><h2>代理权益页面编辑</h2><p>在对应卡片中直接修改内容，保存后显示在客户端。</p></div>
+                    <button type="button" class="btn btn-primary" id="agent-benefits-save">保存全部设置</button>
+                </div>
+                <div class="agent-editor__surface agent-editor__notice">
+                    <div class="agent-editor__head"><span class="material-icons-outlined">campaign</span>代理权益公告</div>
+                    #{include file="./AgentBenefitsField.html" field_key="agent_benefits_notice"}
+                    <div class="agent-editor__tip">用户进入代理权益页面时弹出；留空则不显示。</div>
+                </div>
+                <div class="agent-editor__surface">
+                    <div class="agent-editor__head"><span class="material-icons-outlined">add_business</span>开通店铺</div>
+                    <div class="agent-editor__row">
+                        #{include file="./AgentBenefitsField.html" field_key="agent_page_open_title"}
+                        #{include file="./AgentBenefitsField.html" field_key="agent_page_upgrade_title"}
+                    </div>
+                    <div class="agent-editor__quote">#{include file="./AgentBenefitsField.html" field_key="agent_page_open_intro"}</div>
+                    <div class="agent-editor__quote">#{include file="./AgentBenefitsField.html" field_key="agent_page_requirement"}</div>
+                    <div class="agent-editor__quote">#{include file="./AgentBenefitsField.html" field_key="agent_page_upgrade_intro"}</div>
+                    <div class="agent-editor__subhead">选择套餐</div>
+                    <div class="agent-editor__row">
+                        #{include file="./AgentBenefitsField.html" field_key="agent_page_plan_title"}
+                        #{include file="./AgentBenefitsField.html" field_key="agent_page_plan_hint"}
+                    </div>
+                    <div class="agent-editor__plans">
+                        #{foreach $agent_levels as $level}
+                        <div class="agent-editor__plan">
+                            <img src="#{$level.icon}" alt="">#{$level.name}
+                            <strong>#{$config.currency_symbol}#{$level.price}</strong>
+                        </div>
+                        #{foreachelse}
+                        <div class="agent-editor__tip">尚未设置商户套餐。</div>
+                        #{/foreach}
+                    </div>
+                    <div class="agent-editor__tip">套餐名称、图标、价格及实际权限请在 <a href="/admin/user/businessLevel">商户等级</a> 中修改。</div>
+                    <div class="agent-editor__row">
+                        #{include file="./AgentBenefitsField.html" field_key="agent_page_plan_duration"}
+                        #{include file="./AgentBenefitsField.html" field_key="agent_page_payment_hint"}
+                    </div>
+                    <div class="agent-editor__subhead">代理权益介绍</div>
+                    <div class="agent-editor__benefits">
+                        #{foreach $agent_benefit_items as $benefit}
+                        <div class="agent-editor__benefit">
+                            <span class="material-icons-outlined agent-editor__icon">#{$benefit[1]}</span>
+                            <div>
+                                #{assign var=title_key value="agent_page_`$benefit[0]`_title"}
+                                #{assign var=text_key value="agent_page_`$benefit[0]`_text"}
+                                #{include file="./AgentBenefitsField.html" field_key=$title_key}
+                                #{include file="./AgentBenefitsField.html" field_key=$text_key}
+                            </div>
+                        </div>
+                        #{/foreach}
+                    </div>
+                    <div class="agent-editor__tip mt-3">一项权益的标题和说明都留空时，该项不显示。手续费权益还受系统手续费显示设置控制。</div>
+                    <div class="agent-editor__subhead">代理商品价格示例</div>
+                    #{include file="./AgentBenefitsField.html" field_key="agent_page_examples_title"}
+                    #{include file="./AgentBenefitsField.html" field_key="agent_page_examples_text"}
+                    <div class="agent-editor__tip">示例表格自动读取主站商品及代理价格；实际价格请在 <a href="/admin/commodity/index">商品管理</a> 中修改。</div>
+                </div>
+                <div class="agent-editor__surface agent-editor__qq">
+                    <div class="agent-editor__head" style="justify-content:center">预备代理群</div>
+                    #{include file="./AgentBenefitsField.html" field_key="agent_page_qq_title"}
+                    #{include file="./AgentBenefitsField.html" field_key="agent_page_qq_label"}
+                    #{include file="./AgentBenefitsField.html" field_key="agent_page_qq_number" field_class="agent-editor__qq-number"}
+                    <div class="agent-editor__tip">QQ群号留空时，客户端不显示群卡片。</div>
+                </div>
+                <div class="agent-editor__tip mb-4">页面文案仅用于展示，修改文字不会改变购买条件、代理价格或商户权限。</div>
+                <button type="button" class="btn btn-primary mb-5" id="agent-benefits-save-bottom">保存全部设置</button>
+            </form>
+        </div>
+    </div>
+</div>
+#{ready("/assets/admin/controller/config/agentBenefits.js?rev=20261116-1")}
+#{include file="../Footer.html"}

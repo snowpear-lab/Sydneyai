@@ -34,7 +34,7 @@ class Store extends Manage
      */
     public function priceTemplate(): string
     {
-        return $this->render("加价模板", "Shared/PriceTemplate.html");
+        return $this->render("优惠模板", "Shared/PriceTemplate.html");
     }
 
 

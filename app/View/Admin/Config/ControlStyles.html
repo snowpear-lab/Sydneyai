@@ -1,0 +1,63 @@
+<style>
+    :is(.sales-settings, .promotion-settings) .form-check-input[type="checkbox"] {
+        appearance: none;
+        -webkit-appearance: none;
+        position: relative;
+        width: 20px;
+        height: 20px;
+        border: 2px solid #8d9bb0;
+        border-radius: 5px;
+        background: #fff !important;
+        background-image: none !important;
+        cursor: pointer;
+        vertical-align: middle;
+    }
+    :is(.sales-settings, .promotion-settings) .form-check-input[type="checkbox"]:checked {
+        border-color: #3169d9;
+        background: #3169d9 !important;
+    }
+    :is(.sales-settings, .promotion-settings) .form-check-input[type="checkbox"]:checked::before {
+        content: "✓";
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+        font-size: 15px;
+        font-weight: 800;
+        line-height: 1;
+    }
+    :is(.sales-settings, .promotion-settings) .form-switch .form-check-input[type="checkbox"] {
+        width: 44px;
+        height: 24px;
+        border-radius: 999px;
+        background: #cbd3df !important;
+    }
+    :is(.sales-settings, .promotion-settings) .form-switch .form-check-input[type="checkbox"]::before {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+        transition: transform .15s ease;
+    }
+    :is(.sales-settings, .promotion-settings) .form-switch .form-check-input[type="checkbox"]:checked {
+        border-color: #3169d9;
+        background: #3169d9 !important;
+    }
+    :is(.sales-settings, .promotion-settings) .form-switch .form-check-input[type="checkbox"]:checked::before {
+        inset: auto;
+        top: 2px;
+        left: 2px;
+        transform: translateX(20px);
+    }
+    :is(.sales-settings, .promotion-settings) .form-check-input[type="checkbox"]:focus-visible {
+        outline: 3px solid rgba(49, 105, 217, .3);
+        outline-offset: 2px;
+    }
+</style>

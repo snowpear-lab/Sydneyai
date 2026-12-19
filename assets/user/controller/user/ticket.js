@@ -4,7 +4,8 @@
 
     const TYPE = {
         0: {label: '售前咨询', icon: 'question_answer', className: 'is-presale'},
-        1: {label: '售后支持', icon: 'handyman', className: 'is-aftersale'}
+        1: {label: '售后支持', icon: 'handyman', className: 'is-aftersale'},
+        2: {label: '商品发布审核', icon: 'fact_check', className: 'is-presale'}
     };
     const PRIORITY = {
         0: {label: '低优先级', className: 'is-low'},

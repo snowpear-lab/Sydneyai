@@ -91,7 +91,8 @@ interface Shop
     /**
      * @param Commodity|int $commodity
      * @param int|string|float $amount
+     * @param int $num
      * @return string
      */
-    public function getSubstationPrice(Commodity|int $commodity, int|string|float $amount): string;
+    public function getSubstationPrice(Commodity|int $commodity, int|string|float $amount, int $num = 1): string;
 }

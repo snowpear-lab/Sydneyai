@@ -6,6 +6,60 @@
     const escapeHtml = value => $('<div>').text(String(value ?? '')).html();
     //属性上下文转义（escapeHtml 走 text()->html() 不编码引号，拼进 src="…" 会被属性突破）
     const escapeAttr = value => String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const agentLevels = (getVar('agent_levels') || []).slice(0, 3);
+    const agentLabels = ['一级代理', '二级代理', '三级代理'];
+    const agentPricesFor = item => {
+        try {
+            const prices = typeof item?.merchant_prices === 'string'
+                ? JSON.parse(item.merchant_prices || '{}')
+                : (item?.merchant_prices || {});
+            return prices && typeof prices === 'object' ? prices : {};
+        } catch (error) {
+            return {};
+        }
+    };
+    const specificationPriceSummary = item => {
+        const rows = item.specification_prices;
+        if (!Array.isArray(rows) || !rows.length) return '';
+        const money = value => value !== '' && value != null && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : i18n('未设置');
+        const prices = rows.map(spec => {
+            const agents = agentLevels.map((level, index) => `${i18n(agentLabels[index])}：${spec.agents?.[level.id] != null ? money(spec.agents[level.id]) : i18n('默认')}`).join(' · ');
+            return `<div class="mt-2"><strong>${escapeHtml(spec.name)}</strong><div>${i18n('零售')}：${money(spec.price)} · ${i18n('成本')}：${money(spec.cost)}</div>${agents ? `<div class="text-muted">${agents}</div>` : ''}</div>`;
+        }).join('');
+        return `<details class="mt-1"><summary class="text-primary">${rows.length} ${i18n('个规格 · 查看价格')}</summary>${prices}</details>`;
+    };
+    const specificationPriceEditor = (row, $container) => {
+        const rows = row.specification_prices;
+        const moneyInput = (field, value, label) => `<input class="layui-input" data-price-field="${field}" aria-label="${escapeAttr(label)}" inputmode="decimal" value="${escapeAttr(value)}">`;
+        const agentHeaders = agentLevels.map((_, index) => `<th>${i18n(agentLabels[index])}</th>`).join('');
+        const body = rows.map(spec => `<tr><th scope="row">${escapeHtml(spec.name)}</th>
+            <td>${moneyInput('price', spec.price, `${spec.name} ${i18n('零售价')}`)}</td>
+            <td>${moneyInput('cost', spec.cost, `${spec.name} ${i18n('成本价')}`)}</td>
+            ${agentLevels.map((level, index) => `<td>${moneyInput(`agent-${Number(level.id)}`, spec.agents?.[level.id] ?? '', `${spec.name} ${i18n(agentLabels[index])}`)}</td>`).join('')}</tr>`).join('');
+        $container.html(`<div class="text-muted mb-2">${i18n('留空的代理价沿用商品默认代理定价。启用远端配置同步时，规格零售价和成本可能被上游更新覆盖。')}</div>
+            <div class="table-responsive"><table class="table align-middle" style="min-width: ${agentLevels.length ? 620 : 320}px"><thead><tr><th>${i18n('规格')}</th><th>${i18n('零售价')}</th><th>${i18n('成本价')}</th>${agentHeaders}</tr></thead><tbody>${body}</tbody></table></div>
+            <input type="hidden" name="specification_prices" value="">`);
+        const $payload = $container.find('[name="specification_prices"]');
+        $container.find('[data-price-field]').on('input', () => {
+            const changed = [];
+            $container.find('tbody tr').each((index, element) => {
+                const spec = rows[index];
+                const update = {name: spec.name, agents: {}};
+                $(element).find('[data-price-field]').each((_, input) => {
+                    const field = input.dataset.priceField;
+                    const value = input.value.trim();
+                    if (field.startsWith('agent-')) {
+                        const id = field.slice(6);
+                        if (value !== String(spec.agents?.[id] ?? '')) update.agents[id] = value;
+                    } else if (value !== String(spec[field] ?? '')) {
+                        update[field] = value;
+                    }
+                });
+                if ('price' in update || 'cost' in update || Object.keys(update.agents).length) changed.push(update);
+            });
+            $payload.val(changed.length ? encodeURIComponent(JSON.stringify(changed)) : '');
+        });
+    };
     // Race/SKU combinations at zero stock (issue #985). A product with no stock at all already reads 0.
     const skuOutage = item => {
         const out = Number(item?.sku_out_count || 0);
@@ -85,18 +139,18 @@
         tips: definition.tips
     });
     const batchTemplateField = {
-        title: '加价模板',
+        title: '优惠模板',
         name: 'shared_premium_template',
         type: 'select',
         dict: 'price_template,id,name',
         placeholder: '不修改',
-        tips: '只对对接商品生效，不会立刻改价：下次同步按新模板计算，也可以到加价模板点「应用」。自动货源托管的商品请到托管设置里修改'
+        tips: '只对对接商品生效，不会立刻改价：下次同步按新模板计算，也可以到优惠模板点「应用」。自动货源托管的商品请到托管设置里修改'
     };
     const showBatchTemplateResult = result => {
         const switched = Number(result.template_count || 0);
         const managed = Number(result.template_managed || 0);
         const unsupported = Number(result.template_unsupported || 0);
-        const lines = [`${i18n('已切换加价模板')} <b>${switched} ${i18n('个商品')}</b>`];
+        const lines = [`${i18n('已切换优惠模板')} <b>${switched} ${i18n('个商品')}</b>`];
         if (managed > 0) {
             lines.push(`${i18n('跳过自动货源托管的商品')} <b>${managed} ${i18n('个')}</b>`);
         }
@@ -104,7 +158,7 @@
             lines.push(`${i18n('跳过非对接商品')} <b>${unsupported} ${i18n('个')}</b>`);
         }
         if (switched > 0) {
-            lines.push(i18n('下次同步按新模板计算价格，想立刻生效请到加价模板点「应用」'));
+            lines.push(i18n('下次同步按新模板计算价格，想立刻生效请到优惠模板点「应用」'));
         }
         message.alert(lines.join('<br>'), switched > 0 ? 'success' : 'warning');
     };
@@ -162,6 +216,12 @@
     const modal = (title, assign = {}) => {
         if (!controllerActive) return;
         let groupRevision = 0;
+        const agentPrices = agentPricesFor(assign);
+        agentLevels.forEach((level, index) => {
+            const legacyPrice = Number(assign.user_price) > 0 ? assign.user_price : assign.price;
+            assign['agent_price_' + level.id] = agentPrices[level.id]
+                ?? (index === 0 && assign.id && Number(legacyPrice) > 0 ? legacyPrice : '');
+        });
 
         //标签入库是 [{text,color}]，attribute 组件认的是 [{name,value}]，这里做一次转换
         try {
@@ -231,16 +291,15 @@
                             tips: "零售价，游客看到的价格，0=免费",
                             required: true
                         },
-                        {
-                            title: "会员零售价",
-                            name: "user_price",
-                            type: "input",
-                            inputmode: "decimal",
-                            enterkeyhint: "next",
-                            tips: "会员零售价，登录后看到的价格，0=免费",
-                            placeholder: "会员零售价",
-                            required: true
-                        },
+                        ...agentLevels.map((level, index) => ({
+                            title: ['一级代理价格', '二级代理价格', '三级代理价格'][index],
+                            name: 'agent_price_' + level.id,
+                            type: 'input',
+                            inputmode: 'decimal',
+                            allowEmpty: true,
+                            tips: `对应商户等级：${escapeHtml(level.name)}；留空时使用商品原有默认价格，主站满5件适用。`,
+                            placeholder: '留空使用商品原有默认价格'
+                        })),
                         {
                             title: "成本价",
                             name: "factory_price",
@@ -392,16 +451,6 @@
                 {
                     name: util.icon("fa-duotone fa-regular fa-shop-lock") + i18n(" 商品限制"),
                     form: [
-                        {
-                            title: "最低购买数量",
-                            name: "minimum",
-                            type: "input",
-                            inputmode: "numeric",
-                            enterkeyhint: "next",
-                            tips: "单次最低购买数量，0=不限制，默认0",
-                            default: 0,
-                            placeholder: "单次最低购买数量"
-                        },
                         {
                             title: "最大购买数量",
                             name: "maximum",
@@ -747,7 +796,7 @@
                             dict: [
                                 {id: 0, name: "普通金额加价"},
                                 {id: 1, name: "百分比加价"},
-                                {id: 2, name: "套用加价模板"}
+                                {id: 2, name: "套用优惠模板"}
                             ],
                             default: 0,
                             hide: true,
@@ -761,19 +810,24 @@
                             inputmode: "decimal",
                             enterkeyhint: "done",
                             default: "0.00",
+                            tips: "固定金额直接填金额；百分比加价填小数，例如加价 20% 请填 0.2。",
                             hide: true
                         },
                         {
-                            title: "加价模板",
+                            title: "优惠模板",
                             name: "shared_premium_template",
                             type: "select",
                             dict: "price_template,id,name",
-                            placeholder: "请选择加价模板",
-                            tips: "在【店铺共享 - 加价模板】里维护。模板能一次配好游客价、会员价、每个会员等级的价格并对价格取整；远端价变动时按同一个模板重算。模板选「成本价」且共享店铺开了「成本价基准用账号拿货价」时按拿货价加价，其余情况按上游商品价加价",
+                            placeholder: "请选择优惠模板",
+                            tips: "在【店铺共享 - 优惠模板】里维护。模板可设置游客价、会员价和会员等级价格；远端价变动时重新计算。选择成本价基准并开启账号拿货价时，按拿货价计算，否则按上游商品价计算。",
                             hide: true
                         }
                     ]
                 },
+                ...(assign.specification_prices?.length ? [{
+                    name: '规格价格',
+                    form: [{name: 'specification_editor', type: 'custom', complete: (_, $container) => specificationPriceEditor(assign, $container)}]
+                }] : []),
             ],
             assign: assign,
             autoPosition: true,
@@ -1022,9 +1076,7 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
         {checkbox: true}
         , {
             field: 'name', title: '商品', formatter: (val, item) => {
-                const cover = item.cover
-                    ? `<img src="${escapeAttr(item.cover)}" data-id="${item.id}" class="render-image md-commodity-cell__cover" alt="${i18n('放大图片')}">`
-                    : `<span class="md-commodity-cell__cover md-commodity-cell__cover--ph"><i class="fa-duotone fa-regular fa-image"></i></span>`;
+                const cover = `<img src="${escapeAttr(item.cover || '/favicon.ico')}" data-id="${item.id}" class="render-image md-commodity-cell__cover" alt="${i18n('放大图片')}">`;
                 const path = Array.isArray(item.category_path) ? item.category_path : [];
                 const sep = `<span class="md-commodity-cell__cat-sep">›</span>`;
                 const cat = path.length
@@ -1039,24 +1091,26 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
                     flags.push(`<span class="badge badge-light-info">${i18n('仅主站')}</span>`);
                 }
                 const flag = flags.length ? `<span style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:2px">${flags.join('')}</span>` : '';
-                return `<div class="md-commodity-cell">${cover}<div class="md-commodity-cell__text"><span class="md-commodity-cell__name">${val ?? ''}</span>${flag}${cat}</div></div>`;
+                return `<div class="md-commodity-cell">${cover}<div class="md-commodity-cell__text"><span class="md-commodity-cell__name">${val ?? ''}</span>${flag}${cat}${specificationPriceSummary(item)}</div></div>`;
             }
         }
         , {
-            field: 'card_count', title: '库存', class: "nowrap", formatter: function (val, item) {
-                if (item.shared_id > 0) {
-                    return '-';
-                }
-                if (item.delivery_way == 0) {
-                    const count = `<a class='sku-stock-view' data-id='${item.id}' title='${i18n('点击查看')}SKU${i18n('详细库存')}' href='javascript:void(0);' style='color: var(--md-primary); font-weight: 600;'>${item.card_count}</a>`;
-                    if (mobileAdminEnabled()) return count + skuOutageBadge(item);
-                    return count + ` <a class='add-card' data-id='${item.id}' style='color: green;' href='javascript:void(0);'>${i18n('加卡')}</a>` + skuOutageBadge(item);
-                }
-                return item.stock;
-            }
+            field: 'factory_price', title: '成本', class: 'nowrap', formatter: value => Number.isFinite(Number(value)) && value != null ? Number(value).toFixed(2) : '-'
         }
         , {field: 'price', title: '零售价'}
-        , {field: 'user_price', title: '会员价'}
+        , ...agentLevels.map((level, index) => ({
+            field: 'agent_price_' + level.id,
+            title: agentLabels[index],
+            type: 'input',
+            reload: true,
+            class: 'nowrap',
+            formatter: (value, item) => {
+                const prices = agentPricesFor(item);
+                const fallback = Number(item.user_price) > 0 ? item.user_price : item.price;
+                const price = value !== '-' ? value : (prices[level.id] ?? fallback);
+                return escapeAttr(price);
+            }
+        }))
         , {field: 'order_today_amount', title: '今日'}
         , {field: 'order_yesterday_amount', title: '昨日'}
         , {field: 'order_week_amount', title: '本周'}
@@ -1090,7 +1144,7 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
             field: 'recommend', title: '推荐', type: "switch", text: "已推荐|未推荐", reload: true, class: "nowrap"
         },
         {
-            field: 'operation', class: "action-col", title: '操作', type: 'button', buttons: [
+            field: 'operation', class: "nowrap", title: '操作', type: 'button', buttons: [
                 {
                     icon: 'fa-duotone fa-regular fa-pen-to-square',
                     class: "text-primary",
@@ -1109,6 +1163,18 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
                         delete clone.shared_id;
                         delete clone.shared;
                         modal(util.icon("fa-duotone fa-regular fa-copy me-1") + i18n("克隆商品"), clone);
+                    }
+                },
+                {
+                    icon: 'fa-duotone fa-regular fa-image',
+                    class: 'text-info',
+                    title: '同步上游图片',
+                    show: row => Number(row.shared_id || 0) > 0,
+                    click: (event, value, row) => {
+                        util.post('/admin/api/store/syncCommodityImage', {id: row.id}, res => {
+                            message.success(res.msg || i18n('上游图片同步成功'));
+                            if (controllerActive && table) table.refresh();
+                        });
                     }
                 },
                 {
@@ -1140,9 +1206,9 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
                 },
                 {
                     icon: 'fa-duotone fa-regular fa-key text-success',
-                    class: 'admin-mobile-operation-only text-success',
+                    class: 'text-success',
                     title: '添加卡密',
-                    show: row => mobileAdminEnabled() && Number(row.shared_id || 0) <= 0 && Number(row.delivery_way) === 0,
+                    show: row => Number(row.shared_id || 0) <= 0 && Number(row.delivery_way) === 0,
                     click: (event, value, row) => uploadCard(row.id)
                 }
             ]
@@ -1157,6 +1223,13 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
         title: (row) => row.name,
         fields: [
         {field: 'id', title: '商品ID'},
+        {
+            field: 'card_count', title: '库存', formatter: (value, row) => {
+                if (Number(row.shared_id) > 0) return '-';
+                if (Number(row.delivery_way) !== 0) return escapeHtml(row.stock ?? '-');
+                return `<a class="sku-stock-view" data-id="${Number(row.id)}" href="javascript:void(0);">${escapeHtml(value ?? 0)}</a>${skuOutageBadge(row)}`;
+            }
+        },
         {
             field: 'card_success_count', title: '已出售'
         },
@@ -1217,9 +1290,6 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
         },
         {
             field: 'purchase_count', title: '限购数量(需登录)'
-        },
-        {
-            field: 'minimum', title: '单次最低购买数量'
         },
         {
             field: 'level_disable', title: '禁用所有折扣(含优惠券)', dict: "_commodity_api_status"
@@ -1381,7 +1451,8 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
 
 
     $('.handle').off(namespace).on('click' + namespace, () => {
-        let data = table.getSelectionIds();
+        const selectedRows = table.getSelections();
+        let data = selectedRows.map(row => row.id);
         if (data.length == 0) {
             layer.msg(i18n("请至少勾选1个商品进行操作！"));
             return;
@@ -1389,6 +1460,39 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
 
         let join = data.join(",");
         let submitting = false;
+        const syncImages = async () => {
+            const eligible = selectedRows.filter(row => Number(row.shared_id || 0) > 0);
+            const failures = [];
+            let succeeded = 0;
+            let progress = layer.msg(i18n('正在同步上游图片，请保持页面打开'), {time: 0});
+            for (const row of eligible) {
+                const result = await new Promise(resolve => {
+                    util.post({
+                        url: '/admin/api/store/syncCommodityImage',
+                        data: {id: row.id},
+                        loader: false,
+                        done: () => resolve(null),
+                        error: res => resolve(res?.msg || i18n('同步失败')),
+                        fail: () => resolve(i18n('网络错误，请重试'))
+                    });
+                });
+                if (result) failures.push({id: row.id, name: row.name, reason: result});
+                else succeeded++;
+            }
+            layer.close(progress);
+            if (!controllerActive || !table) return;
+            table.refresh();
+            const skipped = selectedRows.length - eligible.length;
+            const details = failures.slice(0, 10).map(item =>
+                `${escapeHtml(item.name || `#${item.id}`)}：${escapeHtml(item.reason)}`
+            );
+            if (failures.length > details.length) details.push(i18n('其余失败商品请逐个重试'));
+            message.alert(
+                `${i18n('图片同步完成：成功')} ${succeeded} ${i18n('个，失败')} ${failures.length} ${i18n('个，跳过非对接商品')} ${skipped} ${i18n('个')}`
+                    + (details.length ? `<br><br>${details.join('<br>')}` : ''),
+                failures.length ? 'warning' : 'success'
+            );
+        };
         const submitBatchSettings = (formData, index) => {
             if (submitting) return;
             const changes = batchSettingDefinitions.filter(item => {
@@ -1396,7 +1500,8 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
                 return value === '0' || value === '1';
             });
             const templateId = String(formData.shared_premium_template || '');
-            if (!changes.length && !templateId) {
+            const syncRemoteImages = String(formData.sync_remote_images || '0') === '1';
+            if (!changes.length && !templateId && !syncRemoteImages) {
                 message.warning('请至少选择一项需要修改的设置');
                 return;
             }
@@ -1404,17 +1509,25 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
             const summary = changes.map(item => {
                 const enabled = String(formData[item.name]) === '1';
                 return `<li><b>${item.title}</b> → ${enabled ? i18n('开启') : i18n('关闭')}</li>`;
-            }).join('') + (templateId ? `<li><b>${i18n('加价模板')}</b> → ${escapeHtml(templateName || templateId)}</li>` : '');
+            }).join('') + (templateId ? `<li><b>${i18n('优惠模板')}</b> → ${escapeHtml(templateName || templateId)}</li>` : '')
+                + (syncRemoteImages ? `<li><b>${i18n('同步上游图片')}</b>：${i18n('更新选中对接商品的封面')}</li>` : '');
             message.ask(
                 `${i18n('将修改')} <b>${data.length} ${i18n('个商品')}</b>，${i18n('仅变更以下项目，其他设置保持原值：')}<ul style="text-align:left;margin:14px 0 0 22px">${summary}</ul>`,
                 () => {
                     submitting = true;
+                    if (!changes.length && !templateId) {
+                        layer.close(index);
+                        syncImages();
+                        return;
+                    }
                     util.post('/admin/api/commodity/fastEnable', formData, res => {
                         submitting = false;
                         if (!controllerActive || !table) return;
                         layer.close(index);
                         const count = Number(res.data?.selected_count || data.length);
-                        if (res.data?.template_count !== undefined) {
+                        if (syncRemoteImages) {
+                            syncImages();
+                        } else if (res.data?.template_count !== undefined) {
                             showBatchTemplateResult(res.data);
                         } else {
                             message.success(`${i18n('已完成')} ${count} ${i18n('个商品的批量设置')}`);
@@ -1450,7 +1563,15 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
                             default: join
                         },
                         ...batchSettingDefinitions.map(batchSettingForm),
-                        batchTemplateField
+                        batchTemplateField,
+                        {
+                            title: '同步上游图片',
+                            name: 'sync_remote_images',
+                            type: 'radio',
+                            default: '0',
+                            dict: [{id: 0, name: '不修改'}, {id: 1, name: '同步图片'}],
+                            tips: '仅更新选中对接商品的封面，跳过其他商品；请保持页面打开直到完成'
+                        }
                     ]
                 },
             ],
@@ -1459,11 +1580,6 @@ ACC_JP_6M_0KLD-22MM-PP31║${i18n('地区')}:${i18n('日区')}·${i18n('时长')
             width: "380px",
             maxmin: false
         });
-    });
-
-    $(document).off('click' + namespace, '.add-card').on('click' + namespace, '.add-card', function () {
-        const id = $(this).data("id");
-        uploadCard(id);
     });
 
     //SKU库存明细弹窗：动态拉取该商品按 类别/SKU 组合的库存统计

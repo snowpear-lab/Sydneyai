@@ -33,8 +33,8 @@ if (!function_exists("admin_var")) {
             //后台闲置锁屏分钟数（0=关闭），全局锁屏脚本据此计时
             "LOCK_TIMEOUT" => \App\Util\AdminLock::timeoutMinutes(),
             "HACK_ROUTE_TABLE_COLUMNS" => admin_table_columns(),
-            //退款等站长专属操作的按钮只给站长看（接口另有 Owner 拦截）
-            "MANAGE_OWNER" => (int)(\App\Util\Context::get(\App\Consts\Manage::SESSION)?->type ?? 1) === 0,
+            //退款等高权限操作的按钮只给站长和超级管理员看（接口另有 Owner 拦截）
+            "MANAGE_OWNER" => in_array((int)(\App\Util\Context::get(\App\Consts\Manage::SESSION)?->type ?? 1), [0, 1], true),
             "HACK_SUBMIT_FORM" => hook(Hook::HACK_SUBMIT_FORM),
             "HACK_SUBMIT_TAB" => hook(Hook::HACK_SUBMIT_TAB),
             "HACK_ROUTE_TABLE_SEARCH" => hook(Hook::HACK_ROUTE_TABLE_SEARCH)

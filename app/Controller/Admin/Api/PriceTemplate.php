@@ -48,6 +48,18 @@ class PriceTemplate extends Manage
         $counts = self::boundCounts(array_map('intval', array_column($data['list'] ?? [], 'id')));
         foreach ($data['list'] ?? [] as $index => $row) {
             $data['list'][$index]['bound_count'] = $counts[(int)$row['id']] ?? 0;
+            $data['list'][$index]['guest_value'] = -(float)$row['guest_value'];
+            $data['list'][$index]['user_value'] = -(float)$row['user_value'];
+            $levels = json_decode((string)($row['level_config'] ?? ''), true);
+            if (is_array($levels)) {
+                foreach ($levels as &$rule) {
+                    if (is_array($rule) && isset($rule['value']) && is_numeric($rule['value'])) {
+                        $rule['value'] = -(float)$rule['value'];
+                    }
+                }
+                unset($rule);
+                $data['list'][$index]['level_config'] = json_encode($levels, JSON_UNESCAPED_UNICODE);
+            }
         }
 
         return $this->json(data: $data);
@@ -83,6 +95,9 @@ class PriceTemplate extends Manage
     public function save(Request $request): array
     {
         $raw = (array)$request->post(flags: Filter::NORMAL);
+        if (($raw['pricing_mode'] ?? '') !== 'discount') {
+            throw new JSONException('页面版本已更新，请刷新后重新编辑优惠模板');
+        }
         $id = (int)($raw['id'] ?? 0);
 
         $name = trim((string)($raw['name'] ?? ''));
@@ -96,11 +111,11 @@ class PriceTemplate extends Manage
         }
 
         $template->name = $name;
-        $template->base = $this->enumValue($raw['base'] ?? 0, [TemplateModel::BASE_FACTORY, TemplateModel::BASE_PRICE], '加价基准');
-        $template->guest_type = $this->enumValue($raw['guest_type'] ?? 1, [TemplateModel::TYPE_FIXED, TemplateModel::TYPE_PERCENT], '游客价加价方式');
-        $template->guest_value = $this->numberValue($raw['guest_value'] ?? 0, '游客价加价值');
-        $template->user_type = $this->enumValue($raw['user_type'] ?? 1, [TemplateModel::TYPE_FIXED, TemplateModel::TYPE_PERCENT], '会员价加价方式');
-        $template->user_value = $this->numberValue($raw['user_value'] ?? 0, '会员价加价值');
+        $template->base = $this->enumValue($raw['base'] ?? 0, [TemplateModel::BASE_FACTORY, TemplateModel::BASE_PRICE], '优惠基准');
+        $template->guest_type = $this->enumValue($raw['guest_type'] ?? 1, [TemplateModel::TYPE_FIXED, TemplateModel::TYPE_PERCENT], '游客价优惠方式');
+        $template->guest_value = -$this->discountValue($raw['guest_value'] ?? 0, $template->guest_type, '游客价优惠值');
+        $template->user_type = $this->enumValue($raw['user_type'] ?? 1, [TemplateModel::TYPE_FIXED, TemplateModel::TYPE_PERCENT], '会员价优惠方式');
+        $template->user_value = -$this->discountValue($raw['user_value'] ?? 0, $template->user_type, '会员价优惠值');
         $template->rounding = $this->enumValue(
             $raw['rounding'] ?? 0,
             [TemplateModel::ROUNDING_NONE, TemplateModel::ROUNDING_ROUND, TemplateModel::ROUNDING_CEIL],
@@ -116,7 +131,7 @@ class PriceTemplate extends Manage
             throw new JSONException('保存失败');
         }
 
-        ManageLog::log($this->getManage(), ($id > 0 ? '修改' : '新增') . "加价模板({$template->name})");
+        ManageLog::log($this->getManage(), ($id > 0 ? '修改' : '新增') . "优惠模板({$template->name})");
         return $this->json(200, '（＾∀＾）保存成功', ['id' => (int)$template->id]);
     }
 
@@ -138,7 +153,7 @@ class PriceTemplate extends Manage
             throw new JSONException("有 {$referenced} 个接入商品正在用这些模板计算价格，请先把它们的加价模式改掉再删除模板");
         }
         $count = TemplateModel::query()->whereIn('id', $ids)->delete();
-        ManageLog::log($this->getManage(), "删除加价模板，共计：{$count}");
+        ManageLog::log($this->getManage(), "删除优惠模板，共计：{$count}");
         return $this->json(200, '（＾∀＾）删除成功', ['count' => $count]);
     }
 
@@ -233,7 +248,7 @@ class PriceTemplate extends Manage
             throw new JSONException("当前范围内没有可应用的商品：这些商品既没有{$label}，配置参数里也没有种类价，请先补齐后再套用模板");
         }
 
-        ManageLog::log($this->getManage(), "应用加价模板({$template->name})，影响商品：{$updated}");
+        ManageLog::log($this->getManage(), "应用优惠模板({$template->name})，影响商品：{$updated}");
         return $this->json(200, "（＾∀＾）已应用到 {$updated} 个商品", ['count' => $updated]);
     }
 
@@ -247,7 +262,7 @@ class PriceTemplate extends Manage
         $templateId = (int)($_POST['template_id'] ?? 0);
         $template = $templateId > 0 ? TemplateModel::query()->find($templateId) : null;
         if (!$template) {
-            throw new JSONException('请选择加价模板');
+            throw new JSONException('请选择优惠模板');
         }
 
         $scope = (string)($_POST['scope'] ?? '');
@@ -258,18 +273,18 @@ class PriceTemplate extends Manage
                 $query->where('shared_premium_type', TemplateModel::SHARED_PREMIUM_TYPE)->where('shared_premium_template', $templateId);
                 break;
             case 'category':
-                $categoryId = (int)($_POST['category_id'] ?? 0);
-                if ($categoryId <= 0) {
+                $categoryIds = $this->targetIds($_POST['category_ids'] ?? ($_POST['category_id'] ?? []));
+                if ($categoryIds === []) {
                     throw new JSONException('请选择商品分类');
                 }
-                $query->where('category_id', $categoryId);
+                $query->whereIn('category_id', $categoryIds);
                 break;
             case 'shared':
                 //仅对接商品：上游调价后最需要批量重定价的就是这批
                 $query->whereNotNull('shared_id')->where('shared_id', '>', 0);
                 break;
             case 'selected':
-                $ids = array_values(array_filter(array_map('intval', (array)($_POST['list'] ?? [])), static fn(int $id): bool => $id > 0));
+                $ids = $this->targetIds($_POST['list'] ?? []);
                 if ($ids === []) {
                     throw new JSONException('请选择要应用的商品');
                 }
@@ -282,6 +297,22 @@ class PriceTemplate extends Manage
         }
 
         return [$template, $query];
+    }
+
+    private function targetIds(mixed $value): array
+    {
+        $values = is_array($value) ? $value : [$value];
+        if (count($values) > self::MAX_APPLY) {
+            throw new JSONException('选择数量超过单次上限 ' . self::MAX_APPLY);
+        }
+        $ids = [];
+        foreach ($values as $candidate) {
+            if ((!is_int($candidate) && (!is_string($candidate) || !ctype_digit($candidate))) || (int)$candidate <= 0) {
+                throw new JSONException('所选分类或商品无效');
+            }
+            $ids[] = (int)$candidate;
+        }
+        return array_values(array_unique($ids));
     }
 
     /**
@@ -432,7 +463,7 @@ class PriceTemplate extends Manage
             $raw = $raw === '' ? [] : json_decode($raw, true);
         }
         if (!is_array($raw)) {
-            throw new JSONException('会员等级加价规则格式不正确');
+            throw new JSONException('会员等级优惠规则格式不正确');
         }
 
         $groupIds = UserGroup::query()->pluck('id')->map(static fn($id): int => (int)$id)->all();
@@ -446,9 +477,10 @@ class PriceTemplate extends Manage
             if (!isset($rule['value']) || $rule['value'] === '' || !is_numeric($rule['value'])) {
                 continue; //留空表示该等级不参与模板，沿用商品原有配置
             }
+            $type = $this->enumValue($rule['type'] ?? 1, [TemplateModel::TYPE_FIXED, TemplateModel::TYPE_PERCENT], '会员等级优惠方式');
             $config[$groupId] = [
-                'type' => $this->enumValue($rule['type'] ?? 1, [TemplateModel::TYPE_FIXED, TemplateModel::TYPE_PERCENT], '会员等级加价方式'),
-                'value' => round((float)$rule['value'], 2),
+                'type' => $type,
+                'value' => -$this->discountValue($rule['value'], $type, '会员等级优惠值'),
             ];
         }
 
@@ -481,6 +513,17 @@ class PriceTemplate extends Manage
         $number = round((float)$value, 2);
         if ($number < -999999 || $number > 999999) {
             throw new JSONException("{$label}超出允许范围");
+        }
+        return $number;
+    }
+
+    private function discountValue(mixed $value, int $type, string $label): float
+    {
+        $number = $this->numberValue($value, $label);
+        if ($number < 0 || ($type === TemplateModel::TYPE_PERCENT && $number > 100)) {
+            throw new JSONException($type === TemplateModel::TYPE_PERCENT
+                ? "{$label}必须在0到100之间"
+                : "{$label}不能为负数");
         }
         return $number;
     }

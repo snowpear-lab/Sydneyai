@@ -1,0 +1,8 @@
+<label class="agent-edit-field #{if isset($field_class)}#{$field_class}#{/if}">
+    <span class="agent-edit-label">#{$agent_fields[$field_key][0]}</span>
+    #{if $agent_fields[$field_key][2] > 100}
+    <textarea name="#{$field_key}" rows="3" maxlength="#{$agent_fields[$field_key][2]}" placeholder="点击填写">#{$agent_values[$field_key]}</textarea>
+    #{else}
+    <input name="#{$field_key}" maxlength="#{$agent_fields[$field_key][2]}" value="#{$agent_values[$field_key]}" placeholder="点击填写">
+    #{/if}
+</label>

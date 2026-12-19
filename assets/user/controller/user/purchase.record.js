@@ -79,6 +79,28 @@
         });
     };
 
+    const viewOrderContent = (event, value, map) => {
+        if (!map.password_required) {
+            openSecret(map);
+            return;
+        }
+        layer.prompt({title: i18n('请输入查询密码'), formType: 1}, (password, layerIndex) => {
+            util.post({
+                url: '/user/api/index/secret',
+                data: {tradeNo: map.trade_no, password: password},
+                done: res => {
+                    layer.close(layerIndex);
+                    openSecret({
+                        ...map,
+                        secret: res.data.secret,
+                        delivery_files: res.data.delivery_files,
+                        commodity: {...map.commodity, leave_message: res.data.leave_message}
+                    });
+                }
+            });
+        });
+    };
+
     table.setColumns([
         {
             field: 'trade_no', title: '订单号', formatter: (value, row) => {
@@ -136,15 +158,15 @@
                     icon: "fa-duotone fa-regular fa-eye",
                     class: "text-primary",
                     title: "查看卡密",
-                    show: row => row.status == 1 && !isPending(row) && !!row.secret,
-                    click: (event, value, map) => openSecret(map)
+                    show: row => row.status == 1 && !isPending(row) && (!!row.secret || row.password_required),
+                    click: viewOrderContent
                 },
                 {
                     icon: "fa-duotone fa-regular fa-clock",
                     class: "text-primary",
                     title: "查看提示",
-                    show: row => isPending(row) && !!row.secret,
-                    click: (event, value, map) => openSecret(map)
+                    show: row => isPending(row) && (!!row.secret || row.password_required),
+                    click: viewOrderContent
                 }
             ]
         }

@@ -70,7 +70,7 @@ final class SharedPayload
         'shared_id', 'shared_code', 'shared_premium', 'shared_premium_type',
         'shared_premium_template', 'shared_stock', 'shared_sync',
         'shared_amount_sync', 'shared_config_sync', 'shared_leave_message_sync', 'inventory_sync',
-        'factory_price', 'level_price', 'level_disable',
+        'factory_price', 'level_price', 'level_disable', 'merchant_prices', 'promotion_commission', 'promotion_profit_percent',
         'owner', 'create_time', 'api_status', 'hide', 'recommend',
         'leave_message', 'delivery_message', 'delivery_auto_mode', 'delivery_auto', 'send_email',
     ];
@@ -86,7 +86,7 @@ final class SharedPayload
         'shared_id', 'shared_code', 'shared_premium', 'shared_premium_type',
         'shared_premium_template', 'shared_stock', 'shared_sync',
         'shared_amount_sync', 'shared_config_sync', 'shared_leave_message_sync', 'inventory_sync',
-        'factory_price', 'level_price', 'level_disable',
+        'factory_price', 'level_price', 'level_disable', 'merchant_prices', 'promotion_commission', 'promotion_profit_percent',
     ];
 
     /**
@@ -96,7 +96,7 @@ final class SharedPayload
      * - *_factory：本站自己这一层的拿货价快照，陈旧且属于内部口径。
      */
     public const FORBIDDEN_CONFIG_SECTIONS = [
-        'category_cost', 'sku_cost', 'shared_mapping',
+        'category_cost', 'sku_cost', 'shared_mapping', 'category_agent',
         'category_factory', 'wholesale_factory', 'category_wholesale_factory', 'sku_factory',
     ];
 
@@ -179,7 +179,7 @@ final class SharedPayload
      * 商品详情出参的剔除式清洗。详情的字段是 getItem() 手写 select 出来的，
      * 已经是一份白名单，这里只需要把其中的转售身份与定价内幕摘掉。
      */
-    public static function detail(array $array): array
+    public static function detail(array $array, bool $preserveCover = false): array
     {
         foreach (self::DETAIL_STRIP_KEYS as $key) {
             unset($array[$key]);
@@ -190,7 +190,7 @@ final class SharedPayload
         if (isset($array['description']) && is_string($array['description'])) {
             $array['description'] = self::scrubText($array['description']);
         }
-        if (isset($array['cover']) && is_string($array['cover'])) {
+        if (!$preserveCover && isset($array['cover']) && is_string($array['cover'])) {
             $array['cover'] = self::scrubUrl($array['cover']);
         }
         return $array;

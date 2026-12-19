@@ -25,6 +25,17 @@
     let busy = false;
     let passkeyPending = false; //通行密钥已验证、仅差补谷歌验证码（UV=0 + 账号开了 2FA）
 
+    function turnstileToken() {
+        const widget = form.querySelector('.cf-turnstile');
+        if (!widget) return '';
+        const response = form.querySelector('[name="cf-turnstile-response"]');
+        return response ? response.value : '';
+    }
+
+    function resetTurnstile() {
+        if (window.turnstile && form.querySelector('.cf-turnstile')) window.turnstile.reset();
+    }
+
     function safeGoto(raw, fallback) {
         if (typeof raw !== "string" || raw === "" || raw === "null") {
             return fallback;
@@ -152,6 +163,9 @@
         if (!codeRow.hidden && !code.value) {
             return [code, i18n('请输入 6 位数字动态码')];
         }
+        if (form.querySelector('.cf-turnstile') && !turnstileToken()) {
+            return [null, i18n('请完成人机验证')];
+        }
         return null;
     }
 
@@ -207,7 +221,7 @@
 
         util.post({
             url: "/admin/api/authentication/login",
-            data: util.getFormData(form),
+            data: Object.assign(util.getFormData(form), {turnstile_token: turnstileToken()}),
             loader: false,
             done: () => {
                 setBusy(true, i18n('登录成功！正在跳转…'));
@@ -217,6 +231,7 @@
             error: res => {
                 setBusy(false);
                 refreshCaptcha();
+                resetTurnstile();
                 const msg = (res && res.msg) || i18n('网络错误');
                 // Password accepted, the account wants its authenticator code (ManageSSO::CODE_NEED_TOTP).
                 if (res && res.code === 42001) {
@@ -236,6 +251,7 @@
             fail: () => {
                 setBusy(false);
                 refreshCaptcha();
+                resetTurnstile();
                 reject(i18n('网络错误'), null);
                 focus(captcha || pass);
             }
@@ -319,6 +335,10 @@
                 if (busy) {
                     return;
                 }
+                if (form.querySelector('.cf-turnstile') && !turnstileToken()) {
+                    say(i18n('请完成人机验证'), 'error');
+                    return;
+                }
                 passkeyPending = false;
                 flag(null);
                 hush();
@@ -328,12 +348,14 @@
                     const assertion = await AdminWebAuthn.get(options);
                     const remember = document.getElementById('lk-remember');
                     assertion.remember = (remember && remember.checked) ? 1 : '';
+                    assertion.turnstile_token = turnstileToken();
                     await postP('/admin/api/authentication/passkeyLogin', assertion);
                     setBusy(true, i18n('登录成功！正在跳转…'));
                     body.classList.add('is-unlocking');
                     window.location.href = goto;
                 } catch (e) {
                     setBusy(false);
+                    resetTurnstile();
                     // UV=0 的金钥登入已开谷歌 2FA 的账号：通行密钥已验证，仅差动态码→展开验证码栏补码。
                     if (e && e.code === 42001) {
                         passkeyPending = true;

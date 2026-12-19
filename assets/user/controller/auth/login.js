@@ -18,6 +18,19 @@
 
     let goto = safeGoto(util.getParam("goto"), "/");
     const T = (s) => (typeof i18n === "function" ? i18n(s) : s);
+    let loginPending = false;
+
+    function refreshLoginCaptcha() {
+        const image = document.querySelector('img[data-acg-refresh="/user/captcha/image?action=login"]');
+        const input = document.getElementById("image-captcha");
+        if (!image) return;
+        if (input) input.value = "";
+        image.src = image.getAttribute("data-acg-refresh") + "&t=" + Date.now();
+    }
+
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) refreshLoginCaptcha();
+    });
 
     // 两步验证第二步：密码已通过，弹出验证码输入框，提交到独立端点。onCancel：用户关掉输入框时回调
     function promptTotp(onCancel) {
@@ -52,24 +65,39 @@
 
     $(`.needs-validation`).on("submit", function (e) {
         e.preventDefault();
+        if (loginPending) return;
+        loginPending = true;
         const formData = new FormData($('.needs-validation')[0]);
         const data = Object.fromEntries(formData.entries());
+        if (Object.prototype.hasOwnProperty.call(data, 'cf-turnstile-response')) {
+            data.turnstile_token = data['cf-turnstile-response'];
+            delete data['cf-turnstile-response'];
+        }
         util.post({
             url: "/user/api/authentication/login",
             data: data,
             done: (res) => {
+                loginPending = false;
                 window.location.href = goto;
                 message.success(res.msg);
             },
             // 42001 = 密码正确但已开启两步验证，需输入动态码
             error: (res) => {
+                loginPending = false;
+                refreshLoginCaptcha();
                 if (res && res.code === 42001) {
                     promptTotp();
                     return;
                 }
+                if (window.turnstile && document.querySelector('.cf-turnstile')) window.turnstile.reset();
                 message.error((res && res.msg) || T("登录失败"));
             },
-            fail: () => message.error(T("网络异常，请稍后重试"))
+            fail: () => {
+                loginPending = false;
+                refreshLoginCaptcha();
+                if (window.turnstile && document.querySelector('.cf-turnstile')) window.turnstile.reset();
+                message.error(T("网络异常，请稍后重试"));
+            }
         });
     });
 

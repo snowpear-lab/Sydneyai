@@ -13,6 +13,7 @@ use App\Interceptor\Waf;
 use App\Service\Query;
 use App\Util\Client;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Annotation\Inject;
 use Kernel\Annotation\Interceptor;
 use Kernel\Context\Interface\Request;
@@ -24,6 +25,38 @@ class Category extends User
 {
     #[Inject]
     private Query $query;
+
+    public function quickCreate(Request $request): array
+    {
+        $name = trim(strip_tags((string)$request->post('name', Filter::NORMAL)));
+        if ($name === '' || mb_strlen($name, 'UTF-8') > 100 || preg_match('/[\x00-\x1f\x7f]/u', $name)) {
+            throw new JSONException('请输入不超过100个字符的分类名称');
+        }
+        $userId = (int)$this->getUser()->id;
+        $category = DB::transaction(static function () use ($name, $userId) {
+            \App\Model\User::query()->lockForUpdate()->findOrFail($userId);
+            $category = \App\Model\Category::query()->where('owner', $userId)
+                ->whereNull('pid')->where('name', $name)->first();
+            if ($category) {
+                if ((int)$category->status !== 1) {
+                    throw new JSONException('同名分类已停用，请先在商品分类中启用');
+                }
+                return $category;
+            }
+            $category = new \App\Model\Category();
+            $category->owner = $userId;
+            $category->name = $name;
+            $category->sort = 1000;
+            $category->status = 1;
+            $category->create_time = date('Y-m-d H:i:s');
+            $category->save();
+            return $category;
+        });
+        return $this->json(200, '分类已创建或已存在，请继续填写商品', [
+            'id' => (int)$category->id,
+            'name' => (string)$category->name,
+        ]);
+    }
 
     /**
      * @return array

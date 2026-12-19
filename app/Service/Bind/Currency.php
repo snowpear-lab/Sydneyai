@@ -163,6 +163,8 @@ class Currency implements \App\Service\Currency
         try {
             $summary = [];
 
+            \App\Util\Schema::ensureSubstationPremiumRules();
+            \App\Util\Schema::ensureCommodityControl();
             //预检：任何一列换算后会超出 DECIMAL 上限，立刻点名报出来并中止。
             //不做这步的话，严格模式下事务在半路抛 Out of range 回滚，
             //管理员只能看到一句毫无线索的「换算失败」（实测踩过：测试账号灌了一亿余额，
@@ -171,6 +173,7 @@ class Currency implements \App\Service\Currency
 
             //店铺共享的货币列在事务里要参与换算，老库先自愈补齐
             \App\Util\Schema::ensureSharedCurrency();
+            \App\Util\Schema::ensureSubstationPremiumRules();
 
             //数据表全部走一个事务（均为 InnoDB）；config 表是 MyISAM，放到事务外最后写
             try {
@@ -200,6 +203,12 @@ class Currency implements \App\Service\Currency
                     ->update(['guest_value' => DB::raw("ROUND(`guest_value` * {$factor}, 2)")]);
                 $summary['price_template(会员固定值)'] = DB::table('price_template')->where('user_type', 0)
                     ->update(['user_value' => DB::raw("ROUND(`user_value` * {$factor}, 2)")]);
+                $summary['user_commodity(固定加价)'] = DB::table('user_commodity')->where('premium_type', 0)
+                    ->update(['premium_fixed' => DB::raw("ROUND(`premium_fixed` * {$factor}, 2)")]);
+                $summary['user_category(固定加价)'] = DB::table('user_category')->where('premium_type', 0)
+                    ->update(['premium_fixed' => DB::raw("ROUND(`premium_fixed` * {$factor}, 2)")]);
+                $summary['business(全店固定加价)'] = DB::table('business')->where('premium_type', 0)
+                    ->update(['premium_fixed' => DB::raw("ROUND(`premium_fixed` * {$factor}, 2)")]);
 
                 //店铺共享的手动结算汇率是「1 上游货币 = ? 本站货币」，以本站货币计价，
                 //站点换币种时必须同因子换算，否则跨币种货源的接入价整体错一个数量级。
@@ -289,11 +298,10 @@ class Currency implements \App\Service\Currency
             'order' => ['amount' => 'plain', 'cost' => 'plain', 'premium' => 'plain', 'rent' => 'plain', 'rebate' => 'plain', 'pay_cost' => 'plain', 'divide_amount' => 'plain'], //gateway_amount 是 CNY 快照，永不换算
             'user_recharge' => ['amount' => 'plain', 'pay_cost' => 'plain'],
             'cash' => ['amount' => 'plain', 'cost' => 'plain'],
-            'commodity' => ['price' => 'clamp', 'user_price' => 'clamp', 'factory_price' => 'plain', 'draft_premium' => 'plain'],
+            'commodity' => ['price' => 'clamp', 'user_price' => 'clamp', 'factory_price' => 'plain', 'draft_premium' => 'plain', 'promotion_commission' => 'plain'],
             'card' => ['draft_premium' => 'plain', 'cost' => 'plain'],
             'business_level' => ['price' => 'clamp'], //cost/accrual 是抽成百分比，不动
             'user_group' => ['recharge' => 'plain'],  //cost 是抽成百分比，不动
-            'user_commodity' => ['premium' => 'plain'], //分站固定金额加价
         ];
     }
 
@@ -320,6 +328,9 @@ class Currency implements \App\Service\Currency
         $targets[] = ['commodity', 'shared_premium', 'shared_premium_type = 0'];
         $targets[] = ['price_template', 'guest_value', 'guest_type = 0'];
         $targets[] = ['price_template', 'user_value', 'user_type = 0'];
+        $targets[] = ['user_commodity', 'premium_fixed', 'premium_type = 0'];
+        $targets[] = ['user_category', 'premium_fixed', 'premium_type = 0'];
+        $targets[] = ['business', 'premium_fixed', 'premium_type = 0'];
 
         $prefix = DB::connection()->getTablePrefix();
         $offenders = [];
@@ -370,10 +381,24 @@ class Currency implements \App\Service\Currency
     private function convertCommodityConfigs(string $factor): int
     {
         $changed = 0;
-        DB::table('commodity')->select(['id', 'config', 'level_price'])
+        DB::table('commodity')->select(['id', 'config', 'level_price', 'merchant_prices'])
             ->orderBy('id')->chunk(200, function ($rows) use ($factor, &$changed) {
                 foreach ($rows as $row) {
                     $update = [];
+                    $merchantPrices = json_decode((string)$row->merchant_prices, true);
+                    if (is_array($merchantPrices) && $merchantPrices !== []) {
+                        foreach ($merchantPrices as $levelId => $value) {
+                            if (!is_numeric($value) || (float)$value <= 0) {
+                                throw new JSONException('商品代理价格配置异常，请检查商品 #' . $row->id);
+                            }
+                            $converted = self::mulRound((string)$value, $factor, true);
+                            if (bccomp($converted, '99999999.99', 2) > 0) {
+                                throw new JSONException('商品代理价格换算后超出允许范围，商品 #' . $row->id);
+                            }
+                            $merchantPrices[$levelId] = $converted;
+                        }
+                        $update['merchant_prices'] = json_encode($merchantPrices, JSON_THROW_ON_ERROR);
+                    }
 
                     $config = trim((string)$row->config);
                     if ($config !== '') {

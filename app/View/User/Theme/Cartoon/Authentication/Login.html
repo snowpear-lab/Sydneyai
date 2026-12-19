@@ -5,7 +5,7 @@
 
         <div class="brand-header">
             <div class="brand-logo">
-                <img src="/favicon.ico" alt="Logo" class="brand-icon">
+                <img src="#{$favicon}" alt="Logo" class="brand-icon">
             </div>
 
         </div>
@@ -29,7 +29,7 @@
                     <div class="col-sm-6 col-6">
                         <div class="form-floating">
                             <input type="text" class="form-control" id="image-captcha" name="captcha"
-                                   placeholder="#{t('请输入验证码')}">
+                                   placeholder="#{t('请输入验证码')}" inputmode="numeric" maxlength="4" autocomplete="off" required>
                             <label class="form-label" for="image-captcha">#{t("图形验证码")}</label>
                         </div>
                     </div>
@@ -39,6 +39,11 @@
                              class="image-code" alt="#{t('更换验证码')}">
                     </div>
                 </div>
+            #{/if}
+
+            #{if $turnstile_enabled}
+                <div class="cf-turnstile mb-4" data-sitekey="#{$turnstile_site_key|escape:'html'}" data-action="login"></div>
+                <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
             #{/if}
 
             <div class="d-flex justify-content-between align-items-center mb-3 mt-3">
@@ -86,5 +91,5 @@
 </main>
 <!-- END Main Container -->
 #{ready("/assets/user/js/webauthn.js")}
-#{ready("/assets/user/controller/auth/login.js")}
+#{ready("/assets/user/controller/auth/login.js?turnstile=1&rev=20261219-captcha")}
 #{include file="./Footer.html"}

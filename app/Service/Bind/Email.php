@@ -294,7 +294,7 @@ class Email implements \App\Service\Email
         $mail->Password = (string)$config['password'];
         $mail->Timeout = 10;
         $mail->Subject = $title;
-        $mail->MsgHTML($content);
+        $mail->MsgHTML(self::brandedContent($title, $content));
 
         $from = isset($config['from']) && is_scalar($config['from']) ? trim((string)$config['from']) : '';
         if ($from === '') {
@@ -306,6 +306,15 @@ class Email implements \App\Service\Email
         }
 
         return $mail;
+    }
+
+    private static function brandedContent(string $title, string $content): string
+    {
+        if (preg_match('#<(?:!doctype|html|body|div|p|table|h[1-6]|br)\b#i', $content)) {
+            return $content;
+        }
+        $safeContent = nl2br(htmlspecialchars($content, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8'));
+        return \App\Util\MailTemplate::layout(strip_tags($title), '<p style="margin:0">' . $safeContent . '</p>');
     }
 
     private function mailerSignature(array $config, string $title, string $content): string
@@ -374,6 +383,12 @@ class Email implements \App\Service\Email
     public function sendCaptcha(string $email, int $type): void
     {
         $capthca = mt_rand(100000, 999999);
+        $cap = match ($type) {
+            Email::CAPTCHA_REGISTER => ['【注册账号】验证您的电子邮件', '你正在进行账号注册，请使用以下验证码完成邮箱验证。'],
+            Email::CAPTCHA_FORGET => ['【找回密码】验证您的电子邮件', '我们收到了找回密码的申请，请使用以下验证码继续操作。'],
+            Email::CAPTCHA_BIND_NEW => ['【绑定新邮箱】验证您的电子邮件', '你正在绑定新的邮箱地址，请使用以下验证码完成验证。'],
+            Email::CAPTCHA_BIND_OLD => ['【修改邮箱】验证您的电子邮件', '你的账号邮箱正在修改，请使用以下验证码确认身份。'],
+        };
         $key = match ($type) {
             Email::CAPTCHA_REGISTER => sprintf(\App\Consts\Email::CAPTCHA_REGISTER, $email),
             Email::CAPTCHA_FORGET => sprintf(\App\Consts\Email::CAPTCHA_FORGET, $email),
@@ -388,25 +403,22 @@ class Email implements \App\Service\Email
             }
         }
 
-        if ($type == Email::CAPTCHA_REGISTER) {
-            if (!$this->send($email, "【注册账号】验证您的电子邮件", "您好，您正在进行账号注册，本次验证码为：{$capthca}，有效期为5分钟。")) {
-                throw new JSONException("验证码发送失败，请稍后再试");
-            }
-        } else if ($type == Email::CAPTCHA_FORGET) {
-            if (!$this->send($email, "【找回密码】验证您的电子邮件", "您好，您正在找回密码，本次验证码为：{$capthca}，有效期为5分钟。")) {
-                throw new JSONException("验证码发送失败，请稍后再试");
-            }
-        } else if ($type == Email::CAPTCHA_BIND_NEW) {
-            if (!$this->send($email, "【绑定新邮箱】验证您的电子邮件", "您好，您正在绑定新邮箱，本次验证码为：{$capthca}，有效期为5分钟。")) {
-                throw new JSONException("验证码发送失败，请稍后再试");
-            }
-        } else if ($type == Email::CAPTCHA_BIND_OLD) {
-            if (!$this->send($email, "【修改邮箱】验证您的电子邮件", "您好，您的邮箱正在被修改，本次验证码为：{$capthca}，有效期为5分钟。")) {
-                throw new JSONException("验证码发送失败，请稍后再试");
-            }
+        $content = \App\Util\MailTemplate::verification($cap[1], (string)$capthca, '验证码 5 分钟内有效。若这不是你的操作，请忽略此邮件，不要将验证码告知他人。');
+        if (!$this->send($email, $cap[0], $content)) {
+            throw new JSONException("验证码发送失败，请稍后再试");
         }
 
         Session::set($key, ["time" => time(), "code" => $capthca]);
+    }
+
+    public function sendWelcome(string $email, string $username): bool
+    {
+        $shopName = trim(strip_tags((string)CFG::get('shop_name')));
+        return $this->send(
+            $email,
+            '欢迎加入 ' . ($shopName !== '' ? $shopName : 'BSX AI'),
+            \App\Util\MailTemplate::welcome($username, $email)
+        );
     }
 
     public function checkCaptcha(string $email, int $type, int $code): bool

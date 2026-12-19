@@ -1,4 +1,48 @@
+#{if $user}
 #{include file="../Common/Header.html"}
+#{else}
+#{include file="../Index/Header.html"}
+#{/if}
+<link rel="stylesheet" href="/assets/user/css/glass.css?domain-guide=20261114">
+<style>
+    .uc-agent-prices { margin-top: 28px; }
+    .uc-agent-prices__head { display: flex; align-items: center; gap: 8px; color: var(--uc-ink); font-size: 16px; font-weight: 750; }
+    .uc-agent-prices__head .material-icons-outlined { color: var(--md-primary); font-size: 21px; }
+    .uc-agent-prices__note { margin: 8px 0 12px; color: var(--uc-ink-med); font-size: 12.5px; line-height: 1.7; }
+    .uc-benefit > div, .uc-agent-prices__note, .agent-custom-text { white-space: pre-line; overflow-wrap: anywhere; }
+    .uc-agent-prices__scroll { overflow-x: auto; border: 1px solid var(--glass-border-soft); border-radius: 14px; }
+    .uc-agent-prices__table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; font-size: 13px; }
+    .uc-agent-prices__table th, .uc-agent-prices__table td { padding: 12px 14px; border-bottom: 1px solid var(--glass-border-soft); }
+    .uc-agent-prices__table th { color: var(--uc-ink-med); background: var(--uc-field-bg); font-weight: 700; white-space: nowrap; }
+    .uc-agent-prices__table td { color: var(--uc-ink); }
+    .uc-agent-prices__table td:not(:first-child) { color: var(--md-primary); font-weight: 700; white-space: nowrap; }
+    .uc-agent-prices__table tr:last-child td { border-bottom: 0; }
+    .uc-agent-qq { margin-top: 28px; padding: 34px 20px; border: 1px solid rgba(75, 115, 237, .45); border-radius: 20px; background: linear-gradient(120deg, #eee8ff, #e1efff); text-align: center; }
+    .uc-agent-qq__title { margin: 0; color: #202440; font-size: clamp(20px, 4vw, 26px); font-weight: 800; }
+    .uc-agent-qq__label { margin: 12px 0 2px; color: #505d78; font-size: 16px; }
+    .uc-agent-qq__number { color: #1267dd; font-size: clamp(32px, 8vw, 48px); font-weight: 850; letter-spacing: .07em; line-height: 1.25; overflow-wrap: anywhere; }
+    [data-theme="dark"] .uc-agent-qq { border-color: rgba(139, 168, 255, .5); background: linear-gradient(120deg, #292547, #1b3352); }
+    [data-theme="dark"] .uc-agent-qq__title { color: #f5f6ff; }
+    [data-theme="dark"] .uc-agent-qq__label { color: #c4cee3; }
+    [data-theme="dark"] .uc-agent-qq__number { color: #8bbaff; }
+    .agent-notice { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, .58); }
+    .agent-notice[hidden] { display: none; }
+    .agent-notice__card { width: min(100%, 480px); max-height: 85vh; overflow: auto; padding: 26px; border-radius: 20px; background: var(--uc-card-bg, #fff); color: var(--uc-ink, #172033); box-shadow: 0 24px 80px rgba(15, 23, 42, .28); }
+    .agent-notice__head { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 750; }
+    .agent-notice__head .material-icons-outlined { color: var(--md-primary, #6b5cff); }
+    .agent-notice__content { margin: 18px 0 24px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+    .agent-notice__close { width: 100%; padding: 12px; border: 0; border-radius: 12px; color: #fff; background: var(--md-primary, #6b5cff); font-weight: 700; cursor: pointer; }
+</style>
+#{if !empty($config.agent_benefits_notice)}
+<div class="agent-notice" role="dialog" aria-modal="true" aria-labelledby="agent-notice-title">
+    <div class="agent-notice__card">
+        <div class="agent-notice__head" id="agent-notice-title"><span class="material-icons-outlined">campaign</span>#{t("代理权益公告")}</div>
+        <div class="agent-notice__content">#{$config.agent_benefits_notice}</div>
+        <button type="button" class="agent-notice__close">#{t("我知道了")}</button>
+    </div>
+</div>
+#{ready("/assets/user/controller/business/agent-notice.js?rev=20261115-1")}
+#{/if}
 #{set_script_var([
     "_business_notice_var" => $business.notice
 ])}
@@ -7,14 +51,15 @@
         <div class="uc-card">
             <div class="uc-card__head">
                 <span class="material-icons-outlined">#{if !$business}add_business#{else}workspace_premium#{/if}</span>
-                <span class="uc-card__title">#{if !$business}#{t("开通店铺")}#{else}#{t("升级店铺")}#{/if}</span>
+                <span class="uc-card__title">#{if !$business}#{$agent_benefits.agent_page_open_title}#{else}#{$agent_benefits.agent_page_upgrade_title}#{/if}</span>
             </div>
             <div class="uc-card__body">
-                #{if !$business}<blockquote class="elem-quote">#{t("您还没有开通店铺，选择下面的套餐即可立即开通。")}</blockquote>#{/if}
-                #{if $purchase == 1}<blockquote class="elem-quote">#{t("升级您的店铺，享受更多权益。")}</blockquote>#{/if}
+                #{if !$business && $agent_benefits.agent_page_open_intro != ''}<blockquote class="elem-quote agent-custom-text">#{$agent_benefits.agent_page_open_intro}</blockquote>#{/if}
+                #{if !$business && $agent_benefits.agent_page_requirement != ''}<blockquote class="elem-quote agent-custom-text">#{$agent_benefits.agent_page_requirement}</blockquote>#{/if}
+                #{if $purchase == 1 && $agent_benefits.agent_page_upgrade_intro != ''}<blockquote class="elem-quote agent-custom-text">#{$agent_benefits.agent_page_upgrade_intro}</blockquote>#{/if}
 
                 <form class="layui-form" action="">
-                    <div class="uc-subhead">#{t("选择套餐")} <span class="uc-hint" style="font-weight:400;">#{t("点击卡片选择，一次性开通、永久有效")}</span></div>
+                    <div class="uc-subhead">#{$agent_benefits.agent_page_plan_title} <span class="uc-hint agent-custom-text" style="font-weight:400;">#{$agent_benefits.agent_page_plan_hint}</span></div>
                     <div class="uc-plans">
                         #{foreach $level as $le}
                         <a class="uc-plan business-group #{if $le@last && $le@total > 1}uc-plan--reco#{/if}" data-id="#{$le.id}" href="javascript:;">
@@ -25,29 +70,61 @@
                                 #{if $le@last && $le@total > 1}<span class="uc-plan__badge">#{t("推荐")}</span>#{/if}
                             </div>
                             <div class="uc-plan__price"><span class="uc-plan__cur">#{$config.currency_symbol}</span>#{$le.price}</div>
-                            <div class="uc-plan__sub">#{t("一次性开通 · 永久有效")}</div>
+                            <div class="uc-plan__sub">#{$agent_benefits.agent_page_plan_duration}</div>
                             <div class="uc-plan__feats">
                                 <div class="uc-plan__feat #{if $le.substation != 1}off#{/if}"><span class="material-icons-outlined">#{if $le.substation == 1}check_circle#{else}cancel#{/if}</span>#{t("分站功能")}</div>
                                 <div class="uc-plan__feat"><span class="material-icons-outlined">check_circle</span>#{t("分站返佣")}</div>
                                 <div class="uc-plan__feat #{if $le.top_domain != 1}off#{/if}"><span class="material-icons-outlined">#{if $le.top_domain == 1}check_circle#{else}cancel#{/if}</span>#{t("独立域名")}</div>
-                                <div class="uc-plan__feat #{if $le.supplier != 1}off#{/if}"><span class="material-icons-outlined">#{if $le.supplier == 1}check_circle#{else}cancel#{/if}</span>#{t("供货权限")}</div>
-                                #{if $config.business_fee_hidden != 1}<div class="uc-plan__feat uc-plan__feat--fee"><span>#{t("供货手续费")}</span><b>#{if $le.supplier == 1}#{$le.cost*100}%#{else}—#{/if}</b></div>#{/if}
+                                <div class="uc-plan__feat #{if $le.supplier != 1}off#{/if}"><span class="material-icons-outlined">#{if $le.supplier == 1}check_circle#{else}cancel#{/if}</span>#{t("发布自有商品")}</div>
+                                #{if $config.business_fee_hidden != 1}<div class="uc-plan__feat uc-plan__feat--fee"><span>#{t("自有商品交易手续费")}</span><b>#{if $le.supplier == 1}#{$le.cost*100}%#{else}#{t("暂不适用")}#{/if}</b></div>#{/if}
                             </div>
                         </a>
                         #{/foreach}
                     </div>
 
-                    <div class="uc-benefits">
-                        <div class="uc-benefit"><span class="material-icons-outlined">hub</span><div><b>#{t("分站返佣")}</b>#{t("开通分站后，您在分站售出的主站商品，将按差价返还佣金（实际成交金额 − 您的拿货价 = 您的佣金）。")}</div></div>
-                        <div class="uc-benefit"><span class="material-icons-outlined">language</span><div><b>#{t("独立域名")}</b>#{t("开通分站后，您可绑定自己的顶级域名，无需使用系统默认分配的子域名。")}</div></div>
-                        <div class="uc-benefit"><span class="material-icons-outlined">inventory_2</span><div><b>#{t("供货权限")}</b>#{t("您可自建商品分类并上架商品进行销售，主站也将协助推广与售卖。")}</div></div>
-                        #{if $config.business_fee_hidden != 1}<div class="uc-benefit"><span class="material-icons-outlined">receipt_long</span><div><b>#{t("供货手续费")}</b>#{t("针对您自主上架的商品，每笔成功交易将收取一定比例的手续费。")}</div></div>#{/if}
-                    </div>
-
                     <div class="uc-plan-actions">
+                        #{if $user}
                         <button type="button" class="uc-cta payButton"><span class="material-icons-outlined">#{if !$business}rocket_launch#{else}workspace_premium#{/if}</span>#{if !$business}#{t("立即开通")}#{/if}#{if $purchase == 1}#{t("立即升级")}#{/if}</button>
+                        #{else}
+                        <a class="uc-cta" href="/user/authentication/login?goto=%2Fuser%2Fbusiness%2Findex"><span class="material-icons-outlined">rocket_launch</span>#{t("登录后开通")}</a>
+                        #{/if}
+                        <span class="uc-hint agent-custom-text">#{$agent_benefits.agent_page_payment_hint}</span>
                         #{if $purchase == 1}<a href="/user/business/index" class="uc-cta uc-cta--ghost"><span class="material-icons-outlined">arrow_back</span>#{t("返回店铺")}</a>#{/if}
                     </div>
+
+                    <div class="uc-benefits">
+                        #{if !$business && ($agent_benefits.agent_page_price_title != '' || $agent_benefits.agent_page_price_text != '')}
+                        <div class="uc-benefit"><span class="material-icons-outlined">sell</span><div><b>#{$agent_benefits.agent_page_price_title}</b>#{$agent_benefits.agent_page_price_text}</div></div>
+                        #{/if}
+                        #{if $agent_benefits.agent_page_commission_title != '' || $agent_benefits.agent_page_commission_text != ''}<div class="uc-benefit"><span class="material-icons-outlined">hub</span><div><b>#{$agent_benefits.agent_page_commission_title}</b>#{$agent_benefits.agent_page_commission_text}</div></div>#{/if}
+                        #{if $agent_benefits.agent_page_domain_title != '' || $agent_benefits.agent_page_domain_text != ''}<div class="uc-benefit"><span class="material-icons-outlined">language</span><div><b>#{$agent_benefits.agent_page_domain_title}</b>#{$agent_benefits.agent_page_domain_text}</div></div>#{/if}
+                        #{if $agent_benefits.agent_page_supplier_title != '' || $agent_benefits.agent_page_supplier_text != ''}<div class="uc-benefit"><span class="material-icons-outlined">inventory_2</span><div><b>#{$agent_benefits.agent_page_supplier_title}</b>#{$agent_benefits.agent_page_supplier_text}</div></div>#{/if}
+                        #{if $config.business_fee_hidden != 1 && ($agent_benefits.agent_page_fee_title != '' || $agent_benefits.agent_page_fee_text != '')}<div class="uc-benefit"><span class="material-icons-outlined">receipt_long</span><div><b>#{$agent_benefits.agent_page_fee_title}</b>#{$agent_benefits.agent_page_fee_text}</div></div>#{/if}
+                    </div>
+
+                    #{if !$business && !empty($agent_price_examples)}
+                    <section class="uc-agent-prices">
+                        <div class="uc-agent-prices__head"><span class="material-icons-outlined" aria-hidden="true">price_check</span>#{$agent_benefits.agent_page_examples_title}</div>
+                        <p class="uc-agent-prices__note">#{$agent_benefits.agent_page_examples_text}</p>
+                        <div class="uc-agent-prices__scroll">
+                            <table class="uc-agent-prices__table">
+                                <thead><tr><th>#{t("商品")}</th><th>#{t("零售价")}</th><th>#{t("一级代理")}</th><th>#{t("二级代理")}</th><th>#{t("三级代理")}</th></tr></thead>
+                                <tbody>
+                                    #{foreach $agent_price_examples as $example}
+                                    <tr>
+                                        <td>#{$example.name|strip_tags|escape:'html'}</td>
+                                        <td>#{$config.currency_symbol}#{$example.retail}</td>
+                                        <td>#{if $example.first !== null}#{$config.currency_symbol}#{$example.first}#{else}—#{/if}</td>
+                                        <td>#{if $example.second !== null}#{$config.currency_symbol}#{$example.second}#{else}—#{/if}</td>
+                                        <td>#{if $example.third !== null}#{$config.currency_symbol}#{$example.third}#{else}—#{/if}</td>
+                                    </tr>
+                                    #{/foreach}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                    #{/if}
+
                 </form>
             </div>
         </div>
@@ -66,11 +143,11 @@
                         <span class="material-icons-outlined">#{if $user.businessLevel.top_domain == 1}check_circle#{else}cancel#{/if}</span>#{t("独立域名")}
                     </div>
                     <div class="uc-mstatus__feat #{if $user.businessLevel.supplier == 1}ok#{else}no#{/if}">
-                        <span class="material-icons-outlined">#{if $user.businessLevel.supplier == 1}check_circle#{else}cancel#{/if}</span>#{t("供货权限")}
+                        <span class="material-icons-outlined">#{if $user.businessLevel.supplier == 1}check_circle#{else}cancel#{/if}</span>#{t("发布自有商品")}
                     </div>
                     #{if $user.businessLevel.supplier == 1 && $config.business_fee_hidden != 1}
                     <div class="uc-mstatus__feat fee">
-                        <span class="material-icons-outlined">receipt_long</span>#{t("供货手续费")}<b>#{$user.businessLevel.cost*100}%</b>
+                        <span class="material-icons-outlined">receipt_long</span>#{t("自有商品交易手续费")}<b>#{$user.businessLevel.cost*100}%</b>
                     </div>
                     #{/if}
                 </div>
@@ -130,6 +207,13 @@
                         </div>
 
                         <div class="uc-tabpanel" data-panel="commodity">
+                            #{if $user.businessLevel.supplier == 1}
+                            <div>
+                                <div class="form-header">#{t("我的自有商品")}</div>
+                                <div class="uc-domain-hint">#{t("管理自己的商品、审核和上下架；分类停用时商品不会在店铺展示。")} <a href="/user/category/index">#{t("管理商品分类")}</a></div>
+                                <div class="form-body"><table id="commodity-table"></table></div>
+                            </div>
+                            #{/if}
                             <div>
                                 <div class="form-header">#{t("主站分类")}
                                     <span class="a-badge a-badge-success category-show" data-state="1" style="cursor:pointer;">#{t("全部显示")}</span>
@@ -161,11 +245,41 @@
                             <div class="uc-domain-hint">#{t("绑定后可通过")} <b>#{t("前缀 . 后缀")}</b> #{t("访问你的店铺")}#{if $business.subdomain} <span class="uc-tag uc-tag--ok">#{t("已绑定")}</span><a class="unbind-subdomain uc-unbind">#{t("解绑")}</a>#{/if}</div>
 
                             #{if $user.businessLevel.top_domain == 1}
-                            <div style="max-width:520px; margin-top:22px;">
+                            <div class="uc-domain-field uc-topdomain-field">
                                 <div class="form-header">#{t("独立域名")}</div>
                                 <div class="form-body"><input type="text" value="#{$business.topdomain}" name="topdomain" autocomplete="off" placeholder="shop.yourdomain.com" class="layui-input" #{if $business.topdomain} disabled #{/if}></div>
                             </div>
-                            <div class="uc-domain-hint">#{t("请将该域名 CNAME 解析到")} <span class="uc-cname clipboard" data-text="#{$config.cname}"><code>#{$config.cname}</code><span class="material-icons-outlined">content_copy</span></span>#{if $business.topdomain} #{if gethostbyname($config.cname) == gethostbyname($business.topdomain)}<span class="uc-tag uc-tag--ok">#{t("解析正常")}</span>#{else}<span class="uc-tag uc-tag--warn">#{t("未检测到解析")}</span>#{/if}<a class="unbind-topdomain uc-unbind">#{t("解绑")}</a>#{/if}</div>
+                            <div class="uc-domain-guide">
+                                <div class="uc-domain-guide__head">
+                                    <span class="material-icons-outlined">menu_book</span>
+                                    <strong>#{t("配置指南")}</strong>
+                                </div>
+                                <p>#{t("请确认域名已由您自行购买并注册。在您自己的 DNS 控制台添加以下记录，配置完成后再保存设置。")}</p>
+                                <div class="uc-dns-table">
+                                    <div class="uc-dns-row uc-dns-row--head"><span>#{t("用途")}</span><span>#{t("类型")}</span><span>#{t("主机记录")}</span><span>#{t("记录值")}</span><span></span></div>
+                                    <div class="uc-dns-row">
+                                        <span>#{t("流量（必须橙云 / Proxied）")}</span><span>CNAME</span><span>#{t("您的主机名（如 shop 或 @）")}</span>
+                                        <span class="uc-dns-value"><code>#{$config.cname}</code></span><span class="uc-dns-copy clipboard" data-text="#{$config.cname}">#{t("复制")}</span>
+                                    </div>
+                                    <div class="uc-dns-row">
+                                        <span>#{t("域名归属验证")}</span><span>TXT</span><span>#{t("_bsxai-verify.您的完整域名")}</span>
+                                        <span class="uc-dns-value"><code>#{$domain_verify_token|escape:'html'}</code></span><span class="uc-dns-copy clipboard" data-text="#{$domain_verify_token|escape:'html'}">#{t("复制")}</span>
+                                    </div>
+                                    #{if $cname_dcv != ''}
+                                    <div class="uc-dns-row">
+                                        <span>#{t("证书校验 DCV")}</span><span>CNAME</span><span class="uc-dns-value"><code>#{$cname_dcv_host}</code></span>
+                                        <span class="uc-dns-value"><code>#{$cname_dcv_target}</code></span><span class="uc-dns-copy clipboard" data-text="#{$cname_dcv_target}">#{t("复制")}</span>
+                                    </div>
+                                    #{/if}
+                                </div>
+                                #{if $cname_dcv != ''}
+                                <p class="uc-domain-guide__example">#{t("证书校验记录请按平台提供的值配置。")}</p>
+                                #{else}
+                                <p class="uc-domain-guide__example">#{t("独立域名的证书校验记录尚未配置，请联系平台管理员确认后再绑定。")}</p>
+                                #{/if}
+                                <div class="uc-domain-guide__warn">#{t("禁止：灰云 A 记录指向源站 IP；Worker / 302 跳转冒充官方自定义域。")}</div>
+                            </div>
+                            <div class="uc-domain-hint">#{t("保存时将检查域名归属、HTTPS 证书及平台接入。请先联系平台管理员开通独立域名。")}#{if $business.topdomain} <a class="unbind-topdomain uc-unbind">#{t("解绑")}</a>#{/if}</div>
                             #{/if}
                         </div>
 
@@ -183,7 +297,31 @@
             </div>
         #{/if}
     #{/if}
+    #{if $agent_benefits.agent_page_qq_number != ''}
+    <section class="uc-agent-qq" aria-label="#{t('QQ预备代理群')}">
+        <h2 class="uc-agent-qq__title">#{$agent_benefits.agent_page_qq_title}</h2>
+        <div class="uc-agent-qq__label">#{$agent_benefits.agent_page_qq_label}</div>
+        <div class="uc-agent-qq__number">#{$agent_benefits.agent_page_qq_number}</div>
+    </section>
+    #{/if}
 </div>
 
-#{ready("/assets/user/controller/business/business.js")}
+#{if $user}
+#{ready("/assets/user/controller/business/business.js?rev=20261115-agent-price")}
+#{if $user.businessLevel.supplier == 1}
+#{ready("/assets/user/controller/business/commodity.js?rev=20261115-no-minimum-1")}
+#{/if}
 #{include file="../Common/Footer.html"}
+#{else}
+<script>
+    document.querySelectorAll('.business-group').forEach(function (plan) {
+        plan.addEventListener('click', function () {
+            document.querySelectorAll('.business-group').forEach(function (item) {
+                item.classList.remove('checked');
+            });
+            plan.classList.add('checked');
+        });
+    });
+</script>
+#{include file="../Index/Footer.html"}
+#{/if}

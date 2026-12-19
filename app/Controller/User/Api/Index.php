@@ -20,6 +20,7 @@ use App\Service\Shared;
 use App\Service\Shop;
 use App\Util\CardFile\Link;
 use App\Util\Client;
+use App\Util\MerchantPricing;
 use App\Util\Throttle;
 use App\Util\Tree;
 use Illuminate\Database\Eloquent\Builder;
@@ -36,6 +37,15 @@ use Kernel\Waf\Firewall;
 #[Interceptor([Waf::class, UserVisitor::class])]
 class Index extends User
 {
+    public function domainProbe(): array
+    {
+        $nonce = (string)$this->request->get('nonce', flags: Filter::NORMAL);
+        if (!preg_match('/^[a-f0-9]{32}$/D', $nonce)) {
+            throw new JSONException('参数错误');
+        }
+        return $this->json(data: ['signature' => \App\Util\BusinessDomain::probeSignature($nonce)]);
+    }
+
     #[Inject]
     private Shared $shared;
 
@@ -47,6 +57,70 @@ class Index extends User
 
     #[Inject]
     private Shop $shop;
+
+    public function recentSales(): array
+    {
+        $settings = \App\Util\SalesTicker::settings();
+        $business = \App\Model\Business::get();
+        $result = [
+            'enabled' => (int)$settings['enabled'] === 1 && !$business,
+            'duration' => max(1, min(60, (int)$settings['duration'])),
+            'interval' => max(1, min(3600, (int)$settings['interval'])),
+            'sales' => [],
+        ];
+        if (!$result['enabled']) {
+            return $this->json(data: $result);
+        }
+        $mode = $settings['order_mode'];
+        $orders = Order::query()
+            ->with(['commodity' => function (Relation $relation) {
+                $relation->select(['id', 'name']);
+            }])
+            ->whereHas('commodity', function (Builder $query) {
+                $query->where('status', 1)->where('hide', 0);
+            })
+            ->where('status', 1)
+            ->unrefunded()
+            ->where('pay_time', '>=', date('Y-m-d H:i:s', time() - 86400))
+            ->where(fn(Builder $query) => $query->whereNull('substation_user_id')->orWhere('substation_user_id', 0))
+            ->when($mode === 'selected', fn(Builder $query) => $query->whereIn('id', (array)$settings['order_ids']))
+            ->when($mode === 'none', fn(Builder $query) => $query->whereRaw('1 = 0'))
+            ->orderBy('pay_time', 'desc')
+            ->orderBy('id', 'desc')
+            ->limit(100)
+            ->get(['id', 'commodity_id', 'trade_no', 'amount', 'pay_time', 'delivery_status']);
+
+        $sales = [];
+        foreach ($orders as $order) {
+            if (!$order->commodity) {
+                continue;
+            }
+            $tradeNo = (string)$order->trade_no;
+            $sales[] = [
+                'id' => 'order:' . (int)$order->id,
+                'name' => strip_tags((string)lang((string)$order->commodity->name, 'dyn')),
+                'trade_no' => substr($tradeNo, 0, 4) . '****' . substr($tradeNo, -4),
+                'amount' => number_format((float)$order->amount, 2, '.', ''),
+                'age_seconds' => max(0, time() - (int)strtotime((string)$order->pay_time)),
+                'delivered' => (int)$order->delivery_status === 1,
+            ];
+        }
+
+        foreach ((array)$settings['cards'] as $index => $card) {
+            if (!is_array($card) || (int)($card['enabled'] ?? 0) !== 1) {
+                continue;
+            }
+            $sales[] = [
+                'id' => 'demo:' . $index,
+                'name' => (string)$card['name'],
+                'trade_no' => (string)$card['trade_no'],
+                'amount' => (string)$card['amount'],
+                'demo' => true,
+            ];
+        }
+        $result['sales'] = $sales;
+        return $this->json(data: $result);
+    }
 
 
     /**
@@ -144,8 +218,8 @@ class Index extends User
             ->select([
                 'id', 'name', 'cover',
                 'status', 'delivery_way', 'price',
-                'user_price',
-                'level_disable', 'level_price', 'hide', 'owner', 'inventory_hidden', "recommend", 'category_id', 'stock', 'shared_id',
+                'user_price', 'merchant_prices',
+                'level_disable', 'level_price', 'hide', 'owner', 'inventory_hidden', "recommend", 'category_id', 'stock', 'shared_id', 'shared_stock',
                 'tags',
                 //下面几列只用于算出 seckill_active / has_wholesale 两个展示字段，
                 //算完就从响应里剔掉（config 里有成本价和定价结构，不能外泄）。见 issue #806
@@ -179,6 +253,9 @@ class Index extends User
 
         //最终的商品数据遍历
         foreach ($data as $key => $val) {
+            $data[$key]['merchant_display_prices'] = !MerchantPricing::isSubstation() && (int)($commodity[$key]->getAttributes()['owner'] ?? 0) === 0
+                ? MerchantPricing::displayPrices($commodity[$key])
+                : [];
             try {
                 $parseGroupConfig = Commodity::parseGroupConfig($val['level_price'], $userGroup);
             } catch (\Throwable $e) {
@@ -197,18 +274,38 @@ class Index extends User
 
             if ($val['delivery_way'] == 0 && !$val['shared_id']) {
                 $data[$key]['stock'] = Card::query()->where("status", 0)->where("commodity_id", $val['id'])->count();
+            } elseif ($val['shared_id']) {
+                $cacheKey = $this->shop->getSharedStockHash((int)$val['id'], '', []);
+                $cachedStock = $val['shared_stock'][$cacheKey] ?? null;
+                if (is_numeric($cachedStock)) {
+                    $data[$key]['stock'] = max(0, (int)$cachedStock);
+                } elseif (is_string($cachedStock) && $cachedStock !== '') {
+                    $data[$key]['stock'] = $cachedStock;
+                }
             }
 
-            //如果登录后，则自动计算登录后的价格
-            if ($user) {
-                try {
-                    $tradeAmount = $this->order->valuation(commodity: $commodity[$key], group: $userGroup);
+            try {
+                $priceCommodity = clone $commodity[$key];
+                $this->order->parseConfig($priceCommodity, MerchantPricing::usesMemberPrice($priceCommodity, 1) ? null : $userGroup);
+                $priceConfig = (array)$priceCommodity->config;
+                $races = array_keys((array)($priceConfig['category'] ?? []));
+                $minimumSku = [];
+                foreach ((array)($priceConfig['sku'] ?? []) as $name => $options) {
+                    if (!is_array($options) || $options === []) continue;
+                    asort($options, SORT_NUMERIC);
+                    $minimumSku[$name] = (string)array_key_first($options);
+                }
+                if ($races !== [] || $minimumSku !== [] || $user || MerchantPricing::isSubstation()) {
+                    $tradeAmount = null;
+                    foreach ($races ?: [null] as $race) {
+                        $amount = $this->order->valuation(commodity: $commodity[$key], num: 1, race: $race === null ? null : (string)$race, sku: $minimumSku, group: $userGroup);
+                        if ($tradeAmount === null || bccomp($amount, $tradeAmount, 2) < 0) $tradeAmount = $amount;
+                    }
                     $data[$key]['price'] = $tradeAmount;
                     $data[$key]['user_price'] = $tradeAmount;
-                } catch (\Throwable $e) {
-                    //估价失败（通常是商品配置脏数据）时降级为原价展示，单个商品不能拖垮整个列表
-                    Log::inst()->error("商品[{$val['id']}]会员价计算失败，已降级为原价展示：" . $e->getMessage());
                 }
+            } catch (\Throwable $e) {
+                Log::inst()->error("商品[{$val['id']}]展示价计算失败，已降级为原价展示：" . $e->getMessage());
             }
 
             //秒杀是否"正在进行"（开关开着还不够，得落在起止时间内）、是否配了批发价。
@@ -218,6 +315,7 @@ class Index extends User
 
             unset(
                 $data[$key]['level_price'],
+                $data[$key]['merchant_prices'],
                 $data[$key]['level_disable'],
                 //原始配置不能给前端：里面有成本价、种类单价、SKU 加价等定价结构
                 $data[$key]['config'],
@@ -226,7 +324,8 @@ class Index extends User
                 //shared_id 只用于上面那段库存分支。它一旦出现在响应里，任何人（本接口
                 //免登录）都能一眼看出哪些商品是从别处转售来的、共几家上游——
                 //这是转售身份的泄露面，见 App\Util\SharedPayload
-                $data[$key]['shared_id']
+                $data[$key]['shared_id'],
+                $data[$key]['shared_stock']
             );
 
             if (!$val['cover']) {
@@ -238,6 +337,9 @@ class Index extends User
                 $data[$key]['user_price'] = $data[$key]['price'];
             }
 
+            $data[$key]['merchant_member_minimum'] = 0;
+            $data[$key]['merchant_member_hint'] = MerchantPricing::memberPriceHint($commodity[$key], $user);
+
             //分站自定义名称和价格：加价按 商品自己 → 分类规则 → 全店默认，与详情页、下单同一套
             if ($premiumRules !== null) {
                 $var = $userCommodityMap[$val['id']] ?? null;
@@ -248,6 +350,8 @@ class Index extends User
                     $data[$key]['price'] = $markup->markup($data[$key]['price']);
                     $data[$key]['user_price'] = $markup->markup($data[$key]['user_price']);
                 }
+                $data[$key]['merchant_member_minimum'] = 0;
+                $data[$key]['merchant_member_hint'] = '';
                 if ($var?->name) {
                     $data[$key]['name'] = $var->name;
                 }
@@ -370,7 +474,9 @@ class Index extends User
         if (\App\Model\Business::state()) {
             foreach ($data['list'] as &$item) {
                 if ($item['draft_premium'] > 0) {
-                    $item['draft_premium'] = $this->shop->getSubstationPrice($commodity, $item['draft_premium']);
+                    $business = \App\Model\Business::get();
+                    $markup = $business ? UserCommodity::effective($business, $commodity) : null;
+                    $item['draft_premium'] = $markup ? $markup->markupExtra($item['draft_premium']) : $item['draft_premium'];
                 }
             }
         }
@@ -424,8 +530,24 @@ class Index extends User
             }
             throw $e;
         }
-        $price = $this->shop->getSubstationPrice((int)$this->request->post("item_id"), $price);
-        return $this->json(data: ["price" => $price]);
+        $price = $this->shop->getSubstationPrice((int)$this->request->post("item_id"), $price, (int)$this->request->post("num"));
+        $invoiceFee = '0.00';
+        $invoiceType = (string)$this->request->post('dj_invoice_type');
+        if ($invoiceType !== '') {
+            if (Throttle::tooMany('invoice:quote:ip:' . Client::getAddress(), 100, 60)) {
+                throw new JSONException('开票询价过于频繁，请稍后再试');
+            }
+            $commodity = Commodity::with(['shared'])->find((int)$this->request->post('item_id'));
+            if (!$commodity) {
+                throw new JSONException('商品不存在');
+            }
+            $quote = \App\Util\DujiaoInvoice::quote(
+                $commodity, $invoiceType, (int)$this->request->post('num'), (string)$this->request->post('race')
+            );
+            $invoiceFee = \App\Util\DujiaoInvoice::customerFee($invoiceType, (string)$price, $quote);
+            $price = (new Decimal($price, 2))->add($invoiceFee)->getAmount();
+        }
+        return $this->json(data: ["price" => $price, "invoice_fee" => $invoiceFee]);
     }
 
     /**
@@ -524,6 +646,7 @@ class Index extends User
     {
         //与下单侧同一条取参管线（Filter::NORMAL），保证入库值与检索值经历同样的转换（#833）
         $keywords = trim((string)$this->request->post("keywords", flags: Filter::NORMAL));
+        $password = (string)$this->request->post("password", flags: Filter::NORMAL);
 
         if ($keywords == "-") {
             throw new JSONException("无数据");
@@ -538,15 +661,22 @@ class Index extends User
         $keywordsCandidates = array_values(array_unique(array_filter([$keywords, $legacyKeywords], fn($k) => $k !== "")));
 
         //限流：挡住按订单号/联系方式批量枚举订单卡密（本接口免登录）
-        if (Throttle::tooMany("query:ip:" . Client::getAddress(), 30, 600)) {
+        if (Throttle::tooMany("query:ip:" . Client::getAddress(), 30, 600)
+            || Throttle::tooMany("query:target:" . hash('sha256', $keywords), 20, 600)) {
             throw new JSONException("请求过于频繁，请稍后再试");
         }
+
+        $legacyPassword = (string)$firewall->filterContent(
+            $firewall->xssKillerLegacy((string)$this->request->unsafePost("password")),
+            Filter::NORMAL
+        );
+        $passwordCandidates = array_values(array_unique([$password, $legacyPassword]));
 
         $get = new Get(Order::class);
         $get->setPaginate((int)$this->request->post("page"), (int)$this->request->post("limit"));
         $get->setColumn('id', 'trade_no', 'sku', 'secret', 'user_id', 'password', 'amount', 'pay_id', 'commodity_id', 'create_time', 'pay_time', 'delivery_status', 'status', 'card_num', 'contact', "race");
 
-        $data = $this->query->get($get, function (Builder $builder) use ($keywords, $keywordsCandidates) {
+        $data = $this->query->get($get, function (Builder $builder) use ($keywords, $keywordsCandidates, $password, $passwordCandidates) {
 
             $builder = $builder->with(['pay' => function (Relation $relation) {
                 $relation->select(['id', 'name', 'icon']);
@@ -559,6 +689,15 @@ class Index extends User
             } else {
                 $builder = $builder->whereIn("contact", $keywordsCandidates);
             }
+            $builder->where(function (Builder $query) use ($password, $passwordCandidates) {
+                if ($password === '') {
+                    $query->whereNull('password')->orWhere('password', '');
+                } else {
+                    foreach ($passwordCandidates as $candidate) {
+                        $query->orWhereRaw('BINARY `password` = BINARY ?', [$candidate]);
+                    }
+                }
+            });
             return $builder;
         });
 
@@ -575,8 +714,7 @@ class Index extends User
             }
 
             if (!empty($item['password'])) {
-                $item['password'] = true;
-                unset($item['secret']);
+                $item['password'] = false;
             }
         }
         unset($item);

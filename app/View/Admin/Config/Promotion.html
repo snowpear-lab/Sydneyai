@@ -1,0 +1,55 @@
+#{include file="../Header.html"}
+#{include file="./ControlStyles.html"}
+<style>
+    .promotion-settings .fixed-table-container input[type="checkbox"] {
+        appearance: auto !important;
+        -webkit-appearance: auto !important;
+        width: 18px;
+        height: 18px;
+        accent-color: #3169d9;
+        cursor: pointer;
+    }
+</style>
+<div class="content d-flex flex-column flex-column-fluid" id="kt_content">
+    #{include file="../Toolbar.html"}
+    <div class="post d-flex flex-column-fluid" id="kt_post">
+        <div id="kt_content_container" class="container-fluid promotion-settings">
+            <div class="card mb-5">
+                <div class="card-header"><h3 class="card-title">#{t("推广设置")}</h3></div>
+                <div class="card-body">
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="promotion-state" #{if $config.promote_state != '0'}checked#{/if}>
+                        <label class="form-check-label" for="promotion-state">#{t("开启推广功能")}</label>
+                    </div>
+                    <p class="text-muted mt-3">#{t("关闭后不再记录推广来源或产生新推广分成；已有推广关系及历史分成保留。")}</p>
+                    <button type="button" class="btn btn-primary" id="promotion-save">#{t("保存设置")}</button>
+                    <a class="btn btn-light ms-2" href="/admin/order/index">#{t("查看订单分成")}</a>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3 class="card-title">#{t("商品售价与返佣")}</h3></div>
+                <div class="card-body">
+                    <p class="text-muted">#{t("列表显示商品基础售价，规格商品实际价格以所选规格为准。返佣按每件商品计算，购买多件按数量累加。留空使用原差价规则，填 0 不返佣；输入后移开焦点自动保存。返佣最高不超过商品实付金额，分站订单还不能超过分站可得分成，最终以订单结算为准。")}</p>
+                    <p class="text-muted">差价比例按（订单商品实付金额 − 该订单商品成本）× 比例计算；例如实付 100 元、成本 60 元，比例 25%，返佣 10 元。成本使用订单成本（上游报价或商品成本设置），低于成本时返佣为 0。固定金额与差价比例二选一，填写一项会清空另一项；两项均留空时使用原有规则。请输入 0 至 100，填 0 不返佣，修改后移开焦点自动保存。</p>
+                    <div class="d-flex flex-wrap align-items-end gap-3 mb-4">
+                        <label><span class="form-label">批量操作</span>
+                            <select id="promotion-batch-mode" class="form-select">
+                                <option value="percent">设置差价返佣比例（%）</option>
+                                <option value="fixed">设置每件固定返佣</option>
+                                <option value="reset">恢复原有规则</option>
+                            </select>
+                        </label>
+                        <label id="promotion-batch-value-label"><span class="form-label">设置数值</span>
+                            <input id="promotion-batch-value" class="form-control" type="number" min="0" max="100" step="0.01" placeholder="输入百分比">
+                        </label>
+                        <button type="button" class="btn btn-primary" id="promotion-batch-apply">应用到选中商品</button>
+                    </div>
+                    <p class="text-muted">请先勾选本页需要修改的商品；批量设置会替换这些商品已有的固定金额或比例。</p>
+                    <table id="promotion-products"></table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+#{ready("/assets/admin/controller/config/promotion.js?rev=20261116-3")}
+#{include file="../Footer.html"}
