@@ -674,6 +674,10 @@ html.shop-compact .shop-nav__right {
     border-radius: 0;
 }
 
+.item-card-upgrade .goods-title {
+    text-wrap: balance;
+}
+
 .item-card-upgrade .stat-row {
     color: var(--uc-ink);
     font-size: .8125rem;
@@ -687,14 +691,18 @@ html.shop-compact .shop-nav__right {
     font-size: .75rem;
 }
 
-.item-card-upgrade:focus-visible,
-.item-upgrade a:focus-visible {
-    outline: 2px solid var(--uc-ink);
-    outline-offset: 3px;
+.item-card-upgrade:focus-visible {
     border-radius: 16px;
 }
 
-@media (prefers-reduced-motion: reduce) {
+.item-card-upgrade:focus-visible,
+.item-upgrade .chip:focus-visible {
+    outline: 2px solid var(--uc-ink);
+    outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce), (hover: none) {
+    .item-card-upgrade .acg-card,
     .item-card-cell.item-card-upgrade:hover .acg-card {
         transition: none;
         transform: none;
@@ -880,6 +888,12 @@ html.shop-compact .shop-nav__right {
 .item-upgrade {
     max-width: 68rem;
     overflow-wrap: anywhere;
+}
+
+.item-upgrade .chip {
+    min-height: 40px;
+    height: auto;
+    white-space: normal;
 }
 
 .item-upgrade .h4 {
