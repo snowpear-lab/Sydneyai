@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="CDK 自动兑换 API 接入文档">
+    <title>CDK 自动兑换 API</title>
+    <style>
+        :root { color-scheme: light; --bg: #f4f7fb; --card: #fff; --ink: #172033; --muted: #667085; --line: #e4eaf2; --brand: #315efb; --brand-soft: #edf2ff; --code: #101828; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.7 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+        a { color: var(--brand); }
+        .hero { padding: 64px 24px 48px; background: linear-gradient(135deg, #1c3fae, #315efb 58%, #6c8dff); color: #fff; }
+        .wrap { width: min(1080px, calc(100% - 48px)); margin: 0 auto; }
+        .eyebrow { margin: 0 0 12px; font-size: 13px; letter-spacing: .12em; opacity: .8; text-transform: uppercase; }
+        h1 { margin: 0; font-size: clamp(32px, 5vw, 52px); line-height: 1.15; letter-spacing: -.03em; }
+        .lead { max-width: 700px; margin: 18px 0 0; color: #e9eeff; font-size: 18px; }
+        .base-url { display: inline-flex; margin-top: 24px; padding: 9px 13px; border: 1px solid rgba(255,255,255,.3); border-radius: 10px; background: rgba(255,255,255,.12); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+        main { padding: 36px 0 72px; }
+        .notice { margin-bottom: 24px; padding: 16px 18px; border: 1px solid #f4d28c; border-radius: 12px; background: #fff9e9; color: #684f15; }
+        .notice strong { display: block; margin-bottom: 4px; }
+        .endpoint { margin: 22px 0; padding: 25px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 8px 28px rgba(16, 24, 40, .05); }
+        .endpoint-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+        h2 { margin: 0; font-size: 22px; line-height: 1.35; }
+        .method { display: inline-block; margin-right: 8px; padding: 3px 8px; border-radius: 6px; background: var(--brand-soft); color: var(--brand); font: 700 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .04em; }
+        .path { color: #344054; font: 600 14px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; word-break: break-all; }
+        .summary { margin: 12px 0 20px; color: var(--muted); }
+        h3 { margin: 20px 0 8px; font-size: 14px; letter-spacing: .04em; text-transform: uppercase; }
+        pre { overflow: auto; margin: 0; padding: 16px; border-radius: 10px; background: var(--code); color: #e6edf3; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; }
+        .footer { padding: 26px 0 42px; color: var(--muted); font-size: 14px; text-align: center; }
+        @media (max-width: 640px) { .wrap { width: min(100% - 32px, 1080px); } .hero { padding: 44px 16px 34px; } .endpoint { padding: 19px; border-radius: 13px; } .endpoint-head { display: block; } .path { display: block; margin-top: 8px; } }
+    </style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+    <p class="eyebrow">Developer documentation</p>
+    <h1>CDK 自动兑换 API</h1>
+    <p class="lead">用于校验卡密、提交兑换、查询处理状态，以及替换未使用或失败的卡密。</p>
+    <div class="base-url">Base URL&nbsp; https://maple11.app</div>
+</div></header>
+<main><div class="wrap">
+    <aside class="notice"><strong>安全提示</strong><span>所有请求都应使用 HTTPS。<code>accountSession</code> 属于敏感凭据，请只在服务端传输，不要写入日志、前端代码或公开工单。</span></aside>
+
+    <section class="endpoint"><div class="endpoint-head"><h2><span class="method">POST</span>校验卡密有效性</h2><code class="path">/api/v1/verify-cardkey</code></div>
+        <p class="summary">检查卡密是否已核销、是否过期，并返回对应的产品编号与名称。</p>
+        <h3>请求</h3><pre><code>curl -X POST "https://maple11.app/api/v1/verify-cardkey" \
+  -H "Content-Type: application/json" \
+  -d '{"cardKey":"UPG-XXXX-XXXX-XXXX"}'</code></pre>
+        <h3>响应</h3><pre><code>{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "valid": true,
+    "status": 0,
+    "statusDesc": "未核销",
+    "productId": "pro5x",
+    "productName": "ChatGPT PRO100 官方原号直充"
+  }
+}</code></pre>
+    </section>
+
+    <section class="endpoint"><div class="endpoint-head"><h2><span class="method">POST</span>提交兑换</h2><code class="path">/api/v1/redeem</code></div>
+        <p class="summary">提交卡密与从 <code>chatgpt.com/api/auth/session</code> 获取的 Session JSON，系统会异步执行核销。</p>
+        <h3>请求</h3><pre><code>curl -X POST "https://maple11.app/api/v1/redeem" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "cardKey": "UPG-XXXX-XXXX-XXXX",
+    "accountSession": "&lt;chatgpt-session-json&gt;",
+    "confirmOverride": false,
+    "clientOrderId": "order-001"
+  }'</code></pre>
+        <h3>响应</h3><pre><code>{
+  "code": 0,
+  "message": "充值任务已受理",
+  "data": { "recordId": "UPG-20261220-XXXX", "status": "PROCESSING" }
+}</code></pre>
+    </section>
+
+    <section class="endpoint"><div class="endpoint-head"><h2><span class="method">GET</span>查询兑换状态</h2><code class="path">/api/v1/redeem/status</code></div>
+        <p class="summary">建议每 10–15 秒轮询一次。接口按 IP 限流，每 IP 每分钟最多 30 次。可使用 <code>recordId</code> 或 <code>cardKey</code> 查询。</p>
+        <h3>请求</h3><pre><code>curl "https://maple11.app/api/v1/redeem/status?recordId=UPG-20261220-XXXX"</code></pre>
+        <h3>响应</h3><pre><code>{
+  "ok": true,
+  "order_id": "UPG-20261220-XXXX",
+  "cdk_code": "UPG-XXXX-XXXX-XXXX",
+  "status": "DELIVERED",
+  "cdk_status": "REDEEMED",
+  "can_replace": false,
+  "plan": "pro5x",
+  "plan_name": "ChatGPT PRO100",
+  "replaced_by": null,
+  "cancel_status": "SUCCESS"
+}</code></pre>
+    </section>
+
+    <section class="endpoint"><div class="endpoint-head"><h2><span class="method">POST</span>替换未使用或失败的卡密</h2><code class="path">/api/redeem-upgrade/replace</code></div>
+        <p class="summary">当卡密状态为 <code>UNUSED</code> 且 <code>can_replace</code> 为 <code>true</code> 时调用。原卡密作废后会生成同规格的新卡密。每 10 分钟最多调用 10 次。超时重试已作废时，响应会返回 <code>replaced_by</code>。</p>
+        <h3>请求</h3><pre><code>curl -X POST "https://maple11.app/api/redeem-upgrade/replace" \
+  -H "Content-Type: application/json" \
+  -d '{"cdk_code":"UPG-XXXX-XXXX-XXXX"}'</code></pre>
+        <h3>响应</h3><pre><code>{
+  "ok": true,
+  "old_cdk_code": "UPG-XXXX-XXXX-XXXX",
+  "new_cdk_code": "UPG-YYYY-YYYY-YYYY",
+  "plan": "pro5x",
+  "plan_name": "ChatGPT PRO100",
+  "status": "UNUSED",
+  "can_replace": true
+}</code></pre>
+    </section>
+</div></main>
+<footer class="footer">CDK Redeem API · maple11.app</footer>
+</body>
+</html>
