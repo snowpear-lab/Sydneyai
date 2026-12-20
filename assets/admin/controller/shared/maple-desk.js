@@ -248,7 +248,7 @@
             + ' · ' + i18n('汇率') + ' ' + Number(data.factor);
         const fees = document.createElement('p');
         fees.textContent = i18n('通道费') + ' ' + data.serviceFee + ' USDT · '
-            + i18n('开卡预留') + ' ' + data.openingFee + ' USDT · '
+            + i18n('开卡预留') + ' ' + data.openingFee + ' ' + data.currency + '（每账号固定 1 元人民币） · '
             + i18n('充值费率') + ' ' + Number((Number(data.rechargeRate) * 100).toFixed(4)) + '%';
         get('totals').replaceChildren(price, cost, fees);
     }
