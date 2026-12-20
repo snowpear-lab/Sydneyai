@@ -297,7 +297,7 @@
                             type: 'input',
                             inputmode: 'decimal',
                             allowEmpty: true,
-                            tips: `对应商户等级：${escapeHtml(level.name)}；留空时使用商品原有默认价格，主站满5件适用。`,
+                            tips: `对应商户等级：${escapeHtml(level.name)}；留空时使用商品原有默认价格，购买满5件适用。`,
                             placeholder: '留空使用商品原有默认价格'
                         })),
                         {
