@@ -138,7 +138,7 @@ class Order implements \App\Service\Order
         $this->parseConfig($commodity, $group);
         $config = (array)$commodity->config;
 
-        //会员价是商户拿货价：普通登录用户仍按零售价；主站商户满 5 件、分站/共享商户按会员价。
+        //会员价是商户拿货价：所有商品单笔满 5 件统一按代理价，未满 5 件沿用当前身份规则。
         $price = MerchantPricing::basePrice($commodity, $num);
 
         $ratio = MerchantPricing::memberPriceRatio($commodity, $num);
