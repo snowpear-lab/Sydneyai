@@ -13,6 +13,7 @@ use App\Model\User;
 use App\Model\UserCategory;
 use App\Model\UserCommodity;
 use App\Model\UserGroup;
+use App\Service\MapleCdk;
 use App\Service\MapleUpgrade;
 use App\Service\Shared;
 use App\Util\Client;
@@ -163,13 +164,18 @@ class Shop implements \App\Service\Shop
             throw new JSONException("商品不存在");
         }
 
-        $shared = \App\Model\Shared::query()->find($commodity->shared_id, ['id', 'type']);
+        $columns = ['id', 'type'];
+        if (is_int($commodityId) && str_starts_with((string)$commodity->shared_code, 'cdk:')) {
+            $columns[] = 'maple_catalog';
+        }
+        $shared = \App\Model\Shared::query()->find($commodity->shared_id, $columns);
         $upgrade = is_int($commodityId) && MapleUpgrade::marked($commodity, $shared);
+        $cdkStock = is_int($commodityId) && !$upgrade && $shared ? MapleCdk::storefrontStock($commodity, $shared) : null;
 
         if ($upgrade) {
             $commodity->stock = 0;
         } elseif ($shared) {
-            if ($commodity->shared_sync == 1) {
+            if ($commodity->shared_sync == 1 && ($cdkStock['stock_state'] ?? null) !== -1) {
                 $this->shared->syncRemoteItem($commodity->id);
 
                 $fresh = Commodity::query()->find($commodity->id);
@@ -219,6 +225,9 @@ class Shop implements \App\Service\Shop
 
         $array = $commodity->toArray();
         unset($array['bulk_agent_price_enabled'], $array['maple_upgrade'], $array['shared']);
+        if ($cdkStock !== null) {
+            $array = $cdkStock + $array;
+        }
         $array['merchant_display_prices'] = $merchantDisplayPrices;
 
         if ($array["owner"]) {

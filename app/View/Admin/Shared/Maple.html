@@ -161,7 +161,7 @@
                                 <label class="mp-wide">#{t("商品名称")}<input name="title" required maxlength="128"></label>
                                 <label><span data-desk="costLabel"></span><input type="number" name="cost" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
                                 <label><span data-desk="priceLabel"></span><input type="number" name="price" inputmode="decimal" required min="0.01" max="99999999.99" step="0.01"></label>
-                                <label>#{t("单次限购量")}<input type="number" name="maximum" inputmode="numeric" min="1" max="1000" required value="1"></label>
+                                <label>#{t("单次限购量（0 不限购）")}<input type="number" name="maximum" inputmode="numeric" min="0" max="1000" required value="0"></label>
                                 <p class="mp-wide">#{t("完整成本包含订阅费、通道费、制码费和每个账号 1 元人民币的开卡预留。兑换时由卡台从可用虚拟卡扣取订阅费。")}</p>
                             </div>
                             <div class="desk-actions" data-desk="actions">
@@ -183,6 +183,6 @@
         </div>
     </div>
 </div>
-#{ready("/assets/admin/controller/shared/maple.js?rev=20261219-desk1")}
-#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261220-fees1")}
+#{ready("/assets/admin/controller/shared/maple.js?rev=20261220-limit1")}
+#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261220-limit1")}
 #{include file="../Footer.html"}

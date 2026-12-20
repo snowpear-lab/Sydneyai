@@ -5894,6 +5894,26 @@
     "scene": "api",
     "count": 1
   },
+  "库存充足": {
+    "scene": "tpl",
+    "count": 3
+  },
+  "库存少量": {
+    "scene": "js",
+    "count": 2
+  },
+  "库存待确认": {
+    "scene": "tpl",
+    "count": 3
+  },
+  "单次限购量（0 不限购）": {
+    "scene": "tpl",
+    "count": 2
+  },
+  "不限购": {
+    "scene": "js",
+    "count": 1
+  },
   "库存爆棚": {
     "scene": "tpl",
     "count": 1

@@ -206,8 +206,8 @@ class Maple extends Manage
         if ($name === '' || mb_strlen($name) > 128 || strip_tags($name) !== $name || preg_match('/[\x00-\x1F\x7F]/u', $name)) {
             throw new JSONException('请填写 1 至 128 个字符的纯文本商品名称');
         }
-        if (!is_int($category) || $category < 1 || !is_int($maximum) || $maximum < 1 || $maximum > 1000) {
-            throw new JSONException('请选择有效分类，单次限购量须为 1 至 1000 张');
+        if (!is_int($category) || $category < 1 || !is_int($maximum) || $maximum < 0 || $maximum > MapleCardRequest::MAX_CDK_BATCH) {
+            throw new JSONException('请选择有效分类，单次限购量填 0 表示不限购，也可填 1 至 1000 张');
         }
         if (($input['currency'] ?? null) !== Currency::code()) {
             throw new JSONException('本站币种已变更，请刷新并重新定价');

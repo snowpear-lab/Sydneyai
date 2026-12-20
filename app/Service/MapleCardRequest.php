@@ -8,6 +8,8 @@ use Kernel\Exception\JSONException;
 /** 卡台动作只映射到文档里的固定接口，不允许从浏览器传 URL 或任意上游参数。 */
 final class MapleCardRequest
 {
+    public const MAX_CDK_BATCH = 1000;
+
     /** @return array{0:string,1:string,2:?array} */
     public static function build(string $action, array $input): array
     {
@@ -32,7 +34,7 @@ final class MapleCardRequest
             ]],
             'transactions' => ['GET', '/cards/' . self::id($input, 'cardId') . '/transactions', null],
             'cdks' => ['GET', '/cdks', null],
-            'createCdks' => ['POST', '/cdks', self::plan($input) + ['quantity' => self::quantity($input, 1000)]],
+            'createCdks' => ['POST', '/cdks', self::plan($input) + ['quantity' => self::quantity($input, self::MAX_CDK_BATCH)]],
             'voidCdk' => ['POST', '/cdks/void', ['code' => self::code($input['code'] ?? null)]],
             default => throw new JSONException('不支持的 MaplePass 操作'),
         };

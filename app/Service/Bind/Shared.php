@@ -5,6 +5,7 @@ namespace App\Service\Bind;
 
 use App\Model\Commodity;
 use App\Model\PriceTemplate;
+use App\Service\MapleCardRequest;
 use App\Service\MapleCdk;
 use App\Service\MapleUpgrade;
 use App\Service\MaplePass;
@@ -307,7 +308,8 @@ class Shared implements \App\Service\Shared
     {
         $code = $product['product'];
         // 仅本站创建的自助套餐可按本币计价。批发商品和原有 USDT 套餐仍按原汇率换算。
-        $local = str_starts_with($code, 'cdk:') && array_key_exists('unit_price_local', $product);
+        $cdk = str_starts_with($code, 'cdk:');
+        $local = $cdk && array_key_exists('unit_price_local', $product);
         if ($local && ($product['local_currency'] ?? null) !== \App\Util\Currency::code()) {
             throw new JSONException(SharedPayload::guardMessage('站点币种已变更，请核对卡台套餐成本和售价', '商品暂时无法购买，请稍后重试'));
         }
@@ -318,8 +320,12 @@ class Shared implements \App\Service\Shared
         $stars = $code === 'telegram_stars_custom';
         $minimum = $stars ? 50 : 1;
         $maximum = $product['max_quantity'] ?? ($stars ? 50000 : 100);
-        if (!is_bool($product['in_stock'] ?? null) || !is_int($maximum) || $maximum < $minimum) {
+        if ($cdk) {
+            $stock = MapleCdk::batchCapacity($product);
+        } elseif (!is_bool($product['in_stock'] ?? null) || !is_int($maximum) || $maximum < $minimum) {
             throw new JSONException('MaplePass 商品库存或限购数量无效');
+        } else {
+            $stock = $product['in_stock'] ? $maximum : 0;
         }
         // 多件估价先合计再换算，避免逐件四舍五入造成偏差。
         if ($units !== null) {
@@ -331,8 +337,6 @@ class Shared implements \App\Service\Shared
                 $price = SharedCurrency::amount($price, $factor);
             }
         }
-        // 上游只公开有无库存，以单次限购量校验下单，前台不显示推算的库存数。
-        $stock = $product['in_stock'] ? $maximum : 0;
         $widget = str_starts_with($code, 'telegram_') ? [[
             'name' => 'recipient', 'cn' => 'Telegram 用户名', 'type' => 'text',
             'placeholder' => '@username', 'required' => true, 'regex' => MaplePass::RECIPIENT_PATTERN,
@@ -1624,10 +1628,16 @@ class Shared implements \App\Service\Shared
                 throw new JSONException('请先查询并确认会员升级报价');
             }
             $item = $this->mapleProduct($shared, $code, $num);
-            if ($num < $item['minimum'] || $num > $item['maximum']) {
+            if ($num < $item['minimum'] || ($item['maximum'] > 0 && $num > $item['maximum'])) {
+                if ($item['maximum'] === 0) {
+                    throw new JSONException('购买数量至少为 1 件');
+                }
                 throw new JSONException("本商品单次可购买 {$item['minimum']} 至 {$item['maximum']} 件");
             }
             if (str_starts_with($code, 'cdk:')) {
+                if ($num > MapleCardRequest::MAX_CDK_BATCH) {
+                    throw new JSONException('单次最多生成 1000 张兑换码，请分单购买');
+                }
                 if ($item['stock'] < $num) {
                     throw new JSONException('该兑换套餐暂不可售，请联系商家');
                 }

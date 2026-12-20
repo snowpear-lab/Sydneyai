@@ -19,6 +19,7 @@ use App\Model\UserGroup;
 use App\Service\Query;
 use App\Service\Shared;
 use App\Service\Shop;
+use App\Service\MapleCdk;
 use App\Service\MapleUpgrade;
 use App\Util\CardFile\Link;
 use App\Util\Client;
@@ -254,6 +255,11 @@ class Index extends User
             $cates[] = (string)$cate['id'];
         }
 
+        // 仅为自助兑换候选商品批量加载货源，避免逐件查询。$data 已取出，不带货源关系。
+        $items = $limit == 0 ? $commodity : $commodity->getCollection();
+        $items->filter(static fn(Commodity $item) => str_starts_with((string)$item->shared_code, 'cdk:'))
+            ->load('shared:id,type,maple_catalog');
+
         //最终的商品数据遍历
         foreach ($data as $key => $val) {
             unset($data[$key]['shared_code'], $data[$key]['maple_upgrade']);
@@ -271,6 +277,7 @@ class Index extends User
             }
 
             $upgrade = MapleUpgrade::marked($commodity[$key]);
+            $cdkStock = $upgrade ? null : MapleCdk::storefrontStock($commodity[$key]);
             $data[$key]['merchant_display_prices'] = !$upgrade && !MerchantPricing::isSubstation() && (int)($commodity[$key]->getAttributes()['owner'] ?? 0) === 0
                 ? MerchantPricing::displayPrices($commodity[$key])
                 : [];
@@ -280,6 +287,8 @@ class Index extends User
 
             if ($upgrade) {
                 $data[$key]['stock'] = 0;
+            } elseif ($cdkStock !== null) {
+                $data[$key] = $cdkStock + $data[$key];
             } elseif ($val['delivery_way'] == 0 && !$val['shared_id']) {
                 $data[$key]['stock'] = Card::query()->where("status", 0)->where("commodity_id", $val['id'])->count();
             } elseif ($val['shared_id']) {
@@ -358,6 +367,9 @@ class Index extends User
 
             if ($upgrade) {
                 $data[$key] = MapleUpgrade::storefrontCard($data[$key]);
+                continue;
+            }
+            if ($cdkStock !== null) {
                 continue;
             }
             //隐藏库存
@@ -452,7 +464,7 @@ class Index extends User
 
         if (!empty($array['maple_upgrade'])) {
             $array = MapleUpgrade::storefrontDetail($array);
-        } else {
+        } elseif (!isset($array['stock_state'])) {
             $array['stock_state'] = $this->shop->getStockState($array['stock']);
             if ($array['inventory_hidden'] == 1) {
                 $array['stock'] = $this->shop->getHideStock($array['stock']);
@@ -663,6 +675,10 @@ class Index extends User
 
         if (MapleUpgrade::marked($commodity)) {
             return $this->json(data: MapleUpgrade::storefrontStock((bool)$commodity->inventory_hidden));
+        }
+        $cdkStock = MapleCdk::storefrontStock($commodity);
+        if ($cdkStock !== null) {
+            return $this->json(data: $cdkStock);
         }
 
         $_race = (string)$this->request->post("race");

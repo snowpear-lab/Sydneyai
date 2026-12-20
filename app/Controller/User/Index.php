@@ -75,8 +75,8 @@ class Index extends User
             $item['cover'] = '/favicon.ico';
         }
 
-        $item['is_stock'] = !$upgrade && $item['stock'] > 0;
-        if (!$upgrade && $item['inventory_hidden'] == 1) {
+        $item['is_stock'] = !$upgrade && ($item['stock_state'] ?? $item['stock']) > 0;
+        if (!$upgrade && !isset($item['stock_state']) && $item['inventory_hidden'] == 1) {
             //模糊库存文案直接渲染进模板，就地翻译
             $item['stock'] = lang(match (true) {
                 $item['stock'] <= 0 => "已售罄",

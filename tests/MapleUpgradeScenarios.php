@@ -239,6 +239,40 @@ namespace {
         check(!isset($state['maple_upgrade']) && !isset($state['shared']) && $state['stock'] === '已售罄'
             && $state['stock_state'] === 0 && $state['price'] == 25, 'Unrelated product with the same prefix');
     }
+    // A CDK code alone must not change an unrelated supplier's quantity-based stock.
+    $listing->update(['shared_code' => $directItem->shared_code, 'stock' => 1]);
+    foreach ([$api->commodity()['data'][0], $api->commodityDetail($upgradeItem->id)['data']] as $state) {
+        check($state['stock_state'] === 1 && $state['stock'] === '即将售罄', 'Non-Maple stock changed');
+    }
+    $listing->update(['shared_id' => $direct->id, 'stock' => 0, 'maximum' => 0, 'shared_stock' => $cache]);
+    $catalog = \App\Service\MapleCdk::catalog($direct);
+    $code = $directItem->shared_code;
+    foreach ([
+        [true, 0, 1, 3, '库存充足'],
+        [false, 0, 1, 0, '已售罄'],
+        [true, 1, 0, 3, '库存充足'],
+        [false, 100, 1, 0, '已售罄'],
+        [true, 5, 1, 3, '库存充足'],
+        [false, 1, 0, 0, 0],
+        [null, 1, 1, -1, '库存待确认'],
+    ] as [$enabled, $cap, $hidden, $expected, $label]) {
+        $catalog[$code]['in_stock'] = $enabled;
+        $catalog[$code]['max_quantity'] = $cap;
+        DB::table('shared')->where('id', $direct->id)->update(['maple_catalog' => json_encode($catalog)]);
+        $listing->update(['inventory_hidden' => $hidden]);
+        $_GET['limit'] = $hidden ? 10 : 0;
+        foreach ([$api->commodity()['data'][0], $api->commodityDetail($upgradeItem->id)['data'], $api->stock()['data']] as $state) {
+            check($state['stock_state'] === $expected && $state['stock'] === $label,
+                'CDK storefront does not follow the plan switch');
+            check(!array_intersect(['shared', 'shared_code', 'shared_id', 'maple_catalog'], array_keys($state)),
+                'CDK source leaked in stock response');
+        }
+    }
+    $saved = (clone $listing)->first(['shared_stock', 'stock', 'maximum']);
+    check($saved->shared_stock === $cache && (int)$saved->stock === 0 && (int)$saved->maximum === 0,
+        'Reading CDK status changed stock, cache or quantity limits');
+    DB::table('shared')->where('id', $direct->id)->update(['maple_catalog' => $direct->maple_catalog]);
+    echo "CDK plan stock, stale cache, hidden stock and unrelated supplier checks passed.\n";
     $_GET = $query;
     $normal = $api->commodityDetail($directItem->id)['data'];
     check(empty($normal['maple_upgrade']) && $normal['price'] > 0, 'Ordinary subscription marked as upgrade');

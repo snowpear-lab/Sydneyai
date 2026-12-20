@@ -81,8 +81,8 @@ final class MapleCdk
         $minimum = bcadd(self::ISSUE_FEE_USDT, self::openingFeeUsdt($shared), 6);
         if ($name === '' || mb_strlen($name) > 128 || !is_numeric($cost)
             || !preg_match('/^\d{1,9}(?:\.\d{1,6})?$/D', (string)$cost) || bccomp((string)$cost, $minimum, 6) <= 0
-            || $maximum < 1 || $maximum > 1000 || !is_bool($input['in_stock'] ?? null)) {
-            throw new JSONException('请填写套餐名称、含订阅费、制码费和开卡预留的完整单张成本、启用状态及 1 至 1000 张限购量');
+            || $maximum === false || $maximum < 0 || $maximum > MapleCardRequest::MAX_CDK_BATCH || !is_bool($input['in_stock'] ?? null)) {
+            throw new JSONException('请填写套餐名称、含订阅费、制码费和开卡预留的完整单张成本、启用状态及限购量（0 不限购，1 至 1000 张）');
         }
         Schema::ensureMapleCdk();
         return DB::transaction(static function () use ($shared, $code, $plan, $cost, $maximum, $name, $input): array {
@@ -141,10 +141,43 @@ final class MapleCdk
         return self::catalog($shared)[$code] ?? throw new JSONException('MaplePass 自助兑换套餐不存在');
     }
 
-    public static function isProduct(Commodity $commodity): bool
+    /** 0 表示商家不限购。一次付款只发起一次制码，付款前和发码时使用同一批量上限。 */
+    public static function batchCapacity(array $product): int
+    {
+        $limit = $product['max_quantity'] ?? null;
+        if (!is_int($limit) || $limit < 0 || $limit > MapleCardRequest::MAX_CDK_BATCH || !is_bool($product['in_stock'] ?? null)) {
+            throw new JSONException('自助兑换套餐库存或限购数量无效');
+        }
+        return $product['in_stock'] ? ($limit ?: MapleCardRequest::MAX_CDK_BATCH) : 0;
+    }
+
+    public static function isProduct(Commodity $commodity, ?Shared $source = null): bool
     {
         return str_starts_with((string)$commodity->shared_code, 'cdk:')
-            && (int)$commodity->shared?->type === Bind\Shared::TYPE_MAPLE_PASS;
+            && (int)($source ?? $commodity->shared)?->type === Bind\Shared::TYPE_MAPLE_PASS;
+    }
+
+    /**
+     * 卡台只提供套餐是否启用。max_quantity 是商家限购量，不能当剩余库存展示。
+     * 只供商城使用，订单校验和下游接口仍读原有数量。
+     */
+    public static function storefrontStock(Commodity $commodity, ?Shared $source = null): ?array
+    {
+        if (!self::isProduct($commodity, $source)) {
+            return null;
+        }
+
+        try {
+            $plan = self::product($source ?? $commodity->shared, (string)$commodity->shared_code);
+            $enabled = self::batchCapacity($plan) > 0;
+        } catch (JSONException) {
+            $enabled = null;
+        }
+        return match ($enabled) {
+            true => ['stock_state' => 3, 'stock' => lang('库存充足', 'tpl')],
+            false => ['stock_state' => 0, 'stock' => $commodity->inventory_hidden ? lang('已售罄', 'tpl') : 0],
+            default => ['stock_state' => -1, 'stock' => lang('库存待确认', 'tpl')],
+        };
     }
 
     public static function target(Commodity $commodity, int $quantity): string
@@ -206,7 +239,7 @@ final class MapleCdk
             $client = MaplePass::forStore($store);
             if ($order) {
                 $sku = self::product($store, $product);
-                if (!$sku['in_stock'] || $quantity > $sku['max_quantity']) {
+                if ($quantity > self::batchCapacity($sku)) {
                     throw new JSONException('自助兑换套餐已停用或超出限购量');
                 }
             }

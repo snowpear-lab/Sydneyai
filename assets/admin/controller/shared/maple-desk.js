@@ -201,7 +201,7 @@
         field('cost').value = configured?.cost ?? '';
         field('price').value = '';
         field('price').setCustomValidity('');
-        field('maximum').value = configured?.maximum ?? 1;
+        field('maximum').value = configured?.maximum ?? 0;
         field('cost').readOnly = field('maximum').readOnly = !!configured;
         field('title').value = configured?.name || selected.name + (region ? ' · ' + region.name : '');
         get('quote').hidden = !region;
@@ -319,7 +319,7 @@
             i18n('发码套餐') + ' ' + selected.name + ' · ' + region.name + ' (' + region.code + ')',
             i18n('分类') + ' ' + field('category').selectedOptions[0].textContent,
             i18n('成本') + ' ' + pending.cost + ' ' + currency + ' · ' + i18n('售价') + ' ' + pending.price + ' ' + currency,
-            i18n('单次限购量') + ' ' + pending.maximum,
+            pending.maximum === 0 ? i18n('不限购') : i18n('单次限购量') + ' ' + pending.maximum,
             i18n('确认后立即上架，游客与会员售价相同。')
         ].join('\n'));
         review(true);

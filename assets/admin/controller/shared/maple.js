@@ -43,7 +43,7 @@
         cardId: '虚拟卡 ID', paymentMode: '付款方式', targetPlan: '目标套餐', cancelAutoRenew: '直充后关闭自动续费',
         autoOpenCard: '允许自动开卡', autoRechargeCard: '允许自动充值', authSessionJson: '已授权账号的会话 JSON',
         number: '银行卡号', cvc: '安全码', expMonth: '有效月', expYear: '有效年',
-        title: '商品名称', quantity: '数量', unit_price_usdt: '单张完整成本（USDT）', max_quantity: '单次限购量',
+        title: '商品名称', quantity: '数量', unit_price_usdt: '单张完整成本（USDT）', max_quantity: '单次限购量（0 不限购）',
         unit_price_local: '单张完整成本', local_currency: '成本币种',
         in_stock: '启用该套餐', code: '兑换码', initialAmount: '每张首充金额（USD）', amountUsd: '充值金额（USD）',
         page: '页码', pageSize: '每页条数', kind: '流水类型', startAt: '开始时间', endAt: '结束时间',
@@ -100,9 +100,9 @@
                 label.classList.add('mp-check');
             } else if (['page', 'pageSize', 'quantity', 'max_quantity'].includes(name)) {
                 control.type = 'number';
-                control.min = 1;
+                control.min = name === 'max_quantity' ? 0 : 1;
                 control.max = name === 'page' ? 2147483647 : name === 'pageSize' ? 50 : action === 'batchOpen' ? 20 : 1000;
-                control.value = name === 'pageSize' ? 20 : 1;
+                control.value = name === 'pageSize' ? 20 : control.min;
             } else if (['initialAmount', 'amountUsd', 'unit_price_usdt'].includes(name)) {
                 control.type = 'number';
                 control.inputMode = 'decimal';

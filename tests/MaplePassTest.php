@@ -266,6 +266,12 @@ namespace {
     Http::$responses[] = $wallet;
     check($controller->save()['data']['id'] === 1 && $store->refresh()->app_id === 'maple_card', 'Card-only store edit');
     rejects(fn() => api($controller, 'configure', ['unit_price_usdt' => '0.10'] + $config), '成本');
+    foreach ([-1, 1001, '', null, 'invalid'] as $badLimit) {
+        rejects(fn() => api($controller, 'configure', ['max_quantity' => $badLimit] + $config), '限购');
+    }
+    $uncapped = api($controller, 'configure', ['max_quantity' => '0'] + $config);
+    check($uncapped['max_quantity'] === 0 && MapleCdk::batchCapacity($uncapped) === 1000, 'Zero was treated as sold out');
+    check(MapleCdk::batchCapacity(['in_stock' => false] + $uncapped) === 0, 'Disabled CDK still purchasable');
     $item = api($controller, 'configure', $config);
     check($item['product'] === 'cdk:PH:plus-monthly' && count(api($controller, 'catalog')['products']) === 1, 'Catalog');
     $store->refresh();
@@ -277,6 +283,7 @@ namespace {
     $stores->syncRemoteItem($product);
     $product->refresh();
     check($product->maximum === 2 && (float)$product->price === 150.73, 'CDK sync');
+    rejects(fn() => $stores->getValuation($product, $store, $item['product'], 3), '至 2 件');
     Http::$responses[] = $wallet;
     check((float)$stores->getValuation($product, $store, $item['product'], 2) === 291.45, 'Full cost conversion');
     Http::$responses[] = ['walletBalanceUsdt' => '0.19'];
@@ -538,9 +545,26 @@ namespace {
         && !str_contains($direct->toJson(), $key), 'Fresh authorization');
     rejects(fn() => $call('connect', $fresh), '刷新');
     Http::$responses[] = $catalogResponse;
-    $result = $call('publish', ['account' => $id] + $offer);
+    $result = $call('publish', ['account' => $id, 'maximum' => 0] + $offer);
     $directItem = Commodity::findOrFail($result['id']);
     check($stores->items($direct->refresh())[0]['children'][0]['factory_price'] === '120.26', 'Direct catalog requires FX');
+    $stores->syncRemoteItem($directItem);
+    check($directItem->refresh()->maximum === 0 && $directItem->stock === 1000, 'Sync restored an artificial quantity limit');
+    rejects(fn() => $stores->getValuation($directItem, $direct, $directItem->shared_code, 1001), '分单');
+    Http::$responses[] = ['walletBalanceUsdt' => '0.49'];
+    rejects(fn() => $stores->getValuation($directItem, $direct, $directItem->shared_code, 5), '暂不可售');
+    $buyer->balance = 869.47;
+    $buyer->save();
+    $fiveCodes = array_map(fn($n) => 'MPC-BULK-00' . $n, range(1, 5));
+    Http::$responses[] = $wallet;
+    Http::$responses[] = ['cdks' => $fiveCodes];
+    $bulk = $orders->trade($buyer, null, ['item_id' => $directItem->id, 'num' => 5, 'request_no' => 'fixture-five'] + $checkout);
+    check(!$bulk['delivery_pending'] && $buyer->refresh()->balance === 94.22
+        && json_decode((string)lastHttp()[0]->getBody(), true)['quantity'] === 5, 'Multi-CDK payment or issue quantity wrong');
+    foreach ($fiveCodes as $code) {
+        check(str_contains($bulk['secret'], $code), 'Missing CDK on multi-item purchase');
+    }
+    echo "Zero cap, five-code checkout, batch ceiling and insufficient wallet passed.\n";
     Http::$responses[] = $wallet;
     check((float)$stores->getValuation($directItem, $direct, $directItem->shared_code, 1) === 120.26, 'Direct sale requires FX');
     $_POST = ['id' => $id, 'type' => 7, 'app_key' => '', 'currency_rate' => ''];
