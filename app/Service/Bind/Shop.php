@@ -192,26 +192,11 @@ class Shop implements \App\Service\Shop
         $merchantDisplayPrices = !$substation && (int)($commodity->getAttributes()['owner'] ?? 0) === 0
             ? MerchantPricing::displayPrices($commodity)
             : [];
-        //会员价留空(0)时回退零售价——必须在分站加价之前归一，
-        //否则前台会显示 0 元而下单按零售价收费，两边对不上。
-        //普通登录用户不是商户会员，详情里的会员价展示也收敛为零售价。
-        $usesMemberPrice = MerchantPricing::usesMemberPrice(
-            $commodity,
-            MerchantPricing::MEMBER_PRICE_MINIMUM,
-            MerchantPricing::isSharedRequest() ? null : $user
-        );
-        $memberPrice = $usesMemberPrice
-            ? MerchantPricing::basePrice($commodity, MerchantPricing::MEMBER_PRICE_MINIMUM, $user)
-            : (float)$commodity->price;
+        // 详情默认选中 1 件。批量价格由询价接口按实际数量计算，避免单件提前显示代理价。
+        $buyer = MerchantPricing::isSharedRequest() ? null : $user;
+        $memberPrice = MerchantPricing::basePrice($commodity, 1, $buyer);
+        $ratio = MerchantPricing::memberPriceRatio($commodity, 1, $buyer);
         $commodity->user_price = $memberPrice;
-
-        $ratio = $usesMemberPrice
-            ? MerchantPricing::memberPriceRatio(
-                $commodity,
-                MerchantPricing::MEMBER_PRICE_MINIMUM,
-                MerchantPricing::isSharedRequest() ? null : $user
-            )
-            : null;
         if ($ratio !== null) {
             $commodity->price = $memberPrice;
             $config = $commodity->config ?: [];

@@ -15,7 +15,7 @@ use Kernel\Util\Decimal;
 /**
  * 「会员价」按商户拿货价使用，而不是按普通登录状态使用。
  *
- * 所有站点：所有商品单笔购买满 5 件统一按代理拿货价结算。
+ * 商品开启批量代理价时，单笔满 5 件按买家的代理等级结算，无相应等级的买家使用一级代理价。
  * 分站：转售主站商品时以主站会员价作为拿货基准，最终售价仍由分站加价规则决定。
  * 店铺共享：下游商户对接主站商品时，拿货价同样以主站会员价为基准。
  */
@@ -138,16 +138,16 @@ final class MerchantPricing
             return self::hasMerchantPermission(self::businessOwner());
         }
 
-        return $num >= self::MEMBER_PRICE_MINIMUM
-            && self::bulkAgentPriceEnabled($commodity)
-            && self::hasMerchantPermission($user);
+        return false;
     }
 
     public static function basePrice(Commodity $commodity, int $num, ?User $user = null): float
     {
-        return self::usesMemberPrice($commodity, $num, $user)
-            ? self::priceForUser($commodity, self::isSubstation() && !self::isSharedRequest() ? self::businessOwner() : ($user ?? self::currentUser()))
-            : (float)$commodity->price;
+        if (!self::usesMemberPrice($commodity, $num, $user)) {
+            return (float)$commodity->price;
+        }
+        $buyer = self::isSubstation() && !self::isSharedRequest() ? self::businessOwner() : ($user ?? self::currentUser());
+        return self::priceForUser($commodity, $buyer, $num);
     }
 
     public static function applyCategoryAgentPrice(Commodity $commodity, array &$config, int $num, ?string $race): void
@@ -156,24 +156,43 @@ final class MerchantPricing
             return;
         }
         $user = self::isSharedRequest() || !self::isSubstation() ? self::currentUser() : self::businessOwner();
-        $price = $config['category_agent'][$race][(int)($user->business_level ?? 0)] ?? null;
+        $price = $config['category_agent'][$race][self::priceLevel($user, $num)] ?? null;
         if (is_numeric($price) && (float)$price > 0) {
             $config['category'][$race] = $price;
             unset($config['category_wholesale'][$race]);
         }
     }
 
-    public static function priceForUser(Commodity $commodity, ?User $user): float
+    private static function displayLevels(): array
+    {
+        return self::$displayLevels ??= BusinessLevel::query()->orderBy('price')->orderBy('id')->limit(3)->get(['id', 'name'])->all();
+    }
+
+    private static function priceLevel(?User $user, int $num): int
+    {
+        $id = (int)($user->business_level ?? 0);
+        if ($num < self::MEMBER_PRICE_MINIMUM) {
+            return $id;
+        }
+        // 复用商品编辑页的等级顺序。旧价格表可能还保留已删除的等级，不能取第一个键。
+        $levels = self::displayLevels();
+        if ($id > 0 && (in_array($id, array_column($levels, 'id'), true) || self::hasMerchantPermission($user))) {
+            return $id;
+        }
+        return (int)($levels[0]->id ?? 0);
+    }
+
+    public static function priceForUser(Commodity $commodity, ?User $user, int $num = 1): float
     {
         $prices = json_decode((string)($commodity->merchant_prices ?? ''), true);
-        $value = is_array($prices) ? ($prices[(string)(int)($user->business_level ?? 0)] ?? null) : null;
+        $value = is_array($prices) && $prices ? ($prices[self::priceLevel($user, $num)] ?? null) : null;
         return is_numeric($value) && (float)$value > 0 ? (float)$value : $commodity->memberPrice();
     }
 
     public static function displayPrices(Commodity $commodity): array
     {
         $prices = json_decode((string)($commodity->merchant_prices ?? ''), true);
-        $levels = self::$displayLevels ??= BusinessLevel::query()->orderBy('price')->orderBy('id')->limit(3)->get(['id', 'name'])->all();
+        $levels = self::displayLevels();
         $labels = ['一级代理', '二级代理', '三级代理'];
         $result = [];
         foreach ($levels as $index => $level) {
@@ -188,7 +207,8 @@ final class MerchantPricing
 
     public static function memberPriceMinimum(Commodity $commodity, ?User $user = null): int
     {
-        if (self::isSubstation() || self::isSharedRequest()) {
+        $maximum = (int)($commodity->getAttributes()['maximum'] ?? 0);
+        if (($maximum > 0 && $maximum < self::MEMBER_PRICE_MINIMUM) || self::isSubstation() || self::isSharedRequest()) {
             return 0;
         }
         return self::usesMemberPrice($commodity, self::MEMBER_PRICE_MINIMUM, $user)
