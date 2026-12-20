@@ -179,17 +179,20 @@ class Category extends User
             throw new JSONException("请选择删除的分类");
         }
 
-        $category = \App\Model\Category::query()->find($id);
-
-        if (!$category) {
-            throw new JSONException("分类不存在");
-        }
-
-        if ($category->owner != $this->getUser()->id) {
-            throw new JSONException("该分类不属于你");
-        }
-
-        $category->delete();
+        DB::transaction(function () use ($id): void {
+            $category = \App\Model\Category::query()->lockForUpdate()->find($id);
+            if (!$category) {
+                throw new JSONException("分类不存在");
+            }
+            if ($category->owner != $this->getUser()->id) {
+                throw new JSONException("该分类不属于你");
+            }
+            $scope = \App\Util\CategoryTree::descendantIds($id);
+            $products = \App\Model\Commodity::query()->whereIn('category_id', $scope)
+                ->orderBy('id')->lockForUpdate()->pluck('id')->all();
+            \App\Util\CommodityPurge::assertNoOrders($products);
+            $category->delete();
+        });
 
         return $this->json(200, '（＾∀＾）移除成功');
     }

@@ -33,16 +33,21 @@ window.MdCategoryActions = (() => {
             done: res => {
                 if (!alive(options)) return;
                 const impact = res?.data || {};
+                if (impact.can_delete === false || Number(impact.order_count) > 0) {
+                    message.alert(
+                        `<b>${Number(impact.order_count)} ${i18n('笔订单')}</b><br><br>${i18n('所选分类或下级分类已有订单，本次未删除任何数据。请停用分类或将相关商品移至其他分类。')}`,
+                        'warning'
+                    );
+                    return;
+                }
                 const n = v => escapeHtml(v ?? 0);
                 const line = (label, value, unit, note) =>
                     `<div><b>${i18n(label)}</b>${n(value)} ${i18n(unit)}${note ? `<span style="opacity:.65;"> ${i18n(note)}</span>` : ''}</div>`;
-                // 这些引用全部会被自动清理，不再是「阻止删除」的理由；弹窗只负责把代价说清楚
                 const impactSummary = `<div style="text-align:left;line-height:1.8;">
                     <div><b>${i18n('所选分类：')}</b>${names.join('、') || i18n('当前所选分类')}${more}</div>
                     <div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(127,127,127,.09);">
                         ${line('将删除分类：', impact.scope_count ?? impact.category_count, '个', (impact.descendant_count ?? 0) > 0 ? `（${i18n('含下级')} ${escapeHtml(impact.descendant_count)} ${i18n('个')}）` : '')}
                         ${line('连带删除商品：', impact.commodity_count, '个')}
-                        ${line('连带删除订单：', impact.order_count, '笔')}
                         ${line('连带删除卡密：', impact.card_count, '张')}
                         ${line('连带删除优惠券：', impact.coupon_count, '张')}
                         ${line('自动解除商户分类映射：', impact.user_category_count, '条')}
@@ -55,7 +60,7 @@ window.MdCategoryActions = (() => {
                 }
                 Swal.fire({
                     title: selected.length > 1 ? `${i18n('确认删除')} ${selected.length} ${i18n('个所选分类')}` : i18n('确认删除分类'),
-                    html: `${impactSummary}<div style="margin-top:10px;color:#d14343;">${i18n('分类连同其下级分类、分类内商品及这些商品的订单、工单、卡密、优惠券会被一并删除。预览凭证')} 3 ${i18n('分钟内有效，范围在此期间变化会要求重新预览；操作不可撤销。')}</div></div>`,
+                    html: `${impactSummary}<div style="margin-top:10px;color:#d14343;">${i18n('下级分类、分类内商品及关联工单、卡密和优惠券也会被删除。预览凭证有效期为 3 分钟。此操作无法撤销。')}</div></div>`,
                     icon: 'warning',
                     showCancelButton: true,
                     cancelButtonText: i18n('取消'),

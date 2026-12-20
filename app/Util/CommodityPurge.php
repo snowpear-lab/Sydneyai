@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace App\Util;
 
+use App\Model\Order;
+use Kernel\Exception\JSONException;
+
 /**
  * 商品的连带清理。
  *
@@ -12,29 +15,21 @@ namespace App\Util;
 final class CommodityPurge
 {
     /**
-     * 连带删除商品名下的全部关联数据。
-     *
-     * 顺序是有讲究的：先删子表再删主表，否则 order_option / ticket_message
-     * 会变成谁也引用不到的孤儿行。整个过程由 del() 的事务包着，中途失败全回滚。
-     *
-     * !! 这会真的删掉订单和工单 !!
-     * 也就是说该商品的销售与售后历史一并消失，账单统计里对不上。
-     * 这是产品上明确选择的行为（删商品即清干净），不是疏漏。
+     * 调用方先在事务中锁定商品行，与下单的锁顺序一致。
+     * 使用锁定读复查最新订单，覆盖预览后才下单的情况，包括未付、退款订单。
      */
+    public static function assertNoOrders(array $commodityIds): void
+    {
+        if ($commodityIds && Order::query()->whereIn('commodity_id', $commodityIds)->lockForUpdate()->first(['id'])) {
+            throw new JSONException('所选商品已有订单，本次未删除任何数据。请下架商品或停用分类。');
+        }
+    }
+
+    /** 只有整批商品都没有订单时才清理关联数据。 */
     public static function cascade(array $commodityIds): void
     {
-        //与 commodityDeleteImpact 同一套缺表降级：老库缺哪张就跳过哪张（issue #837）
-        $orderIds = \App\Model\Order::query()
-            ->whereIn('commodity_id', $commodityIds)
-            ->pluck('id')
-            ->map(static fn($id): int => (int)$id)
-            ->all();
-        if ($orderIds !== [] && \App\Util\Schema::tableExists('order_option')) {
-            \App\Model\OrderOption::query()->whereIn('order_id', $orderIds)->delete();
-        }
-
-        $hasTicket = \App\Util\Schema::tableExists('ticket');
-        if ($hasTicket) {
+        self::assertNoOrders($commodityIds);
+        if (Schema::tableExists('ticket')) {
             $ticketIds = \App\Model\Ticket::query()
                 ->whereIn('commodity_id', $commodityIds)
                 ->pluck('id')
@@ -43,10 +38,6 @@ final class CommodityPurge
             if ($ticketIds !== [] && \App\Util\Schema::tableExists('ticket_message')) {
                 \App\Model\TicketMessage::query()->whereIn('ticket_id', $ticketIds)->delete();
             }
-        }
-
-        \App\Model\Order::query()->whereIn('commodity_id', $commodityIds)->delete();
-        if ($hasTicket) {
             \App\Model\Ticket::query()->whereIn('commodity_id', $commodityIds)->delete();
         }
         \App\Model\Card::query()->whereIn('commodity_id', $commodityIds)->delete();

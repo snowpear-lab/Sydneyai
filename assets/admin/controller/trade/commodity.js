@@ -172,6 +172,14 @@
             done: res => {
                 if (!controllerActive) return;
                 const impact = res.data || {};
+                if (Number(impact.order_count) > 0) {
+                    const protectedNames = commodityDeleteNames(impact.blocked_names, fallbackName);
+                    message.alert(
+                        `<b>${protectedNames}</b><br>${Number(impact.order_count)} ${i18n('笔订单')}<br><br>${i18n('所选商品已有订单，本次未删除任何数据。请下架商品或停用分类。')}`,
+                        'warning'
+                    );
+                    return;
+                }
                 const names = commodityDeleteNames(impact.names, fallbackName || i18n('所选商品'));
                 const detail = commodityDeleteDetail(impact);
                 const requestedCount = Number(impact.requested_count || list.length);
@@ -199,11 +207,10 @@
                     );
                     return;
                 }
-                const hasRecords = Number(impact.order_count || 0) > 0 || Number(impact.ticket_count || 0) > 0;
                 message.ask(
                     `${i18n('将永久删除')} <b>${Number(impact.commodity_count || list.length)} ${i18n('个商品')}</b>：${names}`
                     + `<br><br>${i18n('以及其名下全部关联数据：')}${detail}`
-                    + (hasRecords ? `<br><br><b style="color:#d33">${i18n('其中订单与工单属于经营记录，删除后账单统计将无法追溯。')}</b>` : '')
+                    + (Number(impact.ticket_count) > 0 ? `<br><br><b style="color:#d33">${i18n('关联工单和工单消息也会被永久删除。')}</b>` : '')
                     + `<br><br>${i18n('此操作无法恢复。')}`,
                     done,
                     i18n('确认永久删除商品'),

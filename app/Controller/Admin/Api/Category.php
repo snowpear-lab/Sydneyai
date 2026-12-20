@@ -72,9 +72,7 @@ class Category extends Manage
     }
 
     /**
-     * Calculate the impact of deleting only explicitly selected categories.
-     * Unselected descendants and every historical/business reference are hard
-     * blockers and are never silently cascaded away.
+     * 统计所选分类及全部下级的删除范围。任一商品有关联订单时禁止删除。
      *
      * @param int[] $requestedIds
      * @return array<string,mixed>
@@ -170,8 +168,7 @@ class Category extends Manage
         $commodityIds = $commodityQuery->get()->pluck('id')->map(static fn($id): int => (int)$id)->all();
         sort($commodityIds, SORT_NUMERIC);
 
-        //商品是连着订单/工单/卡密一起清的（与「删商品」同口径，见 Util\CommodityPurge）。
-        //数出来只为了让确认弹窗把代价说清楚，不是为了拦人。
+        // 所有订单均受保护，包括未付款和已退款的历史订单。
         $orderCount = 0;
         $cardCount = 0;
         if ($commodityIds !== []) {
@@ -232,8 +229,7 @@ class Category extends Manage
             'used_coupon_count' => $coupons->filter(static fn($coupon): bool => (int)$coupon->status === 1 || trim((string)$coupon->trade_no) !== '')->count(),
             'user_category_count' => count($userCategoryIds),
             'config_reference_count' => count($configReferenceIds),
-            //站长要删就删。这个字段只为兼容老前端而保留，永远是 true。
-            'can_delete' => true,
+            'can_delete' => $orderCount === 0,
         ];
     }
 
@@ -608,14 +604,14 @@ class Category extends Manage
         $impact = \App\Model\Config::withExclusiveLock(function () use ($requestedIds, $preview): array {
             return DB::transaction(function () use ($requestedIds, $preview): array {
                 $impact = $this->safeCategoryDeleteImpact($requestedIds, true);
+                if (!$impact['can_delete']) {
+                    throw new JSONException('所选分类或下级分类已有订单，本次未删除任何数据。请停用分类或将相关商品移至其他分类。');
+                }
                 if (!hash_equals((string)$preview['snapshot'], $this->categoryImpactFingerprint($impact))) {
                     throw new JSONException('分类或业务引用在预览后发生变化，未执行删除，请重新预览');
                 }
 
-                //站长选了删除、又在弹窗里确认过代价，这里就只负责把它删干净。
-                //引用一律清理，不再有任何一条「因为还有 X 所以不给删」。
-
-                //① 分类内商品：与「删商品」完全同一口径，订单/工单/卡密/优惠券一并清
+                //① 锁定读再次确认商品没有订单，再清理关联记录。
                 if ($impact['commodity_ids'] !== []) {
                     \App\Util\CommodityPurge::cascade($impact['commodity_ids']);
                     \App\Model\Commodity::query()->whereIn('id', $impact['commodity_ids'])->delete();
@@ -686,8 +682,7 @@ class Category extends Manage
     {
         $requestedIds = $this->categoryIds($_POST['list'] ?? []);
         $impact = $this->safeCategoryDeleteImpact($requestedIds);
-        //预览一律发凭证：它的作用是「确认你看到的就是要删的」，不是准入门槛
-        $token = $this->issueCategoryDeleteToken($requestedIds, $impact);
+        $token = $impact['can_delete'] ? $this->issueCategoryDeleteToken($requestedIds, $impact) : null;
         unset(
             $impact['category_ids'],
             $impact['scope_ids'],
@@ -700,7 +695,7 @@ class Category extends Manage
             $impact['config_reference_ids']
         );
         $impact['preview_token'] = $token;
-        $impact['preview_expires_in'] = 180;
+        $impact['preview_expires_in'] = $token === null ? 0 : 180;
         return $this->json(data: $impact);
     }
 

@@ -101,38 +101,7 @@ class Commodity extends Manage
     }
 
     /**
-     * @param int[] $commodityIds
-     * @param array<int, string> $namesById
-     * @param array<string, array<int, int>> $referenceCounts
-     * @return array{deletable_ids:int[], deletable_names:string[], blocked_count:int, blocked_names:string[]}
-     */
-    /**
-     * 有关联数据不再阻止删除 —— 关联的卡密、订单、优惠券、商户映射、工单
-     * 会由 App\Util\CommodityPurge::cascade() 一并删掉。
-     * 这里只负责把名字挑出来，给前端的确认弹窗用。
-     */
-    private function commodityDeletionPlan(array $commodityIds, array $namesById, array $referenceCounts): array
-    {
-        $deletableNames = [];
-        foreach ($commodityIds as $commodityId) {
-            if (count($deletableNames) >= 3) {
-                break;
-            }
-            $deletableNames[] = (string)($namesById[$commodityId] ?? "商品 #{$commodityId}");
-        }
-
-        return [
-            'deletable_ids' => $commodityIds,
-            'deletable_names' => $deletableNames,
-            'blocked_count' => 0,
-            'blocked_names' => [],
-        ];
-    }
-
-    /**
-     * Resolve every relationship which would be changed or orphaned by a
-     * physical commodity deletion. Historical records are deliberately treated
-     * as blockers; administrators should delist or hide used commodities.
+     * 整批预览和删除使用相同范围。只要有一件商品关联订单，就保留整批商品。
      *
      * @param int[] $requestedIds
      * @param bool $lock
@@ -155,10 +124,7 @@ class Commodity extends Manage
         $commodities = $query->get();
         $commodityIds = $commodities->pluck('id')->map(static fn($id): int => (int)$id)->all();
         $missingIds = array_values(array_diff($requestedIds, $commodityIds));
-        $namesById = [];
-        foreach ($commodities as $commodity) {
-            $namesById[(int)$commodity->id] = (string)$commodity->name;
-        }
+        $names = $commodities->pluck('name')->take(3)->values()->all();
 
         $cardCounts = [];
         $soldCardCounts = [];
@@ -166,7 +132,6 @@ class Commodity extends Manage
         $couponCounts = [];
         $merchantMappingCounts = [];
         $ticketCounts = [];
-        $commodityGroupCounts = [];
         $commodityGroupCount = 0;
         $commodityGroupNames = [];
 
@@ -217,7 +182,7 @@ class Commodity extends Manage
                 if (!is_array($references)) {
                     $references = [$references];
                 }
-                $matchedIds = [];
+                $matched = false;
                 foreach ($references as $reference) {
                     if (is_int($reference)) {
                         $referenceId = $reference;
@@ -227,45 +192,38 @@ class Commodity extends Manage
                         continue;
                     }
                     if ($referenceId > 0 && isset($commodityIdLookup[$referenceId])) {
-                        $matchedIds[$referenceId] = true;
+                        $matched = true;
+                        break;
                     }
                 }
-                if ($matchedIds === []) {
+                if (!$matched) {
                     continue;
                 }
                 $commodityGroupCount++;
                 if (count($commodityGroupNames) < 3) {
                     $commodityGroupNames[] = (string)$commodityGroup->name;
                 }
-                foreach (array_keys($matchedIds) as $matchedId) {
-                    $commodityGroupCounts[$matchedId] = (int)($commodityGroupCounts[$matchedId] ?? 0) + 1;
-                }
             }
         }
 
-        $plan = $this->commodityDeletionPlan($commodityIds, $namesById, [
-            'cards' => $cardCounts,
-            'orders' => $orderCounts,
-            'coupons' => $couponCounts,
-            'merchant_mappings' => $merchantMappingCounts,
-            'tickets' => $ticketCounts,
-            'commodity_groups' => $commodityGroupCounts,
-        ]);
+        $protected = $orderCounts !== [];
+        $blockedNames = $commodities->filter(static fn($item) => isset($orderCounts[$item->id]))
+            ->pluck('name')->take(3)->values()->all();
         $missingCount = count($missingIds);
-        $deletableCount = count($plan['deletable_ids']);
-        $skippedCount = $plan['blocked_count'] + $missingCount;
+        $blockedCount = $protected ? count($commodityIds) : 0;
+        $skippedCount = $blockedCount + $missingCount;
 
         return [
             'commodity_ids' => $commodityIds,
-            'deletable_ids' => $plan['deletable_ids'],
+            'deletable_ids' => $protected ? [] : $commodityIds,
             'missing_ids' => $missingIds,
-            'names' => $commodities->pluck('name')->take(3)->values()->all(),
-            'deletable_names' => $plan['deletable_names'],
-            'blocked_names' => $plan['blocked_names'],
+            'names' => $names,
+            'deletable_names' => $protected ? [] : $names,
+            'blocked_names' => $blockedNames,
             'requested_count' => count($requestedIds),
             'commodity_count' => count($commodityIds),
-            'deletable_count' => $deletableCount,
-            'blocked_count' => $plan['blocked_count'],
+            'deletable_count' => count($commodityIds) - $blockedCount,
+            'blocked_count' => $blockedCount,
             'missing_count' => $missingCount,
             'skipped_count' => $skippedCount,
             'card_count' => array_sum($cardCounts),
@@ -759,8 +717,11 @@ class Commodity extends Manage
                 if (count($requestedIds) === 1 && $impact['missing_count'] > 0) {
                     throw new JSONException('商品不存在，请刷新后重试');
                 }
+                if ($impact['order_count'] > 0) {
+                    throw new JSONException('所选商品已有订单，本次未删除任何数据。请下架商品或停用分类。');
+                }
 
-                $ids = $impact['commodity_ids'];
+                $ids = $impact['deletable_ids'];
                 if ($ids !== []) {
                     \App\Util\CommodityPurge::cascade($ids);
                 }
@@ -782,7 +743,7 @@ class Commodity extends Manage
             throw new JSONException("商品删除失败，操作已回滚：" . mb_substr($e->getMessage(), 0, 160));
         }
 
-        $deletedIds = array_values(array_map('intval', (array)($impact['commodity_ids'] ?? [])));
+        $deletedIds = $impact['deletable_ids'];
         if ($deletedIds !== []) {
             \App\Util\CardFile\Purge::sweepOrphans();
             $ebAction = 'delete';

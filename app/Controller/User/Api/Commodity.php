@@ -347,16 +347,18 @@ class Commodity extends User
             throw new JSONException("请选择删除的商品");
         }
 
-        $commodity = \App\Model\Commodity::query()->where("owner", $this->getUser()->id)->find($id);
+        $doomedTexts = DB::transaction(function () use ($id): array {
+            $commodity = \App\Model\Commodity::query()->where('owner', $this->getUser()->id)
+                ->lockForUpdate()->find($id);
+            if (!$commodity) {
+                throw new JSONException("商品不存在");
+            }
 
-        if (!$commodity) {
-            throw new JSONException("商品不存在");
-        }
-
-        //删完就查不到了，先把文案抓在手上
-        $doomedTexts = LangRecycle::commodityTexts($commodity);
-
-        $commodity->delete();
+            \App\Util\CommodityPurge::assertNoOrders([$id]);
+            $texts = LangRecycle::commodityTexts($commodity);
+            $commodity->delete();
+            return $texts;
+        });
         $ebIds = [$id];
         $ebAction = 'delete';
         $ebBefore = null;
