@@ -19,7 +19,7 @@ require 'vendor/autoload.php';
 \Kernel\Util\Lang::reset('zh-cn');
 function lang($x) { return $x; }
 function item_var($item) { return 'fixture-item-variable'; }
-function ready($url) { return 'fixture-script-'. $url; }
+function ready($url) { return '<script src="'.htmlspecialchars($url, ENT_QUOTES).'"></script>'; }
 function t($x) { return $x; }
 function contact_type_msg($type) { return '联系方式'; }
 function widget_render($widget) { return ''; }
@@ -30,36 +30,42 @@ $item = ['id'=>12,'maple_upgrade'=>true,'name'=>'ChatGPT 会员升级','cover'=>
         .'<p>请勿向他人提供账号密码、验证码、登录会话或访问令牌。</p>',
     'contact_type'=>0, 'trade_captcha'=>0, 'coupon'=>0,'config'=>[], 'seckill_status'=>0,
     'maximum'=>1, 'merchant_member_hint'=>'', 'draft_status'=>0, 'widget'=>[]];
-$tpl = file_get_contents('app/View/User/Theme/Cartoon/Index/Item.html');
-$tpl = preg_replace('/#\{include file="[^"]+"\}/', '', $tpl);
+function template($name) {
+    $html = file_get_contents("app/View/User/Theme/Cartoon/Index/$name.html");
+    return 'string:'.preg_replace('/#\{include file="[^"]+"\}/', '', $html);
+}
 $smarty = new Smarty();
 $smarty->left_delimiter = '#{';
 $smarty->right_delimiter = '}';
 $smarty->setCompileDir(getenv('MAPLE_COMPILE'));
 $smarty->assign('user', null);
-$render = static function (array $row) use ($smarty, $tpl) {
+$render = static function (array $row) use ($smarty) {
     $row = \App\Service\MapleUpgrade::storefrontDetail($row);
     $data = \App\Util\ViewSafe::escape(['item'=>\App\Util\CommodityLang::detail($row)]);
     $smarty->assign('item', $data['item']);
-    return $smarty->fetch('string:'.$tpl);
+    return $smarty->fetch(template('Item'));
 };
 $closed = $render($item);
 $legacy = $render(['cover'=>'/favicon.ico', 'description'=>'请填写 authSessionJson。ignored-private-description',
     'widget'=>[['name'=>'authSessionJson', 'type'=>'textarea']]] + $item);
 $smarty->assign('item', ['maple_upgrade'=>false] + $item);
-$normal = $smarty->fetch('string:'.$tpl);
-echo json_encode([$closed, $legacy, $normal], JSON_THROW_ON_ERROR);
+$normal = $smarty->fetch(template('Item'));
+$smarty->assign('category', [['id'=>1, 'name'=>'ChatGPT', 'commodity_count'=>2, 'icon'=>'/favicon.ico']]);
+$smarty->assign('categoryId', 1);
+$smarty->assign('config', ['notice'=>'']);
+$listing = $smarty->fetch(template('Index'));
+echo json_encode([$closed, $legacy, $normal, $listing], JSON_THROW_ON_ERROR);
 """
     with tempfile.TemporaryDirectory() as tmp:
         result = subprocess.run([os.environ.get('PHP_BINARY', 'php')], input=source.encode(), cwd=root,
                                 env={**os.environ, "MAPLE_COMPILE": tmp}, capture_output=True)
         if result.returncode:
             raise RuntimeError((result.stdout + result.stderr).decode(errors="replace")[:500])
-        body, legacy, normal = json.loads(result.stdout)
+        body, legacy, normal, listing = json.loads(result.stdout)
         for public in (body, legacy):
-            assert "fixture-item-variable" not in public and "fixture-script-" not in public
+            assert "fixture-item-variable" not in public and "<script" not in public
             assert "ignored-private-description" not in public and "authSessionJson" not in public
-        assert "fixture-item-variable" in normal and "fixture-script-/assets/user/controller/index/item.js" in normal
+        assert "fixture-item-variable" in normal and "/assets/user/controller/index/item.js" in normal
         assert "<form" in normal and "item-checkout" in normal and "暂未开放" not in normal
     css = ["/assets/common/css/bootstrap.min.css", "/assets/common/css/_.css", "/assets/user/css/_glass.css",
            "/assets/common/fonts/material-icons.css", "/assets/user/css/index.css"]
@@ -68,20 +74,23 @@ echo json_encode([$closed, $legacy, $normal], JSON_THROW_ON_ERROR);
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             + "".join('<link rel="stylesheet" href="' + url + '">' for url in css)
             + '</head><body class="uc-body">')
+    deps = "".join('<script src="' + url + '"></script>' for url in scripts)
+    listing = head + deps + """
+        <script>const getVar=k=>k==='CAT_ID'?1:null, i18n=x=>x, Loading={show(){},hide(){}};</script>
+        <script src="/assets/user/js/trade.js"></script>""" + listing + "</body></html>"
     # Simulate a cached copy of the checkout script loading on a closed item.
-    cached = ("".join('<script src="' + url + '"></script>' for url in scripts)
-            + """<script>const getVar=k=>k==='_var_item'?{maple_upgrade:true}:null;
+    cached = (deps + """<script>const getVar=k=>k==='_var_item'?{maple_upgrade:true}:null;
             const i18n=x=>x; const message={error:x=>document.body.dataset.error=x};
             util.post = (url,data,done,fail) => {
                 if (typeof url==='object') ({url,data,done,fail} = url);
                 fetch(url,{method:'POST',body:new URLSearchParams(data)}).then(r=>r.json()).then(r=>r.code===200?done(r):fail(r));
             };
             </script><script src="/assets/user/controller/index/item.js"></script></body></html>""")
-    return head, head + body + cached, head + legacy + cached
+    return listing, head + body + cached, head + legacy + cached
 
 
 def check(page, width, templates):
-    head, html, legacy = templates
+    listing, html, legacy = templates
     errors, posted, stock = [], [], []
     page.set_default_timeout(8000)
     page.on("pageerror", lambda exc: errors.append(str(exc)[:170]))
@@ -90,23 +99,17 @@ def check(page, width, templates):
         req = route.request
         url = urlparse(req.url)
         if url.hostname != "local.test":
+            posted.append("unexpected external request")
             return route.abort()
         if url.path == "/":
-            listing = head + """
-                <main class="container py-4"><div class="panel"><div class="panel-body">
-                  <div class="item-list row"></div>
-                </div></div></main>
-                <script src="/assets/common/js/jquery.min.js"></script>
-                <script src="/assets/common/js/format.js"></script>
-                <script>
-                const getVar = key => key === 'CAT_ID' ? 1 : null, i18n = x => x;
-                const trade = {getCommodityList: ({done}) => done([
-                    {id:12, name:'ChatGPT 会员升级', maple_upgrade:true, cover:'/upgrade.png',
-                     stock_state:0, price:'0.00', delivery_way:1, recommend:1},
-                    {id:13, name:'普通月卡', cover:'/favicon.ico', stock_state:0, price:'45.00', delivery_way:0}
-                ])};
-                </script><script src="/assets/user/controller/index/index.js"></script></body></html>"""
             return route.fulfill(content_type="text/html; charset=utf-8", body=listing)
+        if url.path == "/user/api/index/commodity":
+            assert parse_qs(url.query) == {"categoryId": ["1"]}
+            return route.fulfill(json={"code": 200, "data": [
+                dict(id=12, name="ChatGPT 会员升级", maple_upgrade=True, cover="/upgrade.png",
+                     stock_state=0, price="0.00", delivery_way=1, recommend=1),
+                dict(id=13, name="普通月卡", cover="/favicon.ico", stock_state=1, price="45.00", delivery_way=0)
+            ]})
         if url.path == "/user/api/index/stock":
             stock.append(parse_qs(req.post_data)["item_id"][0])
             return route.fulfill(json={"code": 200, "data": {"stock_state": 2 if len(stock) == 2 else 0}})
@@ -129,7 +132,7 @@ def check(page, width, templates):
     page.goto("https://local.test/")
     upgrade = page.locator('.item-card-cell[data-id="12"]')
     normal = page.locator('.item-card-cell[data-id="13"]')
-    expect(upgrade).to_have_attribute("href", "/item/12", timeout=2000)
+    expect(upgrade).to_have_attribute("href", "/item/12")
     expect(upgrade).to_contain_text("暂未开放")
     expect(normal.locator(".soldout-ribbon")).to_have_text("售罄")
     expect(normal).to_contain_text("自动发货")
@@ -149,8 +152,10 @@ def check(page, width, templates):
     if width < 600:
         upgrade.tap()
     else:
+        page.locator(".switch-category").focus()
         page.keyboard.press("Tab")
         expect(upgrade).to_be_focused()
+        assert upgrade.evaluate("node => getComputedStyle(node).outlineStyle !== 'none'")
         page.keyboard.press("Enter")
     page.wait_for_url("https://local.test/item/12")
     expect(page.get_by_role("heading", name="ChatGPT 会员升级")).to_be_visible()
@@ -165,6 +170,7 @@ def check(page, width, templates):
     page.keyboard.press("Tab")
     expect(link).to_be_focused()
     assert link.get_attribute("href") == "/"
+    assert link.evaluate("node => getComputedStyle(node).outlineStyle !== 'none'")
     assert link.evaluate("node => node.getBoundingClientRect().height >= 24")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     assert not errors and not posted, (errors, posted)
