@@ -29,9 +29,13 @@ namespace {
 
     session_save_path(BASE_PATH);
     RequestLogCrypto::generate();
-    foreach (['coupon int', 'shared_sync int'] as $column) {
+    foreach (['coupon int', 'shared_sync int', 'only_user int', 'purchase_count int', 'password_status int',
+        'level_price text', 'level_disable int', 'seckill_status int', 'seckill_start_time text', 'seckill_end_time text'] as $column) {
         $connection->statement('ALTER TABLE fixture_commodity ADD COLUMN ' . $column);
     }
+    $connection->statement('ALTER TABLE fixture_user ADD COLUMN username text');
+    $connection->statement('ALTER TABLE fixture_user ADD COLUMN avatar text');
+    $connection->statement('CREATE TABLE fixture_business_level(id integer primary key, name text, price real)');
     $connection->statement('ALTER TABLE fixture_category ADD COLUMN create_time text');
     $connection->statement('ALTER TABLE fixture_order ADD COLUMN pay_cost real');
     $connection->statement('ALTER TABLE fixture_order ADD COLUMN pay_url text');
@@ -134,6 +138,37 @@ namespace {
     Http::$responses[] = $plans;
     rejects(fn() => $call('saveUpgradeDraft', $offer), '未覆盖');
     check($upgradeItem->refresh()->status === 1, 'Existing item was overwritten');
+
+    // A listed draft has a public introduction but remains ineligible for checkout.
+    \Kernel\Util\Lang::reset('zh-cn');
+    $api = new \App\Controller\User\Api\Index();
+    (new \ReflectionProperty($shop, 'order'))->setValue($shop, $orders);
+    (new \ReflectionProperty($api, 'shop'))->setValue($api, $shop);
+    $before = count(Http::$requests);
+    $public = $api->commodityDetail($upgradeItem->id)['data'];
+    check($public['maple_upgrade'] === true && $public['stock_state'] === 0 && $public['description'] === ''
+        && $public['widget'] === [] && !isset($public['shared_code'], $public['shared_id']), 'Draft display state');
+    $connection->beginTransaction();
+    $listing = DB::table('commodity')->where('id', $upgradeItem->id);
+    $listing->update(['cover' => '/covers/upgrade.png', 'description' => '<p>原账号补差升级</p><strong>30 天订阅质保</strong>'
+        . '<a href="https://example.invalid/">详情</a><iframe src="https://example.invalid/"></iframe>',
+        'widget' => '[{"name":"authSessionJson","type":"textarea","value":"private-fixture"}]']);
+    $public = $api->commodityDetail($upgradeItem->id)['data'];
+    check($public['cover'] === '/covers/upgrade.png' && str_contains($public['description'], '<p>原账号补差升级</p>')
+        && str_contains($public['description'], '<strong>30 天订阅质保</strong>')
+        && !str_contains($public['description'], 'example.invalid') && !str_contains(json_encode($public), 'private-fixture')
+        && $public['widget'] === [] && $public['stock_state'] === 0, 'Upgrade content or legacy fields in public detail');
+    foreach (['付款后提交 MaplePass 会员升级任务。下单时请填写本人已授权的 authSessionJson。',
+        '检测账号账单地区后选择可升级的套餐，确认报价并付款。升级结果可在订单中查看，完成后关闭自动续费。',
+        '<p>填写 auth<b>Session</b>Json</p>', '<p>提交</p><textarea>private-fixture</textarea>'] as $obsolete) {
+        $listing->update(['description' => $obsolete]);
+        check($api->commodityDetail($upgradeItem->id)['data']['description'] === '', 'Obsolete purchase instructions');
+    }
+    $normal = $api->commodityDetail($directItem->id)['data'];
+    check(empty($normal['maple_upgrade']) && $normal['price'] > 0, 'Ordinary subscription marked as upgrade');
+    $connection->rollBack();
+    check(count(Http::$requests) === $before, 'Reading a product contacted the card provider');
+    echo "Read-only upgrade detail, legacy descriptions and ordinary subscription checks passed.\n";
 
     // Server-verified numeric fixtures are isolated to this SQLite database. No public route can mint a quote.
     $upgradeItem->maple_upgrade = json_encode(['draft' => false] + MapleUpgrade::draftSettings());
