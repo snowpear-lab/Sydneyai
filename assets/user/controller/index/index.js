@@ -12,7 +12,9 @@
             stockRefreshTimer = window.setTimeout(refreshStock, 30000);
             return;
         }
-        const cards = $ItemList.find('.item-card-cell').toArray();
+        // 升级商品只展示介绍，零库存不能禁用它的详情链接。
+        const cards = $ItemList.find('.item-card-cell:not(.item-card-upgrade)').toArray();
+        if (!cards.length) return;
         let cursor = 0;
         async function worker() {
             while (stockListActive && generation === stockGeneration && cursor < cards.length) {
@@ -71,6 +73,23 @@
         }
 
         data.forEach(item => {
+            if (item.maple_upgrade) {
+                const $card = $(`<a class="item-card-cell item-card-upgrade">
+                    <div class="acg-card">
+                        <img class="acg-thumb" alt="">
+                        <div class="acg-body">
+                            <div class="tags"><span class="badge-soft badge-soft-muted">${i18n('暂未开放')}</span></div>
+                            <p class="goods-title"></p>
+                            <div class="stat-row">${i18n('查看详情')}</div>
+                        </div>
+                    </div>
+                </a>`);
+                $card.attr({'href': `/item/${item.id}`, 'data-id': item.id});
+                $card.find('img').attr('src', item.cover);
+                $card.find('.goods-title').text(i18n(item.name));
+                $ItemList.append($card);
+                return;
+            }
             const stockState = Number(item.stock_state);
             const isSoldOut = stockState === 0;
             const stockLabel = isSoldOut ? i18n('售罄') : stockState === -1 ? i18n('库存待确认') : stockState === 1 ? i18n('库存少量') : i18n('库存充足');
@@ -85,7 +104,7 @@
               </div>
               <p class="goods-title">${i18n(item.name)}</p>
               <div class="stat-row mb-1" style="flex-wrap:wrap;gap:6px">
-                <div class="price">${item.maple_upgrade ? i18n('升级暂未开放') : `<span class="unit">${format.currencySymbol()}</span>${item.price}`}</div>
+                <div class="price"><span class="unit">${format.currencySymbol()}</span>${item.price}</div>
                 <span class="badge-soft stock-status ${isSoldOut ? 'badge-soft-danger' : stockState === 1 ? 'badge-soft-warning' : 'badge-soft-success'}">${stockLabel}</span>
               </div>
             </div>

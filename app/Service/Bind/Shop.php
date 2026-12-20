@@ -13,6 +13,7 @@ use App\Model\User;
 use App\Model\UserCategory;
 use App\Model\UserCommodity;
 use App\Model\UserGroup;
+use App\Service\MapleUpgrade;
 use App\Service\Shared;
 use App\Util\Client;
 use App\Util\Ini;
@@ -244,6 +245,9 @@ class Shop implements \App\Service\Shop
         }
 
         if (is_int($commodityId)) {
+            if ($shared && MapleUpgrade::marked($commodity, $shared)) {
+                $array['maple_upgrade'] = true;
+            }
             $array['description'] = \App\Util\RichHtml::sanitize(
                 (string)($array['description'] ?? ''),
                 (int)$commodity->owner === 0

@@ -34,11 +34,25 @@
 <main class="container py-4 item-page">
 
     #{if !empty($item.maple_upgrade)}
-        <section class="panel mt-3 mx-auto" style="max-width:36rem" aria-labelledby="upgrade-unavailable">
-            <div class="panel-body p-4">
-                <h1 class="h4" id="upgrade-unavailable">#{t("会员升级暂未开放")}</h1>
-                <p class="mb-3">#{t("当前无法查询升级差价或付款。请勿向他人提供账号登录信息。")}</p>
-                <a class="btn btn-outline-primary" href="/">#{t("返回商城")}</a>
+        <section class="panel item-panel item-upgrade mt-3 mx-auto" aria-labelledby="upgrade-title">
+            <div class="panel-body">
+                <div class="row g-4">
+                    #{if !empty($item.cover) && $item.cover != '/favicon.ico'}
+                        <div class="col-12 col-lg-6">
+                            <div class="acg-cover"><img class="item-cover" src="#{$item.cover}" alt=""></div>
+                        </div>
+                    #{/if}
+                    <div class="col-12 col-lg">
+                        <h1 class="h4" id="upgrade-title">#{$item.name}</h1>
+                        <p class="mb-3"><span class="badge-soft badge-soft-muted">#{t("暂未开放")}</span></p>
+                        #{if !empty($item.description)}
+                            <div class="item-detail">#{$item.description}</div>
+                        #{else}
+                            <p class="mb-0">#{t("当前无法查询升级差价或付款。请勿向他人提供账号登录信息。")}</p>
+                        #{/if}
+                        <a class="btn btn-outline-primary mt-3" href="/">#{t("返回商城")}</a>
+                    </div>
+                </div>
             </div>
         </section>
     #{else}

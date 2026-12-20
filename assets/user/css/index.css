@@ -669,6 +669,38 @@ html.shop-compact .shop-nav__right {
     color: inherit;
 }
 
+.item-card-upgrade .acg-thumb {
+    object-fit: contain;
+    border-radius: 0;
+}
+
+.item-card-upgrade .stat-row {
+    color: var(--uc-ink);
+    font-size: .8125rem;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+
+.item-card-upgrade .badge-soft-muted,
+.item-upgrade .badge-soft-muted {
+    color: var(--uc-ink);
+    font-size: .75rem;
+}
+
+.item-card-upgrade:focus-visible,
+.item-upgrade a:focus-visible {
+    outline: 2px solid var(--uc-ink);
+    outline-offset: 3px;
+    border-radius: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .item-card-cell.item-card-upgrade:hover .acg-card {
+        transition: none;
+        transform: none;
+    }
+}
+
 .acg-card {
     position: relative;
     display: flex;
@@ -845,6 +877,21 @@ html.shop-compact .shop-nav__right {
 }
 
 /* ---------- 商品详情页 ---------- */
+.item-upgrade {
+    max-width: 68rem;
+    overflow-wrap: anywhere;
+}
+
+.item-upgrade .h4 {
+    color: var(--uc-ink);
+    font-weight: 700;
+}
+
+.item-upgrade .item-detail {
+    line-height: 1.7;
+    color: var(--uc-ink);
+}
+
 /* 商品图按原比例完整显示：卡片不跟右侧一起拉高（规格一多下面会空一大块），
    也不裁切填满（会把图上的文字和主体切掉）。桌面版往下滚时图片停在顶部（#1175） */
 .acg-cover {

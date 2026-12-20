@@ -5,6 +5,7 @@ namespace App\Service;
 
 use App\Model\Commodity;
 use App\Model\Order;
+use App\Model\Shared;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Exception\JSONException;
 
@@ -49,10 +50,40 @@ final class MapleUpgrade
         return $code;
     }
 
-    public static function marked(Commodity $commodity): bool
+    public static function marked(Commodity $commodity, ?Shared $source = null): bool
     {
         return (bool)$commodity->maple_upgrade || (str_starts_with((string)$commodity->shared_code, self::PREFIX)
-            && (int)$commodity->shared?->type === Bind\Shared::TYPE_MAPLE_PASS);
+            && (int)($source ?? $commodity->shared)?->type === Bind\Shared::TYPE_MAPLE_PASS);
+    }
+
+    /** 商品页和公开详情接口只展示介绍，不带旧版升级控件或付款指引。 */
+    public static function storefrontDetail(array $item): array
+    {
+        $item['maple_upgrade'] = true;
+        $item['minimum'] = $item['maximum'] = 1;
+        $item['widget'] = [];
+        $item['coupon'] = 0;
+        $item['merchant_member_hint'] = '';
+        $item['name'] = strip_tags($item['name']);
+        $item['description'] = self::introduction((string)($item['description'] ?? ''));
+        return $item;
+    }
+
+    private static function introduction(string $html): string
+    {
+        $text = trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($text === '' || $text === self::UNAVAILABLE
+            || str_contains($text, '确认报价并付款')
+            || preg_match('~auth[_-]?session|/api/auth/session|(?:access|refresh|session)[_-]?token~i', $text)
+            || preg_match('~<(?:input|textarea|select|button|form)\b~i', $html)) {
+            return '';
+        }
+
+        // 即使是自营商品也只保留正文排版，不嵌入外部页面、跳转或交互控件。
+        $config = \HTMLPurifier_Config::createDefault();
+        $config->set('Cache.DefinitionImpl', null);
+        $config->set('HTML.Allowed', 'p,div,br,strong,b,em,i,u,ul,ol,li,h2,h3,h4,h5,h6,blockquote');
+        return (new \HTMLPurifier($config))->purify($html);
     }
 
     public static function isProduct(Commodity $commodity): bool

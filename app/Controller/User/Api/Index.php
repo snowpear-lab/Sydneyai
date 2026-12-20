@@ -391,6 +391,9 @@ class Index extends User
         $array = $this->shop->getItem($commodityId, $this->getUser(), $this->getUserGroup());
         hook(Hook::USER_API_INDEX_COMMODITY_DETAIL_INFO, $array);
 
+        if (!empty($array['maple_upgrade'])) {
+            $array = MapleUpgrade::storefrontDetail($array);
+        }
         $array['stock_state'] = $this->shop->getStockState($array['stock']);
         if ($array['inventory_hidden'] == 1) {
             $array['stock'] = $this->shop->getHideStock($array['stock']);
