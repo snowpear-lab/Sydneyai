@@ -125,6 +125,7 @@
         {name: 'shared_amount_sync', title: '远端价格同步', tips: '仅对远端商品生效'},
         {name: 'shared_config_sync', title: '远端配置同步', tips: '仅对远端商品生效'},
         {name: 'shared_leave_message_sync', title: '远端发货留言同步', tips: '仅对远端商品生效'},
+        {name: 'bulk_agent_price_enabled', title: '满5件自动代理价', tips: '购买数量达到5件时按商品对应代理等级价格结算'},
     ];
     const batchSettingForm = definition => ({
         title: definition.title,
@@ -217,6 +218,7 @@
         if (!controllerActive) return;
         let groupRevision = 0;
         const agentPrices = agentPricesFor(assign);
+        assign.bulk_agent_price_enabled = Number(assign.bulk_agent_price_enabled ?? 1) === 0 ? 0 : 1;
         agentLevels.forEach((level, index) => {
             const legacyPrice = Number(assign.user_price) > 0 ? assign.user_price : assign.price;
             assign['agent_price_' + level.id] = agentPrices[level.id]
@@ -300,6 +302,14 @@
                             tips: `对应商户等级：${escapeHtml(level.name)}；留空时使用商品原有默认价格，购买满5件适用。`,
                             placeholder: '留空使用商品原有默认价格'
                         })),
+                        {
+                            title: '满5件自动代理价',
+                            name: 'bulk_agent_price_enabled',
+                            type: 'switch',
+                            text: '启用',
+                            default: 1,
+                            tips: '开启后，单笔购买5件及以上按对应代理等级价格结算。关闭后沿用原有身份定价。'
+                        },
                         {
                             title: "成本价",
                             name: "factory_price",

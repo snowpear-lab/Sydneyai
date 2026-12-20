@@ -219,7 +219,7 @@ class Index extends User
             ->select([
                 'id', 'name', 'cover',
                 'status', 'delivery_way', 'price',
-                'user_price', 'merchant_prices', 'shared_code',
+                'user_price', 'merchant_prices', 'bulk_agent_price_enabled', 'shared_code',
                 'level_disable', 'level_price', 'hide', 'owner', 'inventory_hidden', "recommend", 'category_id', 'stock', 'shared_id', 'shared_stock',
                 'tags',
                 //下面几列只用于算出 seckill_active / has_wholesale 两个展示字段，
@@ -322,6 +322,7 @@ class Index extends User
             unset(
                 $data[$key]['level_price'],
                 $data[$key]['merchant_prices'],
+                $data[$key]['bulk_agent_price_enabled'],
                 $data[$key]['level_disable'],
                 //原始配置不能给前端：里面有成本价、种类单价、SKU 加价等定价结构
                 $data[$key]['config'],

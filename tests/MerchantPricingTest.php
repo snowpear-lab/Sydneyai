@@ -111,6 +111,10 @@ namespace {
     $commodity->merchant_prices = json_encode(['7' => '6.50'], JSON_THROW_ON_ERROR);
     checkMerchantPricing((float)MerchantPricing::basePrice($commodity, 5, $agent) === 6.5, '指定代理等级价格不正确');
     checkMerchantPricing(MerchantPricing::usesMemberPrice(new Commodity(['owner' => 99]), 5), '自有商品未遵守批量门槛');
+    $disabled = new Commodity(['owner' => 0, 'bulk_agent_price_enabled' => 0]);
+    checkMerchantPricing(!MerchantPricing::bulkAgentPriceEnabled($disabled), '商品开关关闭状态不正确');
+    checkMerchantPricing(!MerchantPricing::usesMemberPrice($disabled, 5), '关闭开关后不应触发5件代理价');
+    checkMerchantPricing((float)MerchantPricing::basePrice($disabled, 5) === 10.0, '关闭开关后不应使用代理价');
 
     echo "Merchant pricing bulk threshold checks passed.\n";
 }

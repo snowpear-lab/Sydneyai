@@ -435,6 +435,9 @@ final class Schema
         self::ensureColumn('commodity', 'merchant_prices', static function (Blueprint $table): void {
             $table->text('merchant_prices')->nullable();
         });
+        self::ensureColumn('commodity', 'bulk_agent_price_enabled', static function (Blueprint $table): void {
+            $table->unsignedTinyInteger('bulk_agent_price_enabled')->default(1)->comment('Bulk agent price at five items: 0=off, 1=on');
+        });
         self::ensureColumn('commodity', 'substation_disable', static function (Blueprint $table): void {
             $table->unsignedTinyInteger('substation_disable')->default(0)->comment('禁止分站销售：0=否，1=是');
         });

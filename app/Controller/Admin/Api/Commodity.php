@@ -42,6 +42,7 @@ class Commodity extends Manage
         'shared_amount_sync',
         'shared_config_sync',
         'shared_leave_message_sync',
+        'bulk_agent_price_enabled',
     ];
 
     /**
@@ -483,6 +484,7 @@ class Commodity extends Manage
             'draft_premium', 'inventory_hidden', 'leave_message', 'recommend', 'send_email', 'only_user',
             'purchase_count', 'widget', 'level_price', 'level_disable', 'minimum', 'maximum', 'shared_sync',
             'config', 'hide', 'stock', 'inventory_sync', 'shared_amount_sync', 'shared_config_sync', 'shared_leave_message_sync',
+            'bulk_agent_price_enabled',
             'tags', 'substation_disable',
             'pay_intercept',
             'dock_g_id', 'dock_mode', 'dock_mode_value', 'dock_lucky_decimal', 'dock_sync_price',
@@ -499,6 +501,19 @@ class Commodity extends Manage
             if (isset($map[$encodedKey]) && is_string($map[$encodedKey])) {
                 $map[$encodedKey] = urldecode($map[$encodedKey]);
             }
+        }
+
+        if (array_key_exists('bulk_agent_price_enabled', $map)) {
+            $rawValue = $map['bulk_agent_price_enabled'];
+            if (is_bool($rawValue)) {
+                $map['bulk_agent_price_enabled'] = $rawValue ? 1 : 0;
+                $rawValue = (string)$map['bulk_agent_price_enabled'];
+            }
+            $value = (string)$rawValue;
+            if (!in_array($value, ['0', '1'], true)) {
+                throw new JSONException('Bulk agent price switch is invalid');
+            }
+            $map['bulk_agent_price_enabled'] = (int)$value;
         }
 
         // 标签（#807）：表单提交的是 attribute 组件的 [{name,value}]，
@@ -1000,6 +1015,7 @@ class Commodity extends Manage
      */
     public function fastEnable(): array
     {
+        \App\Util\Schema::ensureCommodityControl();
         \App\Util\Schema::ensureCommoditySharedLeaveMessage();
         $raw = $this->request->post();
         $list = $this->commodityIds($raw['list'] ?? []);

@@ -166,6 +166,7 @@ CREATE TABLE `__PREFIX__commodity`  (
                                         `price` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '商品单价(未登录)',
                                         `user_price` decimal(10, 2) UNSIGNED NOT NULL DEFAULT 0.00 COMMENT '商品单价(会员价)',
                                         `merchant_prices` text DEFAULT NULL,
+                                        `bulk_agent_price_enabled` tinyint UNSIGNED NOT NULL DEFAULT 1 COMMENT '满5件自动代理价：0=关闭，1=开启',
                                         `promotion_profit_percent` decimal(5,2) DEFAULT NULL,
                                         `status` tinyint UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态：0=下架，1=上架',
                                         `owner` int UNSIGNED NOT NULL DEFAULT 0 COMMENT '所属会员：0=系统，其他等于会员UID',

@@ -100,6 +100,15 @@ final class MerchantPricing
         return self::$businessOwnerCache[$userId];
     }
 
+    public static function bulkAgentPriceEnabled(Commodity $commodity): bool
+    {
+        // Older installations do not have this column until the commodity schema
+        // check runs. Treat a missing value as enabled to preserve existing prices.
+        $attributes = $commodity->getAttributes();
+        return !array_key_exists('bulk_agent_price_enabled', $attributes)
+            || (int)($attributes['bulk_agent_price_enabled'] ?? 1) === 1;
+    }
+
     public static function usesMemberPrice(Commodity $commodity, int $num, ?User $user = null): bool
     {
         $attributes = $commodity->getAttributes();
@@ -114,7 +123,7 @@ final class MerchantPricing
 
         // 满 5 件的批量订单统一使用代理拿货价。这个判断放在归属和身份判断之前，
         // 让主站、分站和共享商品都遵守同一条数量规则；未满 5 件仍沿用原有权限规则。
-        if ($num >= self::MEMBER_PRICE_MINIMUM) {
+        if ($num >= self::MEMBER_PRICE_MINIMUM && self::bulkAgentPriceEnabled($commodity)) {
             return true;
         }
 
@@ -129,7 +138,9 @@ final class MerchantPricing
             return self::hasMerchantPermission(self::businessOwner());
         }
 
-        return $num >= self::MEMBER_PRICE_MINIMUM && self::hasMerchantPermission($user);
+        return $num >= self::MEMBER_PRICE_MINIMUM
+            && self::bulkAgentPriceEnabled($commodity)
+            && self::hasMerchantPermission($user);
     }
 
     public static function basePrice(Commodity $commodity, int $num, ?User $user = null): float

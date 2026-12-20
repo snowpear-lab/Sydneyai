@@ -55,6 +55,7 @@ use Kernel\Exception\JSONException;
  * @property int $shared_amount_sync
  * @property int $shared_config_sync
  * @property int $shared_leave_message_sync
+ * @property int $bulk_agent_price_enabled
  * @property int $inventory_sync
  * @property int $hide
  * @property array|string $config
@@ -112,6 +113,7 @@ class Commodity extends Model
         'shared_amount_sync' => 'integer',
         'shared_config_sync' => 'integer',
         'shared_leave_message_sync' => 'integer',
+        'bulk_agent_price_enabled' => 'integer',
         'shared_sync' => 'integer',
         'substation_disable' => 'integer',
         'ban' => 'integer',

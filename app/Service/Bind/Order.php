@@ -56,6 +56,7 @@ class Order implements \App\Service\Order
         'price',
         'user_price',
         'merchant_prices',
+        'bulk_agent_price_enabled',
         'promotion_commission',
         'promotion_profit_percent',
         'delivery_way',

@@ -131,7 +131,7 @@ class Shop implements \App\Service\Shop
             $relation->select(["id", "username", "avatar"]);
         }])
             ->select(["id", "name", "description",
-                "only_user", "purchase_count", "category_id", "cover", "price", "user_price", "merchant_prices",
+                "only_user", "purchase_count", "category_id", "cover", "price", "user_price", "merchant_prices", "bulk_agent_price_enabled",
                 "status", "owner", "delivery_way", "contact_type", "password_status", "level_price",
                 "level_disable", "coupon", "shared_id", "shared_code", "shared_premium", "shared_premium_type", "seckill_status",
                 "seckill_start_time", "seckill_end_time", "draft_status", "draft_premium", "inventory_hidden",
@@ -228,6 +228,7 @@ class Shop implements \App\Service\Shop
         }
 
         $array = $commodity->toArray();
+        unset($array['bulk_agent_price_enabled']);
         $array['merchant_display_prices'] = $merchantDisplayPrices;
 
         if ($array["owner"]) {
