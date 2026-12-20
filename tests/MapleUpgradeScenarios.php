@@ -165,7 +165,19 @@ namespace {
     rejects(fn() => $calculate(['checkoutCountry' => 'US'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate(['targetPlan' => 'plus'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate($priceData, ['country' => 'JP'] + $accountData, $fees), '地区');
-    rejects(fn() => $calculate($priceData, $accountData, ['openFeeUsdt' => null] + $fees), '费用');
+    // 旧升级商品没有 openingReserve 字段，也要使用卡台实时开卡费。
+    $legacy = clone $upgradeItem;
+    $legacy->setRelation('shared', clone $upgradeItem->shared);
+    $legacy->shared->currency_rate = '6.7';
+    $settings = MapleUpgrade::config($legacy);
+    unset($settings['openingReserve']);
+    $legacy->maple_upgrade = json_encode($settings, JSON_THROW_ON_ERROR);
+    $legacyPrice = static fn($fee) => MapleUpgradePricing::calculate($legacy, $accountData, 'pro5x', $priceData, $plans, ['openFeeUsdt' => $fee] + $fees);
+    $estimate = $legacyPrice('0.50');
+    check($estimate['openingFee'] === '0.50' && $estimate['cost'] === '71.02' && $estimate['base'] === '85.22',
+        'Legacy upgrades must use the wallet opening fee');
+    check($legacyPrice('0.60')['base'] === '86.03', 'Legacy upgrade ignored a change to the wallet fee');
+    rejects(fn() => $legacyPrice(null), '费用');
     check(!str_contains(json_encode(MapleUpgrade::redactWidget(['authSessionJson' => ['value' => 'private-fixture']])), 'private-fixture'), 'Legacy widget exposure');
     echo "Hidden draft, rollback, fee preview, precise markup, stock, regional pricing and cap checks passed.\n";
 
