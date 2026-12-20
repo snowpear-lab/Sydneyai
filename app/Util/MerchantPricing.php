@@ -15,7 +15,7 @@ use Kernel\Util\Decimal;
 /**
  * 「会员价」按商户拿货价使用，而不是按普通登录状态使用。
  *
- * 主站：只有已开通商户等级的用户购买主站商品且数量满 5 件才用会员价。
+ * 所有站点：所有商品单笔购买满 5 件统一按代理拿货价结算。
  * 分站：转售主站商品时以主站会员价作为拿货基准，最终售价仍由分站加价规则决定。
  * 店铺共享：下游商户对接主站商品时，拿货价同样以主站会员价为基准。
  */
@@ -110,11 +110,17 @@ final class MerchantPricing
             $owner = (int)($attributes['owner'] ?? 0);
         }
 
+        $user ??= self::currentUser();
+
+        // 满 5 件的批量订单统一使用代理拿货价。这个判断放在归属和身份判断之前，
+        // 让主站、分站和共享商品都遵守同一条数量规则；未满 5 件仍沿用原有权限规则。
+        if ($num >= self::MEMBER_PRICE_MINIMUM) {
+            return true;
+        }
+
         if ($owner !== 0) {
             return false;
         }
-
-        $user ??= self::currentUser();
 
         if (self::isSharedRequest()) {
             return self::hasMerchantPermission($user);
@@ -181,7 +187,7 @@ final class MerchantPricing
 
     public static function memberPriceHint(Commodity $commodity, ?User $user = null): string
     {
-        return self::memberPriceMinimum($commodity, $user) > 0 ? '商户会员价5件起' : '';
+        return self::memberPriceMinimum($commodity, $user) > 0 ? '代理价5件起' : '';
     }
 
     public static function memberPriceRatio(Commodity $commodity, int $num, ?User $user = null, bool $allowSubstation = true): ?string
