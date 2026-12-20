@@ -352,8 +352,9 @@ def check_desk(page, width):
                 assert payload == dict(account=7, principal="10")
                 if state == "no_fee":
                     return route.fulfill(json={"code": 0, "msg": "暂时无法读取费用"})
-                data = dict(base="89.04", cost="74.20", currency="CNY", serviceFee="0.10",
-                            openingFee="0.50", factor="7.000000", rechargeRate="0")
+                data = dict(base="89.04" if width == 1366 else "85.22",
+                            cost="74.20" if width == 1366 else "71.02", currency="CNY", serviceFee="0.10",
+                            openingFee="0.50", factor="7.000000" if width == 1366 else "6.700000", rechargeRate="0")
             if action == "saveUpgradeDraft":
                 assert payload == dict(account=7, confirm=True, currency="CNY", pricing="regional_20", autoRechargeCapUsd="600.00")
                 data = dict(id=13, category=8, created=True, listed=False)
@@ -446,8 +447,10 @@ def check_desk(page, width):
         assert not get("totals").inner_text()
         state = "normal"
         get("calculate").click()
-        wait_text("totals", "89.04")
-        assert "74.20" in get("totals").inner_text() and "0.50 USDT" in get("totals").inner_text()
+        wait_text("totals", "89.04" if width == 1366 else "85.22")
+        totals = get("totals").inner_text()
+        assert ("74.20 CNY" if width == 1366 else "71.02 CNY") in totals
+        assert "开卡预留 0.50 USDT" in totals and "通道费 0.10 USDT" in totals
         assert not any(p[0] == "saveUpgradeDraft" for p in posts)
         check_layout()
         snap("regional")
