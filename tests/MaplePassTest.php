@@ -467,7 +467,7 @@ namespace {
     check(count($list['plans']) === 3 && count($list['categories']) === 2 && $list['categories'][1]['name'] === 'Main / AI',
         'Hidden, orphaned, cyclic or merchant categories offered');
     $regions = $list['plans'][0]['regions'];
-    check(count($regions) === 2 && $regions[0]['quote'] === '982.14 PHP' && $regions[0]['estimate'] === '112.16'
+    check(count($regions) === 2 && $regions[0]['quote'] === '982.14 PHP' && $regions[0]['estimate'] === '113.88'
         && isset($regions[0]['product']) && $regions[0]['configured']['cost'] === '145.73'
         && !str_contains(json_encode($list), $key), 'Price or country data incorrect');
     check(!$list['plans'][1]['direct'] && !$list['plans'][2]['direct'], 'Unsupported fulfillment enabled');

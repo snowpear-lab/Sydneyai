@@ -178,11 +178,14 @@ final class MapleUpgradePricing
             throw new JSONException('卡台充值费率无效，请联系商家');
         }
         $factor = self::factor($store);
-        $opening = $settings['autoOpenCard'] ? self::number($wallet['openFeeUsdt'] ?? null, true) : '0';
+        // 开卡预留固定为每个账号 1 元人民币，不采用卡台返回的可变 USDT 开卡费。
+        $opening = MapleCdk::openingFeeLocal();
         // 本金和充值费率各有 6 位小数。保留乘积的 12 位，换算本站币种后再分别舍入到分。
-        $total = bcadd(bcadd($usd, bcmul($usd, $rate, 12), 12), bcadd($fee, $opening, 6), 12);
-        $cost = SharedCurrency::amount($total, $factor);
-        $base = SharedCurrency::amount(bcmul($total, '1.20', 14), $factor);
+        $total = bcadd(bcadd($usd, bcmul($usd, $rate, 12), 12), $fee, 12);
+        $cost = (new \Kernel\Util\Decimal(SharedCurrency::amount($total, $factor), 2))
+            ->add($opening)->getAmount(2);
+        $base = (new \Kernel\Util\Decimal(SharedCurrency::amount(bcmul($total, '1.20', 14), $factor), 2))
+            ->add((new \Kernel\Util\Decimal($opening, 6))->mul('1.20')->getAmount(6))->getAmount(2);
         return [
             'cost' => $cost, 'base' => $base, 'currency' => Currency::code(),
             'principal' => $usd, 'serviceFee' => $fee, 'openingFee' => $opening, 'rechargeRate' => $rate, 'factor' => $factor,

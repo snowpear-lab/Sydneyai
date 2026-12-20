@@ -78,16 +78,16 @@ namespace {
         return $call('previewUpgrade', ['account' => $direct->id, 'principal' => $principal]);
     };
     $estimate = $preview('10');
-    check($estimate['base'] === '89.04' && $estimate['cost'] === '74.20' && $estimate['factor'] === '7.000000'
+    check($estimate['base'] === '86.04' && $estimate['cost'] === '71.70' && $estimate['factor'] === '7.000000'
         && !str_contains(json_encode($estimate), 'private-fixture') && !isset($estimate['token']), 'Preview or data minimization error');
     $direct->currency_rate = '6.7';
     $direct->save();
     $estimate = $preview('10.00');
-    check($estimate['base'] === '85.22' && $estimate['cost'] === '71.02', 'Site FX mismatch');
+    check($estimate['base'] === '82.40' && $estimate['cost'] === '68.67', 'Site FX mismatch');
     $direct->currency_rate = '7';
     $direct->save();
-    check($preview('600')['base'] === '5045.04', 'Exact cap was rejected');
-    check($preview('10.006548')['base'] === '89.10', 'Markup truncated before conversion');
+    check($preview('600')['base'] === '5042.04', 'Exact cap was rejected');
+    check($preview('10.006548')['base'] === '86.10', 'Markup truncated before conversion');
     check(!DB::schema()->hasTable('maple_upgrade_quote'), 'Preview created payable storage');
     Http::$responses[] = ['planRegions' => []] + $plans;
     rejects(fn() => $call('saveUpgradeDraft', $offer), '地区');
@@ -144,11 +144,10 @@ namespace {
     rejects(fn() => $stores->getValuation($upgradeItem, $direct, $upgradeItem->shared_code, 1), '报价');
     $calculate = static fn($price, $account, $wallet) => MapleUpgradePricing::calculate($upgradeItem, $account, 'pro5x', $price, $plans, $wallet);
     $p = $calculate($priceData, $accountData, $fees);
-    check($p['base'] === '89.04' && $p['cost'] === '74.20', 'Markup must include service and opening reserve');
-    check($calculate(['amountUsd' => '12.44'] + $priceData, $accountData, ['cardRechargeFeeRate' => '0.012345'] + $fees)['cost'] === '92.36',
+    check($p['base'] === '86.04' && $p['cost'] === '71.70', 'Markup must include service and fixed CNY opening reserve');
+    check($calculate(['amountUsd' => '12.44'] + $priceData, $accountData, ['cardRechargeFeeRate' => '0.012345'] + $fees)['cost'] === '89.86',
         'Recharge fee truncated early');
-    check($calculate($priceData, $accountData, ['openFeeUsdt' => '0.60'] + $fees)['base'] === '89.88', 'Wallet fee not refreshed');
-    rejects(fn() => $calculate($priceData, $accountData, ['openFeeUsdt' => null] + $fees), '费用');
+    check($calculate($priceData, $accountData, ['openFeeUsdt' => '0.60'] + $fees)['base'] === '86.04', 'Opening reserve changed with wallet fee');
     rejects(fn() => $calculate($priceData, $accountData, ['cardRechargeFeeRate' => '1'] + $fees), '费率');
     rejects(fn() => $calculate($priceData, $accountData, ['currency' => 'CNY'] + $fees), '结算币种');
     foreach (['billingCountry', 'sourcePlan', 'targetPlan', 'upgradePath'] as $field) {
@@ -165,7 +164,7 @@ namespace {
     rejects(fn() => $calculate(['checkoutCountry' => 'US'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate(['targetPlan' => 'plus'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate($priceData, ['country' => 'JP'] + $accountData, $fees), '地区');
-    // 旧升级商品没有 openingReserve 字段，也要使用卡台实时开卡费。
+    // 旧升级商品没有 openingReserve 字段，也使用统一的每账号 1 元人民币预留。
     $legacy = clone $upgradeItem;
     $legacy->setRelation('shared', clone $upgradeItem->shared);
     $legacy->shared->currency_rate = '6.7';
@@ -174,10 +173,9 @@ namespace {
     $legacy->maple_upgrade = json_encode($settings, JSON_THROW_ON_ERROR);
     $legacyPrice = static fn($fee) => MapleUpgradePricing::calculate($legacy, $accountData, 'pro5x', $priceData, $plans, ['openFeeUsdt' => $fee] + $fees);
     $estimate = $legacyPrice('0.50');
-    check($estimate['openingFee'] === '0.50' && $estimate['cost'] === '71.02' && $estimate['base'] === '85.22',
-        'Legacy upgrades must use the wallet opening fee');
-    check($legacyPrice('0.60')['base'] === '86.03', 'Legacy upgrade ignored a change to the wallet fee');
-    rejects(fn() => $legacyPrice(null), '费用');
+    check($estimate['openingFee'] === '1.000000' && $estimate['cost'] === '68.67' && $estimate['base'] === '82.40',
+        'Legacy upgrades must use the fixed CNY opening reserve');
+    check($legacyPrice('0.60')['base'] === '82.40', 'Legacy upgrade changed with wallet fee');
     check(!str_contains(json_encode(MapleUpgrade::redactWidget(['authSessionJson' => ['value' => 'private-fixture']])), 'private-fixture'), 'Legacy widget exposure');
     echo "Hidden draft, rollback, fee preview, precise markup, stock, regional pricing and cap checks passed.\n";
 
@@ -190,7 +188,7 @@ namespace {
     $before = count(Http::$requests);
     rejects(fn() => $query([]), '暂未开放');
     rejects(fn() => $query(['secret_payload' => 'private-fixture']), '暂未开放');
-    rejects(fn() => $query(['maple_country' => 'PH', 'amount' => '89.04', 'targetPlan' => 'pro5x']), '暂未开放');
+    rejects(fn() => $query(['maple_country' => 'PH', 'amount' => '86.04', 'targetPlan' => 'pro5x']), '暂未开放');
     check(count(Http::$requests) === $before && Http::$responses === [], 'Public route queried an account');
     check(MapleUpgradePricing::account($billing, MapleUpgrade::config($upgradeItem)) === $accountData, 'Billing region detection');
     rejects(fn() => MapleUpgradePricing::account(['currentPlan' => 'plus'], MapleUpgrade::config($upgradeItem)), '账单地区');
@@ -201,11 +199,11 @@ namespace {
     $makeQuote = static function () use ($upgradeItem, $buyer, $billing, $plans, $priceData, $fees): array {
         $ready = MapleUpgradeQuote::prepare($upgradeItem, (int)$buyer->id, $billing, 'pro5x', ['quote' => $priceData],
             $plans, $fees, time() + 600);
-        check($ready['amount'] === '89.04' && $ready['currency'] === 'CNY' && $ready['country'] === 'PH'
+        check($ready['amount'] === '86.04' && $ready['currency'] === 'CNY' && $ready['country'] === 'PH'
             && $ready['remaining'] > 0 && $ready['remaining'] <= 300 && !str_contains(json_encode($ready), 'private-fixture')
             && !isset($ready['cost']) && !isset($ready['principal']) && !isset($ready['sealed']), 'Quote mismatch');
         return ['maple_quote_token' => $ready['token'], 'maple_country' => 'PH', 'maple_target' => 'pro5x',
-            'maple_expected' => '89.04', 'maple_confirmed' => '1', 'maple_payable' => '89.04'];
+            'maple_expected' => '86.04', 'maple_confirmed' => '1', 'maple_payable' => '86.04'];
     };
     rejects(fn() => $orders->trade($buyer, null, $map), '报价');
     $quote = $makeQuote();
@@ -241,11 +239,11 @@ namespace {
     $buyer->save();
     $result = $orders->trade($buyer, null, $quote + $map);
     $paidOrder = Order::query()->where('trade_no', $result['tradeNo'])->firstOrFail();
-    check($result['delivery_pending'] && $paidOrder->status === 1 && $paidOrder->delivery_status === 0 && $paidOrder->amount == 89.04
-        && $paidOrder->rent == 74.20 && $buyer->refresh()->balance === 5.18 && count(Http::$requests) === $before
+    check($result['delivery_pending'] && $paidOrder->status === 1 && $paidOrder->delivery_status === 0 && $paidOrder->amount == 86.04
+        && $paidOrder->rent == 71.70 && $buyer->refresh()->balance === 8.18 && count(Http::$requests) === $before
         && str_contains($paidOrder->shared_error, '退款') && DB::table('maple_upgrade_issue')->count() === 0,
         'Paid fixture amount or hold mismatch');
-    check(MapleUpgradeQuote::forOrder($paidOrder)['payable'] === '89.04', 'Snapshot amount mismatch');
+    check(MapleUpgradeQuote::forOrder($paidOrder)['payable'] === '86.04', 'Snapshot amount mismatch');
     check(!glob(BASE_PATH . '/runtime/maple-upgrade/*.json')
         && !str_contains(json_encode([$paidOrder->getAttributes(), DB::table('maple_upgrade_quote')->get(),
             DB::table('maple_upgrade_issue')->get(), $result]), 'private-fixture'), 'Private field persisted');
@@ -262,35 +260,35 @@ namespace {
     MapleUpgrade::refreshTask($paidOrder);
     check($paidOrder->delivery_status === 1 && !str_contains($paidOrder->secret, 'private-fixture'), 'Successful job not delivered');
     check(count(Http::$requests) === $before + 1 && lastHttp()[0]->getMethod() === 'GET', 'Unexpected submission');
-    echo "Simulated 89.04 debit, binding, rollback, replay, privacy and historical status lookup passed.\n";
+    echo "Simulated 86.04 debit, fixed opening reserve, binding, rollback, replay, privacy and historical status lookup passed.\n";
 
     DB::table('pay')->where('id', 2)->update(['cost_type' => 1, 'cost' => 0.025]);
     $quote = $makeQuote();
-    $online = ['pay_id' => 2, 'maple_payable' => '91.26'] + $quote + $map;
-    rejects(fn() => $orders->trade($buyer, null, ['maple_payable' => '89.04'] + $online), '实付');
+    $online = ['pay_id' => 2, 'maple_payable' => '88.19'] + $quote + $map;
+    rejects(fn() => $orders->trade($buyer, null, ['maple_payable' => '86.04'] + $online), '实付');
     $purchase = $orders->trade($buyer, null, $online);
     $order = Order::query()->where('trade_no', $purchase['tradeNo'])->firstOrFail();
-    check($order->amount == 91.26 && $order->gateway_amount == 91.26 && $order->status === 0, 'Gateway charge mismatch');
-    $callback = ['trade_no' => $order->trade_no, 'amount' => '91.26'];
-    rejects(fn() => $gateway->callback($order->trade_no, ['amount' => '89.04'] + $callback));
+    check($order->amount == 88.19 && $order->gateway_amount == 88.19 && $order->status === 0, 'Gateway charge mismatch');
+    $callback = ['trade_no' => $order->trade_no, 'amount' => '88.19'];
+    rejects(fn() => $gateway->callback($order->trade_no, ['amount' => '86.04'] + $callback));
     $count = count(Http::$requests);
     check($gateway->callback($order->trade_no, $callback) === 'accepted' && $order->refresh()->delivery_status === 0
         && $order->status === 1 && count(Http::$requests) === $count && str_contains($order->shared_error, '退款'), 'Gateway hold');
     rejects(fn() => $gateway->callback($order->trade_no, $callback));
-    $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '91.26'] + $makeQuote() + $map);
+    $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '88.19'] + $makeQuote() + $map);
     $trade = $purchase['tradeNo'];
     DB::table('maple_upgrade_quote')->where('trade_no', $trade)->update(['expires_at' => time() - 1]);
     $count = count(Http::$requests);
-    check($gateway->callback($trade, ['trade_no' => $trade, 'amount' => '91.26']) === 'accepted', 'Late notification must be accounted');
+    check($gateway->callback($trade, ['trade_no' => $trade, 'amount' => '88.19']) === 'accepted', 'Late notification must be accounted');
     $order = Order::query()->where('trade_no', $trade)->firstOrFail();
     check($order->status === 1 && $order->delivery_status === 0 && count(Http::$requests) === $count
         && !glob(BASE_PATH . '/runtime/maple-upgrade/*.json') && Http::$responses === [], 'Late payment charged upstream');
     check(str_contains($order->shared_error, '过期'), 'Expired quote not identified');
-    $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '91.26'] + $makeQuote() + $map);
+    $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '88.19'] + $makeQuote() + $map);
     $trade = $purchase['tradeNo'];
     DB::table('maple_upgrade_quote')->where('trade_no', $trade)->update(['snapshot' => '{']);
     DB::table('commodity')->where('id', $upgradeItem->id)->update(['shared_code' => $directItem->shared_code, 'maple_upgrade' => null]);
-    check($gateway->callback($trade, ['trade_no' => $trade, 'amount' => '91.26']) === 'accepted', 'Damaged snapshot blocked payment');
+    check($gateway->callback($trade, ['trade_no' => $trade, 'amount' => '88.19']) === 'accepted', 'Damaged snapshot blocked payment');
     $order = Order::query()->where('trade_no', $trade)->firstOrFail();
     check($order->status === 1 && $order->delivery_status === 0 && str_contains($order->shared_error, '不符')
         && count(Http::$requests) === $count && Http::$responses === [], 'Changed product triggered fulfillment');

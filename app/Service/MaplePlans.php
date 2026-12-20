@@ -58,9 +58,15 @@ final class MaplePlans
                     'code' => $code, 'name' => self::name($region['label'] ?? '', $code),
                     'quote' => $quote && is_string($currency) && preg_match('/^[A-Z]{3}$/D', $currency)
                         ? "{$quote} {$currency}" : null,
-                    // 参考成本只供人工定价。不能用直充服务费或单笔制码费代替完整成本。
+                    // 参考成本包含订阅本金、通道费、单笔制码费和每个账号 1 元人民币的开卡预留。
                     'estimate' => $estimate && $factor !== null && $factor !== '0'
-                        ? SharedCurrency::amount(bcadd($estimate, MapleCdk::ISSUE_FEE_USDT, 6), $factor) : null,
+                        ? (new \Kernel\Util\Decimal(
+                            SharedCurrency::amount(
+                                bcadd(bcadd($estimate, MapleCdk::ISSUE_FEE_USDT, 6),
+                                    self::positive($config['serviceFeeUsdt'] ?? null) ?? '0', 6),
+                                $factor
+                            ), 2
+                        ))->add(MapleCdk::openingFeeLocal())->getAmount(2) : null,
                 ];
             }
             $plans[$id] = [

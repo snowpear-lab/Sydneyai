@@ -209,7 +209,7 @@
         if (!region) return;
         const lines = [];
         if (region.quote) lines.push(i18n('当地参考价') + ' ' + region.quote);
-        if (region.estimate && !configured) lines.push(i18n('含制码费的参考成本') + ' ' + Number(region.estimate).toFixed(2) + ' ' + currency);
+        if (region.estimate && !configured) lines.push(i18n('含充值、通道、制码和开卡预留的参考成本') + ' ' + Number(region.estimate).toFixed(2) + ' ' + currency);
         lines.push(i18n(configured ? '沿用已有套餐的完整成本和限购量。' : '实际扣款以兑换时为准，请核对完整成本。'));
         text('reference', lines.join(' · '));
     }

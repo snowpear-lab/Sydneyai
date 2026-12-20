@@ -6,15 +6,32 @@ namespace App\Service;
 use App\Model\Commodity;
 use App\Model\Order;
 use App\Model\Shared;
+use App\Util\Currency;
 use App\Util\Date;
 use App\Util\Schema;
+use App\Util\SharedCurrency;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Exception\JSONException;
+use Kernel\Util\Decimal;
 
 final class MapleCdk
 {
     public const PENDING = 'MaplePass CDK 待制码';
     public const ISSUE_FEE_USDT = '0.10';
+    /** 每生成一个账号预留的开卡成本，业务口径固定为人民币。 */
+    public const OPENING_FEE_CNY = '1.00';
+
+    /** 把固定人民币开卡预留换算为本站货币，供所有卡台成本入口共用。 */
+    public static function openingFeeLocal(): string
+    {
+        return (new Decimal(self::OPENING_FEE_CNY, 6))->div(Currency::rate())->getAmount(6);
+    }
+
+    /** 把固定人民币开卡预留换算为卡台 USDT，供旧的 USDT 配置入口校验。 */
+    public static function openingFeeUsdt(Shared $shared): string
+    {
+        return bcdiv(self::openingFeeLocal(), SharedCurrency::factor($shared), 6);
+    }
 
     public static function catalog(Shared $shared): array
     {
@@ -53,7 +70,7 @@ final class MapleCdk
         return !$linked->exists();
     }
 
-    /** 0.10 USDT 仅为制码费，兑换还会扣卡。必须由站长提供包含订阅费用的成本。 */
+    /** 制码费和每个账号的开卡预留都必须包含在站长录入的完整成本内。 */
     public static function configure(Shared $shared, array $input): array
     {
         $plan = MapleCardRequest::plan($input);
@@ -61,10 +78,11 @@ final class MapleCdk
         $name = is_string($input['title'] ?? null) ? trim(strip_tags($input['title'])) : '';
         $cost = $input['unit_price_usdt'] ?? null;
         $maximum = filter_var($input['max_quantity'] ?? null, FILTER_VALIDATE_INT);
+        $minimum = bcadd(self::ISSUE_FEE_USDT, self::openingFeeUsdt($shared), 6);
         if ($name === '' || mb_strlen($name) > 128 || !is_numeric($cost)
-            || !preg_match('/^\d{1,9}(?:\.\d{1,6})?$/D', (string)$cost) || (float)$cost <= 0.10
+            || !preg_match('/^\d{1,9}(?:\.\d{1,6})?$/D', (string)$cost) || bccomp((string)$cost, $minimum, 6) <= 0
             || $maximum < 1 || $maximum > 1000 || !is_bool($input['in_stock'] ?? null)) {
-            throw new JSONException('请填写套餐名称、含订阅费的完整单张成本、启用状态及 1 至 1000 张限购量');
+            throw new JSONException('请填写套餐名称、含订阅费、制码费和开卡预留的完整单张成本、启用状态及 1 至 1000 张限购量');
         }
         Schema::ensureMapleCdk();
         return DB::transaction(static function () use ($shared, $code, $plan, $cost, $maximum, $name, $input): array {
