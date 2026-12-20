@@ -142,6 +142,7 @@ namespace {
     $connection->statement('CREATE TABLE fixture_pay(id integer primary key)');
     $connection->statement('CREATE TABLE fixture_manage_log(id integer primary key, email text, nickname text, content text, create_time text, create_ip text, ua text, risk integer)');
     Context::set('_DB_CONFIG_SNAPSHOT', ['currency_code' => 'CNY', 'currency_rate' => '1', 'currency_decimals' => '2',
+        'service_url' => '', 'service_qq' => '', 'trade_verification' => '0', 'substation_display' => '0', 'commodity_recommend' => '0',
         'force_login' => '0', 'callback_domain' => '', "\0complete" => '1']);
     $_SERVER['HTTP_USER_AGENT'] = 'Integration test';
     $_SERVER['REMOTE_ADDR'] = '127.0.0.1';

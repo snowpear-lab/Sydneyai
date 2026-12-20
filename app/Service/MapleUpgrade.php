@@ -71,12 +71,17 @@ final class MapleUpgrade
 
     private static function introduction(string $html): string
     {
-        $text = trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $decoded = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = trim(strip_tags($decoded));
         if ($text === '' || $text === self::UNAVAILABLE
             || str_contains($text, '确认报价并付款')
-            || preg_match('~auth[_-]?session|/api/auth/session|(?:access|refresh|session)[_-]?token~i', $text)
+            || preg_match('~auth[_-]?session|/api/auth/session|(?:access|refresh|session)[_-]?token~i', $decoded . "\n" . $text)
             || preg_match('~<(?:input|textarea|select|button|form)\b~i', $html)) {
             return '';
+        }
+
+        if (!str_contains($html, '<')) {
+            return nl2br($html);
         }
 
         // 即使是自营商品也只保留正文排版，不嵌入外部页面、跳转或交互控件。
