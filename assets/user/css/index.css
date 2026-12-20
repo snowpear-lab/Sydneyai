@@ -782,6 +782,41 @@ html.shop-compact .shop-nav__right {
     color: #ff8095;
 }
 
+.bulk-price:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+    color: var(--uc-ink-med);
+    font-size: 12px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+
+.bulk-price strong {
+    color: #116643;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+:root[data-theme="dark"] .bulk-price strong {
+    color: #73dfb3;
+}
+
+.item-buy .bulk-price {
+    margin-top: 8px;
+    font-size: 13px;
+}
+
+.item-buy .bulk-price strong {
+    font-size: 15px;
+}
+
+.bulk-price__total {
+    margin-inline-start: 4px;
+    white-space: nowrap;
+}
+
 .stat-bottom {
     display: flex;
     justify-content: space-between;

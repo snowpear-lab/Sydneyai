@@ -15,6 +15,7 @@ use App\Model\Config;
 use App\Model\Order;
 use App\Model\Pay;
 use App\Model\UserCommodity;
+use App\Model\UserGroup;
 use App\Service\Query;
 use App\Service\Shared;
 use App\Service\Shop;
@@ -291,28 +292,17 @@ class Index extends User
                 }
             }
 
-            try {
-                $priceCommodity = clone $commodity[$key];
-                $this->order->parseConfig($priceCommodity, MerchantPricing::usesMemberPrice($priceCommodity, 1) ? null : $userGroup);
-                $priceConfig = (array)$priceCommodity->config;
-                $races = array_keys((array)($priceConfig['category'] ?? []));
-                $minimumSku = [];
-                foreach ((array)($priceConfig['sku'] ?? []) as $name => $options) {
-                    if (!is_array($options) || $options === []) continue;
-                    asort($options, SORT_NUMERIC);
-                    $minimumSku[$name] = (string)array_key_first($options);
-                }
-                if (!$upgrade && ($races !== [] || $minimumSku !== [] || $user || MerchantPricing::isSubstation())) {
-                    $tradeAmount = null;
-                    foreach ($races ?: [null] as $race) {
-                        $amount = $this->order->valuation(commodity: $commodity[$key], num: 1, race: $race === null ? null : (string)$race, sku: $minimumSku, group: $userGroup);
-                        if ($tradeAmount === null || bccomp($amount, $tradeAmount, 2) < 0) $tradeAmount = $amount;
+            if (!$upgrade) {
+                try {
+                    [$tradeAmount] = $this->listingPrice($commodity[$key], 1, $userGroup);
+                    if ($tradeAmount !== null) {
+                        $data[$key]['price'] = $tradeAmount;
+                        $data[$key]['user_price'] = $tradeAmount;
                     }
-                    $data[$key]['price'] = $tradeAmount;
-                    $data[$key]['user_price'] = $tradeAmount;
+                } catch (\Throwable $e) {
+                    Log::inst()->error("商品[{$val['id']}]展示价计算失败，已降级为原价展示：" . $e->getMessage());
                 }
-            } catch (\Throwable $e) {
-                Log::inst()->error("商品[{$val['id']}]展示价计算失败，已降级为原价展示：" . $e->getMessage());
+                $data[$key]['bulk_price'] = $this->bulkPrice($commodity[$key]);
             }
 
             //秒杀是否"正在进行"（开关开着还不够，得落在起止时间内）、是否配了批发价。
@@ -386,6 +376,69 @@ class Index extends User
         $json = $this->json(200, "success", $data);
         $json['total'] = $total;
         return $json;
+    }
+
+    /**
+     * 各 SKU 加价相互独立，取每组最低加价后逐个种类询价。只有实际价格不同时才标「起」。
+     * @return array{0: ?string, 1: bool} 最低总价、是否有多个价格
+     */
+    private function listingPrice(Commodity $commodity, int $num, ?UserGroup $group = null): array
+    {
+        $item = clone $commodity;
+        $this->order->parseConfig($item, MerchantPricing::usesMemberPrice($item, $num) ? null : $group);
+        $config = (array)$item->config;
+        $races = array_keys((array)($config['category'] ?? []));
+        $sku = [];
+        $from = false;
+        foreach ((array)($config['sku'] ?? []) as $name => $options) {
+            if (!is_array($options) || !$options) {
+                continue;
+            }
+            $premiums = array_map(static fn($price) => is_numeric($price) ? max(0, (float)$price) : 0, $options);
+            asort($premiums, SORT_NUMERIC);
+            $sku[$name] = (string)array_key_first($premiums);
+            $from = $from || max($premiums) > min($premiums);
+        }
+        // 无规格的匿名零售商品沿用列表原价。
+        if ($num === 1 && !$races && !$sku && !$this->getUser() && !MerchantPricing::isSubstation()) {
+            return [null, false];
+        }
+        $lowest = null;
+        foreach ($races ?: [null] as $race) {
+            $amount = $this->order->valuation(commodity: $commodity, num: $num, race: $race === null ? null : (string)$race, sku: $sku, group: $group);
+            $comparison = $lowest === null ? 0 : bccomp($amount, $lowest, 2);
+            $from = $from || $comparison !== 0;
+            if ($lowest === null || $comparison < 0) {
+                $lowest = $amount;
+            }
+        }
+        return [$lowest, $from];
+    }
+
+    /** 列表取最低价，详情按已选规格询价。批发价只含商品本身，不叠加优惠券或开票费。 */
+    private function bulkPrice(Commodity $commodity, ?string $race = null, ?array $sku = null): ?array
+    {
+        $num = MerchantPricing::memberPriceMinimum($commodity);
+        if (!$num) {
+            return null;
+        }
+        try {
+            if ($sku === null) {
+                [$total, $from] = $this->listingPrice($commodity, $num);
+            } else {
+                $total = $this->order->valuation(commodity: $commodity, num: $num, race: $race, sku: $sku);
+                $from = false;
+            }
+            return [
+                'quantity' => $num,
+                'unit_price' => bcdiv($total, (string)$num, 2),
+                'total' => $total,
+                'from' => $from,
+            ];
+        } catch (\Throwable $e) {
+            Log::inst()->error("商品[{$commodity->id}]批发价预览失败：" . $e->getMessage());
+            return null;
+        }
     }
 
     /**
@@ -531,12 +584,19 @@ class Index extends User
             }
         }
 
+        $num = (int)$this->request->post("num");
+        $race = (string)$this->request->post("race");
+        $sku = (array)$this->request->post("sku");
         try {
+            $commodity = Commodity::query()->find((int)$this->request->post("item_id"));
+            if (!$commodity) {
+                throw new JSONException("商品不存在#1");
+            }
             $price = $this->order->valuation(
-                commodity: (int)$this->request->post("item_id"),
-                num: (int)$this->request->post("num"),
-                race: (string)$this->request->post("race"),
-                sku: (array)$this->request->post("sku"),
+                commodity: $commodity,
+                num: $num,
+                race: $race,
+                sku: $sku,
                 cardId: (int)$this->request->post("card_id"),
                 coupon: $coupon,
                 group: $this->getUserGroup()
@@ -547,24 +607,23 @@ class Index extends User
             }
             throw $e;
         }
-        $price = $this->shop->getSubstationPrice((int)$this->request->post("item_id"), $price, (int)$this->request->post("num"));
+        $price = $this->shop->getSubstationPrice($commodity, $price, $num);
         $invoiceFee = '0.00';
         $invoiceType = (string)$this->request->post('dj_invoice_type');
         if ($invoiceType !== '') {
             if (Throttle::tooMany('invoice:quote:ip:' . Client::getAddress(), 100, 60)) {
                 throw new JSONException('开票询价过于频繁，请稍后再试');
             }
-            $commodity = Commodity::with(['shared'])->find((int)$this->request->post('item_id'));
-            if (!$commodity) {
-                throw new JSONException('商品不存在');
-            }
-            $quote = \App\Util\DujiaoInvoice::quote(
-                $commodity, $invoiceType, (int)$this->request->post('num'), (string)$this->request->post('race')
-            );
+            $commodity->load('shared');
+            $quote = \App\Util\DujiaoInvoice::quote($commodity, $invoiceType, $num, $race);
             $invoiceFee = \App\Util\DujiaoInvoice::customerFee($invoiceType, (string)$price, $quote);
             $price = (new Decimal($price, 2))->add($invoiceFee)->getAmount();
         }
-        return $this->json(data: ["price" => $price, "invoice_fee" => $invoiceFee]);
+        return $this->json(data: [
+            "price" => $price,
+            "invoice_fee" => $invoiceFee,
+            "bulk_price" => $this->bulkPrice($commodity, $race, $sku),
+        ]);
     }
 
     /**

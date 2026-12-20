@@ -93,7 +93,7 @@
             const stockState = Number(item.stock_state);
             const isSoldOut = stockState === 0;
             const stockLabel = isSoldOut ? i18n('售罄') : stockState === -1 ? i18n('库存待确认') : stockState === 1 ? i18n('库存少量') : i18n('库存充足');
-            $ItemList.append(`<a href="${!isSoldOut ? `/item/${item.id}` : `javascript:void(0);`}" class="item-card-cell" data-id="${item.id}">
+            const $card = $(`<a href="${!isSoldOut ? `/item/${item.id}` : `javascript:void(0);`}" class="item-card-cell" data-id="${item.id}">
           <div class="acg-card ${isSoldOut ? `soldout` : ``}">
             <div class="acg-thumb" style="background: url('${item.cover}') center/cover no-repeat;"></div>
             <div class="acg-body">
@@ -111,6 +111,15 @@
             ${isSoldOut ? `<div class="soldout-ribbon">${i18n('售罄')}</div>` : ``}
           </div>
         </a>`);
+            const bulk = item.bulk_price;
+            if (bulk) {
+                const amount = format.currencySymbol() + format.amountRemoveTrailingZeros(bulk.unit_price);
+                const $row = $('<div class="bulk-price">').appendTo($card.find('.acg-body'));
+                $('<span>').text(i18n('满{n}件批发价').replace('{n}', bulk.quantity)).appendTo($row);
+                const unit = bulk.from ? i18n('{price}/件起') : i18n('{price}/件');
+                $('<strong>').text(unit.replace('{price}', amount)).appendTo($row);
+            }
+            $ItemList.append($card);
         });
         refreshStock();
     }

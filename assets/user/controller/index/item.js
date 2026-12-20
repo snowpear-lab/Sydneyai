@@ -98,6 +98,9 @@
     function _Abacus(error = null) {
         //商品默认价格
         const $price = $(`.abacus .price`);
+        const $bulk = $('.item-buy .bulk-price');
+        // 询价时保留原位，避免切换规格时串价或推移下方的选项。
+        $bulk.css('visibility', 'hidden');
         //远程加载价格
         $price.html(`<i class="fa-duotone fa-regular fa-spinner-third icon-spin fs-6"></i>`);
         const seq = ++_pricingSeq;
@@ -111,6 +114,13 @@
                 if (seq !== _pricingSeq) return;
                 $price.html(`<span class="unit">${format.currencySymbol()}</span>${format.amountRemoveTrailingZeros(res.data.price)}`);
                 $('.item-checkout__price').text(format.currencySymbol() + format.amountRemoveTrailingZeros(res.data.price));
+                const bulk = res.data.bulk_price;
+                if (bulk) {
+                    $bulk.find('.bulk-price__label').text(i18n('满{n}件批发价').replace('{n}', bulk.quantity));
+                    $bulk.find('.bulk-price__unit').text(i18n('{price}/件').replace('{price}', _money(bulk.unit_price)));
+                    $bulk.find('.bulk-price__total').text(i18n('{n}件合计').replace('{n}', bulk.quantity) + ' ' + _money(bulk.total));
+                }
+                $bulk.prop('hidden', !bulk).css('visibility', '');
                 _price = res.data.price;
                 _available = true;
                 _pricing = false;

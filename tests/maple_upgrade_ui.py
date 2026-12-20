@@ -1,4 +1,4 @@
-"""Offline Smarty and browser checks for the upgrade listing and read-only details."""
+"""Offline Smarty and browser checks for storefront pricing and read-only upgrades."""
 import json
 import os
 import subprocess
@@ -48,7 +48,9 @@ $render = static function (array $row) use ($smarty) {
 $closed = $render($item);
 $legacy = $render(['cover'=>'/favicon.ico', 'description'=>'请填写 authSessionJson。ignored-private-description',
     'widget'=>[['name'=>'authSessionJson', 'type'=>'textarea']]] + $item);
-$smarty->assign('item', ['maple_upgrade'=>false] + $item);
+$smarty->assign('config', ['currency_symbol'=>'¥']);
+$smarty->assign('item', ['id'=>13, 'name'=>'普通月卡', 'maple_upgrade'=>false, 'maximum'=>0,
+    'merchant_member_hint'=>'代理价5件起', 'config'=>['category'=>['标准'=>80, '加量'=>130]]] + $item);
 $normal = $smarty->fetch(template('Item'));
 $smarty->assign('category', [['id'=>1, 'name'=>'ChatGPT', 'commodity_count'=>2, 'icon'=>'/favicon.ico']]);
 $smarty->assign('categoryId', 1);
@@ -86,11 +88,23 @@ echo json_encode([$closed, $legacy, $normal, $listing], JSON_THROW_ON_ERROR);
                 fetch(url,{method:'POST',body:new URLSearchParams(data)}).then(r=>r.json()).then(r=>r.code===200?done(r):fail(r));
             };
             </script><script src="/assets/user/controller/index/item.js"></script></body></html>""")
-    return listing, head + body + cached, head + legacy + cached
+    # Resolve quotes manually so an older request can finish after a more recent selection.
+    ordinary = head + deps + """
+        <script>
+        const getVar=k=>k==='_var_item'?{id:13, maximum:0, config:{category:{标准:80, 加量:130}}}:null;
+        const i18n=x=>x, quotes=[];
+        util.post = opt => {
+            if (opt.url.endsWith('/valuation')) quotes.push(opt);
+            else if (opt.url.endsWith('/stock')) opt.done({data:{stock_state:2}});
+            else if (opt.url.includes('/pay?')) opt.done({data:[]});
+            else throw new Error('unexpected request');
+        };
+        </script>""" + normal + "</body></html>"
+    return listing, head + body + cached, head + legacy + cached, ordinary
 
 
 def check(page, width, templates):
-    listing, html, legacy = templates
+    listing, html, legacy, ordinary = templates
     errors, posted, stock = [], [], []
     page.set_default_timeout(8000)
     page.on("pageerror", lambda exc: errors.append(str(exc)[:170]))
@@ -108,15 +122,22 @@ def check(page, width, templates):
             return route.fulfill(json={"code": 200, "data": [
                 dict(id=12, name="ChatGPT 会员升级", maple_upgrade=True, cover="/upgrade.png",
                      stock_state=0, price="0.00", delivery_way=1, recommend=1),
-                dict(id=13, name="普通月卡", cover="/favicon.ico", stock_state=1, price="45.00", delivery_way=0)
+                dict(id=13, name="普通月卡", cover="/favicon.ico", stock_state=1, price="80.00", delivery_way=0,
+                     bulk_price=dict(quantity=5, unit_price="65.00", total="325.00", **{"from": True})),
+                dict(id=14, name="美区月卡", cover="/favicon.ico", stock_state=2, price="320.00", delivery_way=1,
+                     bulk_price=dict(quantity=5, unit_price="270.00", total="1350.00")),
+                dict(id=15, name="限购一件", cover="/favicon.ico", stock_state=2, price="45.00", delivery_way=1)
             ]})
         if url.path == "/user/api/index/stock":
             stock.append(parse_qs(req.post_data)["item_id"][0])
-            return route.fulfill(json={"code": 200, "data": {"stock_state": 2 if len(stock) == 2 else 0}})
+            state = 2 if stock[-1] != "13" or stock.count("13") == 2 else 0
+            return route.fulfill(json={"code": 200, "data": {"stock_state": state}})
         if url.path == "/upgrade.png":
             if os.environ.get("MAPLE_TEST_COVER"):
                 return route.fulfill(path=os.environ["MAPLE_TEST_COVER"])
             return route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>')
+        if url.path == "/item/13":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=ordinary)
         if url.path == "/item/11":
             return route.fulfill(content_type="text/html; charset=utf-8", body=legacy)
         if url.path == "/item/12":
@@ -129,6 +150,11 @@ def check(page, width, templates):
 
     page.route("**/*", respond)
     page.clock.install()
+    if width == 390:
+        page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+            document.documentElement.dataset.theme = 'dark';
+            document.body.style.background = '#151a21';
+        })""")
     page.goto("https://local.test/")
     upgrade = page.locator('.item-card-cell[data-id="12"]')
     normal = page.locator('.item-card-cell[data-id="13"]')
@@ -136,7 +162,13 @@ def check(page, width, templates):
     expect(upgrade).to_contain_text("暂未开放")
     expect(normal.locator(".soldout-ribbon")).to_have_text("售罄")
     expect(normal).to_contain_text("自动发货")
-    expect(normal).to_contain_text("45.00")
+    expect(normal).to_contain_text("80.00")
+    expect(normal.locator(".bulk-price")).to_contain_text("满5件批发价")
+    expect(normal.locator(".bulk-price strong")).to_have_text("¥65/件起")
+    expect(page.locator('[data-id="14"] .bulk-price strong')).to_have_text("¥270/件")
+    assert not page.locator('[data-id="15"] .bulk-price, .item-card-upgrade .bulk-price').count()
+    assert page.locator(".bulk-price").evaluate_all(
+        "rows => rows.length === 2 && rows.every(row => row.scrollWidth <= row.clientWidth + 1)")
     for state in ["库存充足", "售罄"]:
         page.clock.fast_forward(31000)
         expect(normal.locator(".stock-status")).to_have_text(state)
@@ -144,7 +176,7 @@ def check(page, width, templates):
         expect(upgrade).to_have_attribute("href", "/item/12")
         assert not upgrade.locator(".soldout, .stock-status, .soldout-ribbon, .price").count()
         assert all(label not in upgrade.inner_text() for label in ("售罄", "发货", "0.00", "库存"))
-    assert stock == ["13"] * 3, stock
+    assert stock.count("13") == 3 and "12" not in stock, stock
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     if output:
         Path(output).mkdir(exist_ok=True, parents=True)
@@ -182,8 +214,51 @@ def check(page, width, templates):
     expect(page.locator("main")).to_contain_text("请勿向他人提供账号登录信息")
     assert not page.locator(".item-cover, form, textarea, input, .pay-list, .item-checkout__next").count()
     assert "ignored-private-description" not in page.locator("main").inner_text()
-    assert not errors and not posted and stock == ["13"] * 3, (errors, posted, stock)
-    print(f"{width}px: stock refresh, listing, cover, introduction, legacy fallback and closed checkout passed")
+    assert not errors and not posted and stock.count("13") == 3 and "12" not in stock, (errors, posted, stock)
+
+    page.goto("https://local.test/item/13")
+    bulk = page.locator(".item-buy .bulk-price")
+    price = page.locator(".abacus .price")
+    expect(bulk).to_be_hidden()
+
+    def quote(index, amount, unit, total):
+        page.evaluate("""([i, price, unit_price, total]) => quotes[i].done({data:{
+            price, bulk_price: {quantity:5, unit_price, total}
+        }})""", [index, amount, unit, total])
+
+    assert page.evaluate("quotes.length === 1 && quotes[0].data.race === '标准'")
+    quote(0, "80.00", "65.00", "325.00")
+    expect(price).to_have_text("¥80")
+    expect(bulk).to_contain_text("满5件批发价")
+    expect(bulk).to_contain_text("¥65/件")
+    expect(bulk).to_contain_text("5件合计 ¥325")
+    page.locator(".switch-race").nth(1).click()
+    expect(bulk).to_be_hidden()
+    assert page.evaluate("quotes[1].data.race === '加量'")
+    quote(1, "130.00", "105.62", "528.10")
+    expect(bulk).to_contain_text("¥105.62/件")
+    expect(bulk).to_contain_text("5件合计 ¥528.1")
+    page.locator(".switch-race").first.click()
+    page.locator(".switch-race").nth(1).click()
+    quote(3, "130.00", "105.62", "528.10")
+    quote(2, "80.00", "65.00", "325.00")
+    expect(bulk).to_contain_text("¥105.62/件")
+    expect(price).to_have_text("¥130")
+    assert bulk.evaluate("row => row.scrollWidth <= row.clientWidth + 1")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    if output:
+        page.locator(".item-buy").screenshot(path=str(Path(output) / f"buyer-price-{width}.png"))
+    page.locator("input[name=num]").fill("5")
+    page.locator("input[name=num]").blur()
+    assert page.evaluate("quotes.length === 5 && +quotes[4].data.num === 5")
+    quote(4, "528.10", "105.62", "528.10")
+    expect(price).to_have_text("¥528.1")
+    expect(bulk).to_contain_text("¥105.62/件")
+    page.locator(".change-num-sub").click()
+    page.evaluate("quotes[5].done({data:{price:'520.00', bulk_price:null}})")
+    expect(bulk).to_be_hidden()
+    assert not errors and not posted, (errors, posted)
+    print(f"{width}px: listing, stock refresh, closed checkout, bulk prices and variant changes passed")
 
 
 if __name__ == "__main__":

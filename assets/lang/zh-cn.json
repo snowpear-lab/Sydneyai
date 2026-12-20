@@ -9934,6 +9934,22 @@
     "scene": "js",
     "count": 1
   },
+  "满{n}件批发价": {
+    "scene": "js",
+    "count": 2
+  },
+  "{price}/件": {
+    "scene": "js",
+    "count": 2
+  },
+  "{price}/件起": {
+    "scene": "js",
+    "count": 1
+  },
+  "{n}件合计": {
+    "scene": "js",
+    "count": 1
+  },
   "每页 {n} 条": {
     "scene": "js",
     "count": 1

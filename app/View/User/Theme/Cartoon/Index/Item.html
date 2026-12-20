@@ -82,6 +82,13 @@
                         <div class="d-flex flex-wrap align-items-baseline gap-2 mb-3 abacus">
                             <div class="price"><i class="fa-duotone fa-regular fa-spinner-third icon-spin fs-6"></i></div>
                         </div>
+                        #{if $item.merchant_member_hint}
+                            <div class="bulk-price" aria-live="polite" hidden>
+                                <span class="bulk-price__label"></span>
+                                <strong class="bulk-price__unit"></strong>
+                                <span class="bulk-price__total"></span>
+                            </div>
+                        #{/if}
                         <div class="buy-divider"></div>
                         <form method="post" class="vstack gap-3">
                             #{if !empty($item.config.category)}
@@ -159,9 +166,6 @@
                                            min="1" value="1">
                                     <button type="button" class="change-num-add">+</button>
                                 </div>
-                                #{if $item.merchant_member_hint}
-                                    <div class="form-text merchant-member-hint">#{t("购买5件起，自动按代理价结算")}</div>
-                                #{/if}
                             </div>
 
                             #{if $item.trade_captcha == 1}
@@ -252,6 +256,6 @@
     #{/if}
 </main>
 #{if empty($item.maple_upgrade)}
-#{ready("/assets/user/controller/index/item.js?order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&guard=20261220")}
+#{ready("/assets/user/controller/index/item.js?bulk-price=1&order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&guard=20261220")}
 #{/if}
 #{include file="./Footer.html"}
