@@ -44,6 +44,19 @@ namespace {
     $connection->statement('ALTER TABLE fixture_order ADD COLUMN pay_url text');
     $connection->statement('ALTER TABLE fixture_pay ADD COLUMN cost real default 0');
     $connection->statement('ALTER TABLE fixture_pay ADD COLUMN cost_type int default 0');
+    \Kernel\Util\Lang::reset('zh-cn');
+    $api = new \App\Controller\User\Api\Index();
+    (new \ReflectionProperty($shop, 'order'))->setValue($shop, $orders);
+    (new \ReflectionProperty($api, 'shop'))->setValue($api, $shop);
+    (new \ReflectionProperty($api, 'order'))->setValue($api, $orders);
+    $query = $_GET;
+    $_GET = ['keywords' => $directItem->name, 'categoryId' => 0, 'page' => 1, 'limit' => 0];
+    check(!DB::schema()->hasColumn('commodity', 'maple_upgrade'), 'Expected a pre-upgrade catalog');
+    $ordinary = $api->commodity()['data'];
+    check(count($ordinary) === 1 && !isset($ordinary[0]['maple_upgrade'])
+        && !isset($api->commodityDetail($directItem->id)['data']['maple_upgrade'])
+        && !DB::schema()->hasColumn('commodity', 'maple_upgrade'), 'Browsing changed the pre-upgrade catalog');
+    $_GET = $query;
     $direct->currency_rate = '7';
     $direct->save();
     $plans = [
@@ -143,15 +156,17 @@ namespace {
     check($upgradeItem->refresh()->status === 1, 'Existing item was overwritten');
 
     // A listed draft has a public introduction but remains ineligible for checkout.
-    \Kernel\Util\Lang::reset('zh-cn');
-    $api = new \App\Controller\User\Api\Index();
-    (new \ReflectionProperty($shop, 'order'))->setValue($shop, $orders);
-    (new \ReflectionProperty($api, 'shop'))->setValue($api, $shop);
-    (new \ReflectionProperty($api, 'order'))->setValue($api, $orders);
+    $request = new class($upgradeItem->id) extends \Kernel\Context\Abstract\Request {
+        public function __construct(int $id) { $this->post = ['item_id' => $id]; }
+        public function post(?string $key = null, int $flags = 0): mixed { return $this->post[$key] ?? null; }
+    };
+    (new \ReflectionProperty($api, 'request'))->setValue($api, $request);
     $before = count(Http::$requests);
+    $beforeOrders = Order::count();
     $public = $api->commodityDetail($upgradeItem->id)['data'];
     check($public['maple_upgrade'] === true && $public['stock_state'] === 0 && $public['description'] === ''
         && $public['widget'] === [] && !isset($public['shared_code']) && !isset($public['shared_id']), 'Draft display state');
+    check($public['stock'] === '暂未开放', 'Hidden upgrade stock displayed as ' . $public['stock']);
     $connection->beginTransaction();
     $listing = DB::table('commodity')->where('id', $upgradeItem->id);
     $query = $_GET;
@@ -164,7 +179,6 @@ namespace {
     $cards = $api->commodity()['data'];
     check(count($cards) === 1 && $cards[0]['maple_upgrade'] === true && $cards[0]['stock_state'] === 0
         && $cards[0]['cover'] === '/covers/upgrade.png' && !isset($cards[0]['shared_code']), 'Missing storefront upgrade marker');
-    $_GET = $query;
     $public = $api->commodityDetail($upgradeItem->id)['data'];
     check($public['cover'] === '/covers/upgrade.png' && str_contains($public['description'], '<p>原账号补差升级</p>')
         && str_contains($public['description'], '<strong>30 天订阅质保</strong>')
@@ -173,6 +187,13 @@ namespace {
     $listing->update(['description' => "原账号升级\n\n请勿向他人提供登录会话或访问令牌。"]);
     $plain = $api->commodityDetail($upgradeItem->id)['data']['description'];
     check(substr_count($plain, '<br') === 2 && str_contains($plain, '请勿向他人提供登录会话或访问令牌。'), 'Plain introduction format');
+    $copy = $upgradeItem->name . "\r\n\r\n原账号补差升级\r\n30 天订阅质保";
+    $listing->update(['description' => $copy]);
+    $plain = $api->commodityDetail($upgradeItem->id)['data']['description'];
+    check(!str_contains($plain, $upgradeItem->name) && str_contains($plain, '原账号补差升级')
+        && substr_count($plain, '<br') === 1 && (clone $listing)->value('description') === $copy, 'Duplicate heading in pasted copy');
+    $listing->update(['description' => $upgradeItem->name . "说明\n30 天订阅质保"]);
+    check(str_contains($api->commodityDetail($upgradeItem->id)['data']['description'], '会员升级说明'), 'Different heading removed');
     foreach (['付款后提交 MaplePass 会员升级任务。下单时请填写本人已授权的 authSessionJson。',
         '检测账号账单地区后选择可升级的套餐，确认报价并付款。升级结果可在订单中查看，完成后关闭自动续费。',
         '<a href="https://example.invalid/api/auth/session">请点击获取授权</a>',
@@ -180,10 +201,50 @@ namespace {
         $listing->update(['description' => $obsolete]);
         check($api->commodityDetail($upgradeItem->id)['data']['description'] === '', 'Obsolete purchase instructions');
     }
+    // Old stock snapshots, manual stock and a changed supplier must not enable a display-only item.
+    $hash = $shop->getSharedStockHash($upgradeItem->id);
+    $cache = json_encode([$hash => 6, '_updated_' . $hash => date('Y-m-d H:i:s')]);
+    $listing->update(['name' => '<b>ChatGPT 会员升级</b>', 'stock' => 8, 'shared_stock' => $cache]);
+    $otherSource = DB::table('shared')->insertGetId(['type' => 1]);
+    foreach ([
+        ['shared_id' => $direct->id, 'shared_code' => $upgradeItem->shared_code],
+        ['shared_id' => 0, 'shared_code' => ''],
+        ['shared_id' => $otherSource, 'shared_code' => 'other', 'shared_sync' => 1],
+        ['shared_id' => $direct->id, 'shared_code' => $upgradeItem->shared_code, 'maple_upgrade' => null],
+    ] as $change) {
+        $listing->update($change);
+        $card = $api->commodity()['data'][0];
+        $detail = $api->commodityDetail($upgradeItem->id)['data'];
+        foreach ([$card, $detail, $api->stock()['data']] as $state) {
+            check(($state['maple_upgrade'] ?? null) === true && $state['stock_state'] === 0 && $state['stock'] === '暂未开放'
+                && !isset($state['shared']) && !str_contains(json_encode($state), 'private-fixture'), 'Inconsistent upgrade status');
+        }
+        check($card['name'] === $detail['name'] && $detail['name'] === 'ChatGPT 会员升级'
+            && $card['merchant_display_prices'] === [] && $detail['merchant_display_prices'] === []
+            && $detail['widget'] === [] && $detail['description'] === '', 'Upgrade title or legacy controls');
+        rejects(fn() => $orders->valuation($upgradeItem->id), '报价');
+        rejects(fn() => $orders->trade($buyer, null, $map));
+    }
+    $listing->update(['inventory_hidden' => 0]);
+    foreach ([$api->commodity()['data'][0], $api->commodityDetail($upgradeItem->id)['data'], $api->stock()['data']] as $state) {
+        check($state['stock_state'] === 0 && (string)$state['stock'] === '0', 'Visible stock should be zero');
+    }
+    $saved = (clone $listing)->first(['shared_stock', 'stock']);
+    check($saved->shared_stock === $cache && (int)$saved->stock === 8, 'Display changed saved stock');
+    // Other suppliers can reuse the same code prefix for ordinary goods.
+    $listing->update(['shared_id' => $otherSource, 'shared_sync' => 0, 'inventory_hidden' => 1,
+        'stock' => 0, 'shared_stock' => null, 'widget' => '[]',
+        'description' => '普通商品', 'price' => 25]);
+    foreach ([$api->commodity()['data'][0], $api->commodityDetail($upgradeItem->id)['data']] as $state) {
+        check(!isset($state['maple_upgrade']) && !isset($state['shared']) && $state['stock'] === '已售罄'
+            && $state['stock_state'] === 0 && $state['price'] == 25, 'Unrelated product with the same prefix');
+    }
+    $_GET = $query;
     $normal = $api->commodityDetail($directItem->id)['data'];
     check(empty($normal['maple_upgrade']) && $normal['price'] > 0, 'Ordinary subscription marked as upgrade');
-    $connection->rollBack();
     check(count(Http::$requests) === $before, 'Reading a product contacted the card provider');
+    check(Order::count() === $beforeOrders, 'Browsing created an order');
+    $connection->rollBack();
     echo "Read-only upgrade detail, legacy descriptions and ordinary subscription checks passed.\n";
 
     // Server-verified numeric fixtures are isolated to this SQLite database. No public route can mint a quote.

@@ -207,8 +207,8 @@ class Order implements \App\Service\Order
         if (!$commodity) {
             throw new JSONException("商品不存在#1");
         }
-        if (MapleUpgrade::isProduct($commodity)) {
-            throw new JSONException('请先查询并确认会员升级报价');
+        if (MapleUpgrade::marked($commodity)) {
+            throw new JSONException(MapleUpgrade::UNAVAILABLE);
         }
 
         //数量必须为正。虽然 trade() 已有 num<=0 守卫，但 valuation() 也被前台询价/插件下单等路径调用，

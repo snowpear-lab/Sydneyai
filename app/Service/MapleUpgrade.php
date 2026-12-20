@@ -6,7 +6,9 @@ namespace App\Service;
 use App\Model\Commodity;
 use App\Model\Order;
 use App\Model\Shared;
+use App\Util\Schema;
 use Illuminate\Database\Capsule\Manager as DB;
+use Illuminate\Database\Eloquent\Builder;
 use Kernel\Exception\JSONException;
 
 /** MaplePass 会员升级商品配置、历史订单脱敏和已受理任务查询。 */
@@ -50,26 +52,47 @@ final class MapleUpgrade
         return $code;
     }
 
+    /** 解绑货源后仍需识别升级商品，公开查询只取标记，不载入整份卡台配置。 */
+    public static function selectStorefrontMarker(Builder $query): void
+    {
+        if (Schema::hasMapleUpgradeColumn()) {
+            $query->selectRaw("COALESCE(maple_upgrade, '') NOT IN ('', '0') AS maple_upgrade");
+        }
+    }
+
     public static function marked(Commodity $commodity, ?Shared $source = null): bool
     {
         return (bool)$commodity->maple_upgrade || (str_starts_with((string)$commodity->shared_code, self::PREFIX)
             && (int)($source ?? $commodity->shared)?->type === Bind\Shared::TYPE_MAPLE_PASS);
     }
 
+    /** 展示状态独立于手填库存和货源缓存，保留零库存供旧客户端禁止购买。 */
+    public static function storefrontStock(bool $hidden): array
+    {
+        return ['maple_upgrade' => true, 'stock_state' => 0, 'stock' => $hidden ? lang('暂未开放', 'tpl') : 0];
+    }
+
+    public static function storefrontCard(array $item): array
+    {
+        $item['name'] = strip_tags($item['name']);
+        $item['merchant_display_prices'] = [];
+        $item['merchant_member_minimum'] = 0;
+        $item['merchant_member_hint'] = '';
+        return self::storefrontStock(!empty($item['inventory_hidden'])) + $item;
+    }
+
     /** 商品页和公开详情接口只展示介绍，不带旧版升级控件或付款指引。 */
     public static function storefrontDetail(array $item): array
     {
-        $item['maple_upgrade'] = true;
+        $item = self::storefrontCard($item);
         $item['minimum'] = $item['maximum'] = 1;
         $item['widget'] = [];
         $item['coupon'] = 0;
-        $item['merchant_member_hint'] = '';
-        $item['name'] = strip_tags($item['name']);
-        $item['description'] = self::introduction((string)($item['description'] ?? ''));
+        $item['description'] = self::introduction((string)($item['description'] ?? ''), $item['name']);
         return $item;
     }
 
-    private static function introduction(string $html): string
+    private static function introduction(string $html, string $name): string
     {
         $decoded = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = trim(strip_tags($decoded));
@@ -81,6 +104,11 @@ final class MapleUpgrade
         }
 
         if (!str_contains($html, '<')) {
+            // 纯文本介绍可能自带一行商品名，详情页已经有同名标题。
+            $lines = preg_split('/\R/u', $html, 2);
+            if (isset($lines[1]) && trim($lines[0]) === $name) {
+                $html = ltrim($lines[1], "\r\n");
+            }
             return nl2br($html);
         }
 

@@ -630,6 +630,20 @@ final class Schema
         });
     }
 
+    /** 访客只读探测可选列，复用保存草稿时写入的标记，不在浏览商品时建列。 */
+    public static function hasMapleUpgradeColumn(): bool
+    {
+        $mark = self::MARK_DIR . '/commodity_maple_upgrade';
+        if (is_file($mark)) {
+            return true;
+        }
+        if (!Manager::schema()->hasColumn('commodity', 'maple_upgrade')) {
+            return false;
+        }
+        @file_put_contents($mark, (string)time());
+        return true;
+    }
+
     /** 保存未上架草稿时只初始化商品参数，不修改订单表。 */
     public static function ensureMapleUpgradeProduct(): void
     {

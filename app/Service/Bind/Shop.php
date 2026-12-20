@@ -144,6 +144,7 @@ class Shop implements \App\Service\Shop
             }]);
 
         if (is_int($commodityId)) {
+            MapleUpgrade::selectStorefrontMarker($commodity);
             $commodity = $commodity->find($commodityId);
         } else {
             $commodity = $commodity->where("code", $commodityId)->first();
@@ -162,9 +163,12 @@ class Shop implements \App\Service\Shop
             throw new JSONException("商品不存在");
         }
 
-        $shared = \App\Model\Shared::query()->find($commodity->shared_id);
+        $shared = \App\Model\Shared::query()->find($commodity->shared_id, ['id', 'type']);
+        $upgrade = is_int($commodityId) && MapleUpgrade::marked($commodity, $shared);
 
-        if ($shared) {
+        if ($upgrade) {
+            $commodity->stock = 0;
+        } elseif ($shared) {
             if ($commodity->shared_sync == 1) {
                 $this->shared->syncRemoteItem($commodity->id);
 
@@ -214,7 +218,7 @@ class Shop implements \App\Service\Shop
         }
 
         $array = $commodity->toArray();
-        unset($array['bulk_agent_price_enabled']);
+        unset($array['bulk_agent_price_enabled'], $array['maple_upgrade'], $array['shared']);
         $array['merchant_display_prices'] = $merchantDisplayPrices;
 
         if ($array["owner"]) {
@@ -230,7 +234,7 @@ class Shop implements \App\Service\Shop
         }
 
         if (is_int($commodityId)) {
-            if ($shared && MapleUpgrade::marked($commodity, $shared)) {
+            if ($upgrade) {
                 $array['maple_upgrade'] = true;
             }
             $array['description'] = \App\Util\RichHtml::sanitize(

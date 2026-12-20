@@ -230,6 +230,7 @@ class Index extends User
             ->withCount(['order as order_sold' => function (Builder $relation) {
                 $relation->where("delivery_status", 1)->unrefunded();
             }]);
+        MapleUpgrade::selectStorefrontMarker($commodity);
         if ($limit == 0) {
             $commodity = $commodity
                 ->get();
@@ -254,14 +255,7 @@ class Index extends User
 
         //最终的商品数据遍历
         foreach ($data as $key => $val) {
-            $regional = $val['shared_id'] && str_starts_with((string)$val['shared_code'], MapleUpgrade::PREFIX);
-            unset($data[$key]['shared_code']);
-            if ($regional) {
-                $data[$key]['maple_upgrade'] = true;
-            }
-            $data[$key]['merchant_display_prices'] = !MerchantPricing::isSubstation() && (int)($commodity[$key]->getAttributes()['owner'] ?? 0) === 0
-                ? MerchantPricing::displayPrices($commodity[$key])
-                : [];
+            unset($data[$key]['shared_code'], $data[$key]['maple_upgrade']);
             try {
                 $parseGroupConfig = Commodity::parseGroupConfig($val['level_price'], $userGroup);
             } catch (\Throwable $e) {
@@ -275,10 +269,17 @@ class Index extends User
                 continue;
             }
 
+            $upgrade = MapleUpgrade::marked($commodity[$key]);
+            $data[$key]['merchant_display_prices'] = !$upgrade && !MerchantPricing::isSubstation() && (int)($commodity[$key]->getAttributes()['owner'] ?? 0) === 0
+                ? MerchantPricing::displayPrices($commodity[$key])
+                : [];
+
             //标签（#807）：入库是 JSON 字符串，给前端的是数组，脏数据当成没标签
             $data[$key]['tags'] = Commodity::parseTags($val['tags'] ?? null);
 
-            if ($val['delivery_way'] == 0 && !$val['shared_id']) {
+            if ($upgrade) {
+                $data[$key]['stock'] = 0;
+            } elseif ($val['delivery_way'] == 0 && !$val['shared_id']) {
                 $data[$key]['stock'] = Card::query()->where("status", 0)->where("commodity_id", $val['id'])->count();
             } elseif ($val['shared_id']) {
                 $cacheKey = $this->shop->getSharedStockHash((int)$val['id'], '', []);
@@ -301,7 +302,7 @@ class Index extends User
                     asort($options, SORT_NUMERIC);
                     $minimumSku[$name] = (string)array_key_first($options);
                 }
-                if (!$regional && ($races !== [] || $minimumSku !== [] || $user || MerchantPricing::isSubstation())) {
+                if (!$upgrade && ($races !== [] || $minimumSku !== [] || $user || MerchantPricing::isSubstation())) {
                     $tradeAmount = null;
                     foreach ($races ?: [null] as $race) {
                         $amount = $this->order->valuation(commodity: $commodity[$key], num: 1, race: $race === null ? null : (string)$race, sku: $minimumSku, group: $userGroup);
@@ -365,6 +366,10 @@ class Index extends User
                 }
             }
 
+            if ($upgrade) {
+                $data[$key] = MapleUpgrade::storefrontCard($data[$key]);
+                continue;
+            }
             //隐藏库存
             $data[$key]['stock_state'] = $this->shop->getStockState($data[$key]['stock']);
             if ($val['inventory_hidden'] == 1) {
@@ -394,10 +399,11 @@ class Index extends User
 
         if (!empty($array['maple_upgrade'])) {
             $array = MapleUpgrade::storefrontDetail($array);
-        }
-        $array['stock_state'] = $this->shop->getStockState($array['stock']);
-        if ($array['inventory_hidden'] == 1) {
-            $array['stock'] = $this->shop->getHideStock($array['stock']);
+        } else {
+            $array['stock_state'] = $this->shop->getStockState($array['stock']);
+            if ($array['inventory_hidden'] == 1) {
+                $array['stock'] = $this->shop->getHideStock($array['stock']);
+            }
         }
 
         //商品展示文案统一在出口翻译（名称/详情/标签/自定义下单字段/各类提示），字段清单见 CommodityLang
@@ -594,6 +600,10 @@ class Index extends User
         //与同控制器 valuation() 一致，改为返回干净的业务错误（也避免免登录高频触发 500 与日志噪声）。
         if (!$commodity) {
             throw new JSONException("商品不存在");
+        }
+
+        if (MapleUpgrade::marked($commodity)) {
+            return $this->json(data: MapleUpgrade::storefrontStock((bool)$commodity->inventory_hidden));
         }
 
         $_race = (string)$this->request->post("race");
