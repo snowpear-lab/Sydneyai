@@ -87,6 +87,7 @@ final class SharedPayload
         'shared_premium_template', 'shared_stock', 'shared_sync',
         'shared_amount_sync', 'shared_config_sync', 'shared_leave_message_sync', 'inventory_sync',
         'factory_price', 'level_price', 'level_disable', 'merchant_prices', 'promotion_commission', 'promotion_profit_percent',
+        'bulk_agent_price_enabled',
     ];
 
     /**
