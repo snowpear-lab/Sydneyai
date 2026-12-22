@@ -17663,5 +17663,21 @@
   "买家": {
     "scene": "js",
     "count": 1
+  },
+  "当前等级拿货价": {
+    "scene": "js",
+    "count": 1
+  },
+  "加价规则": {
+    "scene": "js",
+    "count": 1
+  },
+  "加价后价格": {
+    "scene": "js",
+    "count": 1
+  },
+  "{price}起": {
+    "scene": "js",
+    "count": 1
   }
 }

@@ -25,6 +25,12 @@ interface Order
     public function calcAmount(int $owner, int $num, Commodity $commodity, ?UserGroup $group, ?string $race = null, bool $disableSubstation = false): float;
 
     /**
+     * 店铺设置传入商户，按该商户的分站拿货价预览。
+     * @return array{0: ?string, 1: ?string} 最低、最高总价。匿名零售无规格时沿用列表原价。
+     */
+    public function listingPrice(Commodity $commodity, int $num, ?UserGroup $group = null, ?User $merchant = null): array;
+
+    /**
      * @param Commodity|int $commodity
      * @param int $num
      * @param string|null $race

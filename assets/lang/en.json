@@ -4507,5 +4507,9 @@
   "所选分类或下级分类已有订单，本次未删除任何数据。请停用分类或将相关商品移至其他分类。": "A selected category or subcategory contains products with orders. Nothing was deleted. Disable the category or move those products to another category.",
   "下级分类、分类内商品及关联工单、卡密和优惠券也会被删除。预览凭证有效期为 3 分钟。此操作无法撤销。": "Subcategories, products, and their support tickets, keys and coupons will also be deleted. The preview is valid for 3 minutes. This action cannot be undone.",
   "关联工单和工单消息也会被永久删除。": "Linked support tickets and messages will also be permanently deleted.",
-  "买家": "Buyer"
+  "买家": "Buyer",
+  "当前等级拿货价": "Your Tier Price",
+  "加价规则": "Markup Rule",
+  "加价后价格": "Price After Markup",
+  "{price}起": "From {price}"
 }

@@ -150,12 +150,13 @@ final class MerchantPricing
         return self::priceForUser($commodity, $buyer, $num);
     }
 
-    public static function applyCategoryAgentPrice(Commodity $commodity, array &$config, int $num, ?string $race): void
+    public static function applyCategoryAgentPrice(Commodity $commodity, array &$config, int $num, ?string $race, ?User $merchant = null): void
     {
-        if ($race === null || !isset($config['category'][$race], $config['category_agent'][$race]) || !self::usesMemberPrice($commodity, $num)) {
+        if ($race === null || !isset($config['category'][$race], $config['category_agent'][$race])
+            || (!$merchant && !self::usesMemberPrice($commodity, $num))) {
             return;
         }
-        $user = self::isSharedRequest() || !self::isSubstation() ? self::currentUser() : self::businessOwner();
+        $user = $merchant ?? (self::isSharedRequest() || !self::isSubstation() ? self::currentUser() : self::businessOwner());
         $price = $config['category_agent'][$race][self::priceLevel($user, $num)] ?? null;
         if (is_numeric($price) && (float)$price > 0) {
             $config['category'][$race] = $price;
@@ -230,8 +231,11 @@ final class MerchantPricing
             return null;
         }
 
-        $retailPrice = (float)$commodity->price;
-        $memberPrice = self::basePrice($commodity, $num, $user);
+        return self::priceRatio((float)$commodity->price, self::basePrice($commodity, $num, $user));
+    }
+
+    public static function priceRatio(float $retailPrice, float $memberPrice): ?string
+    {
         if ($retailPrice <= 0 || $memberPrice <= 0 || $memberPrice === $retailPrice) {
             return null;
         }

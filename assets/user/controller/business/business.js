@@ -1,5 +1,5 @@
 !function () {
-    let globalCategoryId, globalCategoryName, _ItemTable, _CateTable;
+    let globalCategoryId = 0, globalCategoryName = '', _ItemTable, _CateTable;
 
     const roundingDict = [
         {id: 0, name: "不取整（保留小数）"},
@@ -82,6 +82,16 @@
         syncPremiumUnit(unique);
     };
 
+    function showCommodities(category = null) {
+        globalCategoryId = category?.id ?? 0;
+        globalCategoryName = category?.name ?? '';
+        $('.commodity-category').text(globalCategoryName);
+        $('.commodity-filter').prop('hidden', !globalCategoryId);
+        // 表格会跨请求保留筛选条件，回到全部商品时必须显式传 0。
+        _ItemTable.setWhere('category_id', globalCategoryId);
+        _ItemTable.reload({silent: false, pageNumber: 1});
+    }
+
     function _OpenBusinessGroup() {
         let groupId;
 
@@ -125,6 +135,7 @@
             });
         });
 
+        $('.commodity-all').click(() => showCommodities());
         $('.commodity-show').click(function () {
             let status = $(this).data("state");
             util.post("/user/api/master/setCommodityAllStatus", {
@@ -304,16 +315,7 @@
                         icon: 'fa-duotone fa-regular fa-eye',
                         title: "查看商品",
                         class: "text-success",
-                        click: (event, value, row, index) => {
-                            globalCategoryId = row.id;
-                            globalCategoryName = row.name;
-
-                            _ItemTable.reload({
-                                silent: false,
-                                pageNumber: 1,
-                                query: {category_id: row.id}
-                            });
-                        }
+                        click: (event, value, row) => showCommodities(row)
                     },
                     {
                         icon: 'fa-duotone fa-regular fa-gear',
@@ -357,6 +359,7 @@
                                 width: "480px",
                                 done: () => {
                                     _CateTable.refresh();
+                                    _ItemTable.refresh();
                                 }
                             });
                         }
@@ -371,6 +374,7 @@
 
     function _ItemDef() {
         _ItemTable = new Table("/user/api/master/commodity", "#master_commodity");
+        _ItemTable.setPagination(50, [10, 20, 50, 100]);
         _ItemTable.setColumns([
             {field: 'cover', title: '#', type: "image"},
             {field: 'name', title: '商品名称'}
@@ -445,6 +449,14 @@
                 }
             },
             {
+                field: 'marked_price', title: '加价后价格', class: "normal", formatter: (value, item) => {
+                    if (value == null) return '—';
+                    const amount = format.currencySymbol() + format.amount(value);
+                    const price = item.price_from ? i18n('{price}起').replace('{price}', amount) : amount;
+                    return $('<strong class="commodity-price">').text(price).prop('outerHTML');
+                }
+            },
+            {
                 field: 'operation',
                 title: '',
                 type: "button",
@@ -514,6 +526,17 @@
     _OpenBusinessGroup();
     _NoticeEditor();
 
-    _CategoryDef();
-    _ItemDef();
+    // 进入商品设置时读取最新上架清单，不复用在其他标签页停留期间的旧数据。
+    const $tab = $('.uc-tab[data-tab="commodity"]');
+    function loadCatalog() {
+        if (!_ItemTable) {
+            _CategoryDef();
+            _ItemDef();
+            return;
+        }
+        _CateTable.refresh(false);
+        showCommodities();
+    }
+    $tab.on('click', loadCatalog);
+    if ((!$tab.length || $tab.hasClass('active')) && $('#master_commodity').length) loadCatalog();
 }();

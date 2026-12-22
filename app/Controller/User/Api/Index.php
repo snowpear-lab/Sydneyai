@@ -15,7 +15,6 @@ use App\Model\Config;
 use App\Model\Order;
 use App\Model\Pay;
 use App\Model\UserCommodity;
-use App\Model\UserGroup;
 use App\Service\Query;
 use App\Service\Shared;
 use App\Service\Shop;
@@ -218,6 +217,7 @@ class Index extends User
         $commodity = $commodity
             ->where("status", 1)
             ->orderBy("sort", "asc")
+            ->orderBy("id", "asc")
             ->select([
                 'id', 'name', 'cover',
                 'status', 'delivery_way', 'price',
@@ -303,7 +303,7 @@ class Index extends User
 
             if (!$upgrade) {
                 try {
-                    [$tradeAmount] = $this->listingPrice($commodity[$key], 1, $userGroup);
+                    [$tradeAmount] = $this->order->listingPrice($commodity[$key], 1, $userGroup);
                     if ($tradeAmount !== null) {
                         $data[$key]['price'] = $tradeAmount;
                         $data[$key]['user_price'] = $tradeAmount;
@@ -390,43 +390,6 @@ class Index extends User
         return $json;
     }
 
-    /**
-     * 各 SKU 加价相互独立，取每组最低加价后逐个种类询价。只有实际价格不同时才标「起」。
-     * @return array{0: ?string, 1: bool} 最低总价、是否有多个价格
-     */
-    private function listingPrice(Commodity $commodity, int $num, ?UserGroup $group = null): array
-    {
-        $item = clone $commodity;
-        $this->order->parseConfig($item, MerchantPricing::usesMemberPrice($item, $num) ? null : $group);
-        $config = (array)$item->config;
-        $races = array_keys((array)($config['category'] ?? []));
-        $sku = [];
-        $from = false;
-        foreach ((array)($config['sku'] ?? []) as $name => $options) {
-            if (!is_array($options) || !$options) {
-                continue;
-            }
-            $premiums = array_map(static fn($price) => is_numeric($price) ? max(0, (float)$price) : 0, $options);
-            asort($premiums, SORT_NUMERIC);
-            $sku[$name] = (string)array_key_first($premiums);
-            $from = $from || max($premiums) > min($premiums);
-        }
-        // 无规格的匿名零售商品沿用列表原价。
-        if ($num === 1 && !$races && !$sku && !$this->getUser() && !MerchantPricing::isSubstation()) {
-            return [null, false];
-        }
-        $lowest = null;
-        foreach ($races ?: [null] as $race) {
-            $amount = $this->order->valuation(commodity: $commodity, num: $num, race: $race === null ? null : (string)$race, sku: $sku, group: $group);
-            $comparison = $lowest === null ? 0 : bccomp($amount, $lowest, 2);
-            $from = $from || $comparison !== 0;
-            if ($lowest === null || $comparison < 0) {
-                $lowest = $amount;
-            }
-        }
-        return [$lowest, $from];
-    }
-
     /** 列表取最低价，详情按已选规格询价。批发价只含商品本身，不叠加优惠券或开票费。 */
     private function bulkPrice(Commodity $commodity, ?string $race = null, ?array $sku = null): ?array
     {
@@ -436,7 +399,8 @@ class Index extends User
         }
         try {
             if ($sku === null) {
-                [$total, $from] = $this->listingPrice($commodity, $num);
+                [$total, $highest] = $this->order->listingPrice($commodity, $num);
+                $from = $total !== $highest;
             } else {
                 $total = $this->order->valuation(commodity: $commodity, num: $num, race: $race, sku: $sku);
                 $from = false;

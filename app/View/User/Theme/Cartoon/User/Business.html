@@ -17,6 +17,10 @@
     .uc-agent-prices__table td { color: var(--uc-ink); }
     .uc-agent-prices__table td:not(:first-child) { color: var(--md-primary); font-weight: 700; white-space: nowrap; }
     .uc-agent-prices__table tr:last-child td { border-bottom: 0; }
+    .commodity-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .commodity-category { overflow-wrap: anywhere; }
+    [data-panel="commodity"] .form-header button { cursor: pointer; }
+    [data-panel="commodity"] .form-header button:focus-visible { outline: 2px solid var(--uc-ink); outline-offset: 2px; }
     .uc-agent-qq { margin-top: 28px; padding: 34px 20px; border: 1px solid rgba(75, 115, 237, .45); border-radius: 20px; background: linear-gradient(120deg, #eee8ff, #e1efff); text-align: center; }
     .uc-agent-qq__title { margin: 0; color: #202440; font-size: clamp(20px, 4vw, 26px); font-weight: 800; }
     .uc-agent-qq__label { margin: 12px 0 2px; color: #505d78; font-size: 16px; }
@@ -216,16 +220,20 @@
                             #{/if}
                             <div>
                                 <div class="form-header">#{t("主站分类")}
-                                    <span class="a-badge a-badge-success category-show" data-state="1" style="cursor:pointer;">#{t("全部显示")}</span>
-                                    <span class="a-badge a-badge-danger category-show" data-state="0" style="cursor:pointer;">#{t("全部隐藏")}</span>
+                                    <button type="button" class="a-badge a-badge-success category-show" data-state="1">#{t("全部显示")}</button>
+                                    <button type="button" class="a-badge a-badge-danger category-show" data-state="0">#{t("全部隐藏")}</button>
                                 </div>
                                 <div class="form-body"><table id="master_category" lay-filter="master_category"></table></div>
                             </div>
                             <div>
                                 <div class="form-header">#{t("主站商品")} <a id="commodity"></a>
-                                    <span class="a-badge a-badge-success commodity-show" data-state="1" style="cursor:pointer;">#{t("全部显示")}</span>
-                                    <span class="a-badge a-badge-danger commodity-show" data-state="0" style="cursor:pointer;">#{t("全部隐藏")}</span>
-                                    <span class="a-badge a-badge-primary commodity-premium" style="cursor:pointer;">#{t("加价")}</span>
+                                    <span class="commodity-filter" hidden>
+                                        <span class="commodity-category" role="status"></span>
+                                        <button type="button" class="a-badge a-badge-primary commodity-all">#{t("全部商品")}</button>
+                                    </span>
+                                    <button type="button" class="a-badge a-badge-success commodity-show" data-state="1">#{t("全部显示")}</button>
+                                    <button type="button" class="a-badge a-badge-danger commodity-show" data-state="0">#{t("全部隐藏")}</button>
+                                    <button type="button" class="a-badge a-badge-primary commodity-premium">#{t("加价")}</button>
                                 </div>
                                 <div class="form-body"><table id="master_commodity" lay-filter="master_commodity"></table></div>
                             </div>
@@ -307,7 +315,7 @@
 </div>
 
 #{if $user}
-#{ready("/assets/user/controller/business/business.js?rev=20261115-agent-price")}
+#{ready("/assets/user/controller/business/business.js?rev=20261222-marked-price")}
 #{if $user.businessLevel.supplier == 1}
 #{ready("/assets/user/controller/business/commodity.js?rev=20261115-no-minimum-1")}
 #{/if}

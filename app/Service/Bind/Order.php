@@ -198,6 +198,49 @@ class Order implements \App\Service\Order
         return (int)(string)(($num * $price) * 100) / 100;
     }
 
+    /**
+     * 各 SKU 加价相互独立，按最低加价逐个种类询价，再用最高价种类和最贵规格确定上限。
+     * @return array{0: ?string, 1: ?string} 最低、最高总价
+     */
+    public function listingPrice(Commodity $commodity, int $num, ?UserGroup $group = null, ?User $merchant = null): array
+    {
+        $item = clone $commodity;
+        $this->parseConfig($item, ($merchant || MerchantPricing::usesMemberPrice($item, $num)) ? null : $group);
+        $config = (array)$item->config;
+        $races = array_keys((array)($config['category'] ?? []));
+        $sku = [];
+        $maxSku = [];
+        foreach ((array)($config['sku'] ?? []) as $name => $options) {
+            if (!is_array($options) || !$options) {
+                continue;
+            }
+            $premiums = array_map(static fn($price) => is_numeric($price) ? max(0, (float)$price) : 0, $options);
+            asort($premiums, SORT_NUMERIC);
+            $sku[$name] = (string)array_key_first($premiums);
+            $maxSku[$name] = max($premiums) > min($premiums) ? (string)array_key_last($premiums) : $sku[$name];
+        }
+        // 无规格的匿名零售商品沿用列表原价。
+        if ($num === 1 && !$races && !$sku && !$merchant && !MerchantPricing::currentUser() && !MerchantPricing::isSubstation()) {
+            return [null, null];
+        }
+        $lowest = $highest = $highestRace = null;
+        foreach ($races ?: [null] as $race) {
+            $race = $race === null ? null : (string)$race;
+            $amount = $this->quote($commodity, $num, $race, $sku, $group, merchant: $merchant);
+            if ($lowest === null || bccomp($amount, $lowest, 2) < 0) {
+                $lowest = $amount;
+            }
+            if ($highest === null || bccomp($amount, $highest, 2) > 0) {
+                $highest = $amount;
+                $highestRace = $race;
+            }
+        }
+        if ($maxSku !== $sku) {
+            $highest = $this->quote($commodity, $num, $highestRace, $maxSku, $group, merchant: $merchant);
+        }
+        return [$lowest, $highest];
+    }
+
     public function valuation(Commodity|int $commodity, int $num = 1, ?string $race = null, ?array $sku = [], ?int $cardId = null, ?string $coupon = null, ?UserGroup $group = null): string
     {
         if (is_int($commodity)) {
@@ -207,6 +250,12 @@ class Order implements \App\Service\Order
         if (!$commodity) {
             throw new JSONException("商品不存在#1");
         }
+        return $this->quote($commodity, $num, $race, $sku, $group, $cardId, $coupon);
+    }
+
+    private function quote(Commodity $commodity, int $num, ?string $race, ?array $sku, ?UserGroup $group,
+                           ?int $cardId = null, ?string $coupon = null, ?User $merchant = null): string
+    {
         if (MapleUpgrade::marked($commodity)) {
             throw new JSONException(MapleUpgrade::UNAVAILABLE);
         }
@@ -218,12 +267,12 @@ class Order implements \App\Service\Order
         }
 
         $commodity = clone $commodity;
-        if (MerchantPricing::usesMemberPrice($commodity, $num)) {
+        if ($merchant || MerchantPricing::usesMemberPrice($commodity, $num)) {
             $group = null;
         }
-        //会员价留空(0)时回退零售价，避免"忘填会员价 = 登录用户 0 元白嫖"；
-        //会员价本身只给开通商户权限且满足拿货门槛的账号使用。
-        $price = new Decimal(MerchantPricing::basePrice($commodity, $num), 2);
+        // 店铺设置可能从主站打开，预览时显式使用店主等级，不依赖当前域名。
+        $base = $merchant ? MerchantPricing::priceForUser($commodity, $merchant, $num) : MerchantPricing::basePrice($commodity, $num);
+        $price = new Decimal($base, 2);
 
         $levelPrice = $this->userDefinedPrice($commodity, $group);
         if ($levelPrice && $levelPrice['amount'] > 0 && $levelPrice['amount'] < $price->getAmount()) {
@@ -232,12 +281,12 @@ class Order implements \App\Service\Order
 
         $this->parseConfig($commodity, $group);
 
-        $ratio = MerchantPricing::memberPriceRatio($commodity, $num);
+        $ratio = MerchantPricing::priceRatio((float)$commodity->price, $base);
         $config = (array)$commodity->config;
         if ($ratio !== null) {
             MerchantPricing::scaleConfigSections($config, $ratio);
         }
-        MerchantPricing::applyCategoryAgentPrice($commodity, $config, $num, $race);
+        MerchantPricing::applyCategoryAgentPrice($commodity, $config, $num, $race, $merchant);
         $commodity->config = $config;
 
         if (!empty($race) && !empty($commodity->config['category'])) {

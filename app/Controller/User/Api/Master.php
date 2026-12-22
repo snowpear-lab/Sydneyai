@@ -10,11 +10,17 @@ use App\Interceptor\Store;
 use App\Interceptor\UserSession;
 use App\Interceptor\Waf;
 use App\Model\Business;
+use App\Model\Category;
+use App\Model\Commodity;
 use App\Model\PriceTemplate;
 use App\Model\UserCategory;
 use App\Model\UserCommodity;
+use App\Service\MapleUpgrade;
 use App\Service\Query;
+use App\Util\MerchantPricing;
+use App\Util\Schema;
 use App\Util\Throttle;
+use Illuminate\Database\Eloquent\Builder;
 use Kernel\Annotation\Inject;
 use Kernel\Annotation\Interceptor;
 use Kernel\Exception\JSONException;
@@ -173,39 +179,50 @@ class Master extends User
         return $this->json(200, "已生效");
     }
 
-    /**
-     * @return array
-     */
+    /** 默认对齐主站公开清单。单独选择分类时保留会员专属分类的管理入口（#922）。 */
+    private function listedCommodities(Builder $query, int $categoryId): Builder
+    {
+        Schema::ensureCommodityControl();
+        $categories = Category::query()->select('id')->where('owner', 0)->where('status', 1);
+        if ($categoryId) {
+            $categories->whereKey($categoryId);
+        } else {
+            $categories->where('hide', 0);
+        }
+        return $query->where('owner', 0)->where('status', 1)->where('hide', 0)
+            ->where('ban', 0)->where('substation_disable', 0)
+            ->whereIn('category_id', $categories);
+    }
+
     public function commodity(): array
     {
-        \App\Util\Schema::ensureCommodityControl();
-        $map = [];
-        $map['equal-status'] = 1;
-        $map['equal-owner'] = 0;
-        $map['equal-hide'] = 0;
-        $map['equal-substation_disable'] = 0;
-
-        $categoryId = (int)$_POST['category_id'];
-
-        if ($categoryId) {
-            $map['equal-category_id'] = $categoryId;
-        }
-
-        $get = new Get(\App\Model\Commodity::class);
+        $user = $this->getUser();
+        $categoryId = (int)($this->request->post('category_id') ?? 0);
+        $get = new Get(Commodity::class);
         $get->setPaginate((int)$this->request->post("page"), (int)$this->request->post("limit"));
-        $get->setWhere($map);
         $get->setOrderBy('sort', 'asc');
-        $get->setColumn('id', 'name', 'cover', 'price', 'user_price', 'merchant_prices', 'sort', 'category_id');
-        $data = $this->query->get($get);
-        $business = Business::query()->where('user_id', $this->getUser()->id)->first();
+        $get->addOrderBy('id', 'asc');
+        $page = $this->query->get($get, function (Builder $query) use ($categoryId) {
+            $this->listedCommodities($query, $categoryId)->select([
+                'id', 'name', 'cover', 'price', 'user_price', 'merchant_prices', 'sort', 'category_id',
+                'owner', 'config', 'shared_id', 'shared_code'
+            ]);
+            MapleUpgrade::selectStorefrontMarker($query);
+            return $query;
+        }, Query::RESULT_TYPE_RAW);
+        $items = $page->getCollection();
+        $items->filter(static fn(Commodity $item) => str_starts_with((string)$item->shared_code, MapleUpgrade::PREFIX))
+            ->load('shared:id,type');
+        $business = Business::query()->where('user_id', $user->id)->first();
         $rules = $business ? UserCommodity::rulesOf($business) : ['shop' => null, 'category' => []];
-        foreach ($data['list'] as &$item) {
-            $pricingCommodity = new \App\Model\Commodity();
-            $pricingCommodity->setRawAttributes($item);
-            $item['user_price'] = \App\Util\MerchantPricing::priceForUser($pricingCommodity, $this->getUser());
-            unset($item['merchant_prices']);
-            $UserCommodity = UserCommodity::query()->where("user_id", $this->getUser()->id)->where("commodity_id", $item['id'])->first();
-            $custom = $UserCommodity?->toArray() ?? [];
+        $overrides = UserCommodity::query()->where('user_id', $user->id)
+            ->whereIn('commodity_id', $items->modelKeys())->get()->keyBy('commodity_id');
+        $list = [];
+        foreach ($items as $commodity) {
+            // 只返回展示字段，规格配置、货源信息和其他等级的拿货价留在服务端。
+            $item = $commodity->only(['id', 'name', 'cover', 'price', 'sort', 'category_id']);
+            $override = $overrides->get($commodity->id);
+            $custom = $override?->toArray() ?? [];
             if ($custom) {
                 $type = (int)($custom['premium_type'] ?? UserCommodity::TYPE_PERCENT) === UserCommodity::TYPE_FIXED
                     ? UserCommodity::TYPE_FIXED
@@ -215,11 +232,26 @@ class Master extends User
                     : (float)($custom['premium'] ?? 0);
             }
             $item['user_commodity'] = $custom ?: null;
-            //实际生效的加价及来源（商品 / 分类 / 全店），列表据此显示，免得站主以为没设置的新商品不加价
-            $item['premium_rule'] = UserCommodity::pick($rules, 0, (int)$item['category_id'], $UserCommodity);
+            $item['premium_rule'] = UserCommodity::pick($rules, 0, (int)$commodity->category_id, $override);
+            $item['user_price'] = MerchantPricing::priceForUser($commodity, $user);
+            $item['marked_price'] = null;
+            $item['price_from'] = false;
+            if (!MapleUpgrade::marked($commodity)) {
+                try {
+                    [$base, $highest] = $this->order->listingPrice($commodity, 1, merchant: $user);
+                    $item['user_price'] = (float)$base;
+                    $markup = UserCommodity::fromRule($item['premium_rule']);
+                    $item['marked_price'] = $markup?->markup($base) ?? $base;
+                    $item['price_from'] = $base !== $highest && $item['marked_price'] !== ($markup?->markup($highest) ?? $highest);
+                } catch (\Throwable $e) {
+                    // 单件商品配置异常时保留该行，不能用错误的报价代替实际售价。
+                    \Kernel\Util\Log::inst()->error("商品[{$commodity->id}]分站预览价计算失败：" . $e->getMessage());
+                }
+            }
+            $list[] = $item;
         }
 
-        return $this->json(data: $data);
+        return $this->json(data: ['list' => $list, 'total' => $page->total()]);
     }
 
 
@@ -321,14 +353,8 @@ class Master extends User
             throw new JSONException("操作过于频繁，请稍后再试");
         }
         $status = (int)$_POST['status'] == 0 ? 0 : 1;
-        $categoryId = (int)$_POST['category_id'];
-        $commodity = \App\Model\Commodity::query()->where("owner", 0)->where("status", 1);
-
-        if ($categoryId != 0) {
-            $commodity->where("category_id", $categoryId);
-        }
-
-        $commodity = $commodity->get();
+        $categoryId = (int)($_POST['category_id'] ?? 0);
+        $commodity = $this->listedCommodities(Commodity::query(), $categoryId)->get(['id']);
 
         $userId = $this->getUser()->id;
         foreach ($commodity as $item) {
