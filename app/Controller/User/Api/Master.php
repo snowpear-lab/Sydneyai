@@ -45,23 +45,18 @@ class Master extends User
      */
     public function category(): array
     {
-        \App\Util\Schema::ensureSubstationPremiumRules();
-        $map = [];
-        $map['equal-status'] = 1;
-        $map['equal-owner'] = 0;
-        //不过滤 hide：隐藏分类只是对游客不可见，配好会员等级后分站的会员照样能看到，分站主必须能配置它(#922)
-        $get = new Get(\App\Model\Category::class);
+        Schema::ensureSubstationPremiumRules();
         //树形表格靠 pid 拼父子关系，必须一次返回全部；分页会把父分类不在同一页的子分类整行丢掉(#922)
-        $get->setWhere($map);
+        $get = new Get(Category::class);
         $get->setOrderBy('sort', 'asc');
         $get->setColumn('id', 'icon', 'name', 'pid', 'sort');
-        $data = $this->query->get($get);
+        $data = $this->query->get($get, static fn(Builder $query) => $query->publicMaster());
 
         $ids = array_map('intval', array_column($data['list'], 'id'));
         $userCategories = UserCategory::query()->where("user_id", $this->getUser()->id)->get()->keyBy("category_id");
 
         foreach ($data['list'] as &$item) {
-            //上级不在列表里(被停用)的分类按顶级渲染，否则前端 treegrid 找不到父节点会把它丢掉
+            // 上级隐藏或停用时，公开子分类和主站一样按顶级渲染。
             if ($item['pid'] !== null && !in_array((int)$item['pid'], $ids, true)) {
                 $item['pid'] = null;
             }
@@ -71,6 +66,20 @@ class Master extends User
         return $this->json(data: $data);
     }
 
+    /** 旧页面可能携带已隐藏分类的设置 ID，按记录实际所属分类重新检查。 */
+    private function categorySetting(int $userId, int $categoryId, int $id): ?UserCategory
+    {
+        $query = UserCategory::query()->where('user_id', $userId);
+        $setting = $id ? $query->find($id) : $query->where('category_id', $categoryId)->first();
+        if ($id && !$setting) {
+            throw new JSONException("设置错误，请刷新网页");
+        }
+        if (!Category::query()->publicMaster()->whereKey($setting?->category_id ?? $categoryId)->exists()) {
+            throw new JSONException("分类不存在，请刷新网页");
+        }
+        return $setting;
+    }
+
     /**
      * @throws JSONException
      */
@@ -78,24 +87,12 @@ class Master extends User
     {
         $map = $this->request->post(flags: Filter::NORMAL);
         $userId = $this->getUser()->id;
-        $id = (int)($map['id'] ?? 0);
         $categoryId = (int)($map['category_id'] ?? 0);
+        $id = $this->categorySetting($userId, $categoryId, (int)($map['id'] ?? 0))?->id ?? 0;
 
         //分站主自定义分类名会展示给其分站访客：入库前走 HTMLPurifier 净化（同 setCommodity）。
         if (isset($map['name']) && is_string($map['name']) && trim($map['name']) !== '') {
             $map['name'] = \App\Util\RichHtml::sanitize($map['name'], false);
-        }
-
-        if ($id != 0) {
-            if (!UserCategory::query()->where("user_id", $userId)->find($id)) {
-                throw new JSONException("设置错误，请刷新网页");
-            }
-        } else {
-            //首次设置时还没有 user_category 记录：确认是主站分类后按 (user_id, category_id) 复用已有记录，没有才新建(#922)
-            if ($categoryId <= 0 || !\App\Model\Category::query()->where("owner", 0)->where("id", $categoryId)->exists()) {
-                throw new JSONException("分类不存在，请刷新网页");
-            }
-            $id = (int)(UserCategory::query()->where("user_id", $userId)->where("category_id", $categoryId)->value("id") ?? 0);
         }
 
         //分类加价规则（#975）：0 = 沿用全店默认；只作用于直接归属这个分类、且没单独设置加价的商品
@@ -131,24 +128,19 @@ class Master extends User
      */
     public function setCategoryStatus(): array
     {
-        $id = (int)$_POST['id'];
-        $categoryId = (int)$_POST['category_id'];
+        $id = (int)($_POST['id'] ?? 0);
+        $categoryId = (int)($_POST['category_id'] ?? 0);
         $userId = $this->getUser()->id;
 
-        if ($id == 0 || !($userCategory = UserCategory::query()->where("user_id", $userId)->find($id))) {
-            //按 (user_id, category_id) 复用已有记录，避免 id=0 但记录已存在时 new+save 撞唯一键→500
-            $userCategory = UserCategory::query()->where("user_id", $userId)->where("category_id", $categoryId)->first();
-            if (!$userCategory) {
-                $userCategory = new UserCategory();
-                $userCategory->user_id = $userId;
-                $userCategory->category_id = $categoryId;
-                $userCategory->status = 0;
-                $userCategory->save();
-                return $this->json(200, "已生效");
-            }
+        $userCategory = $this->categorySetting($userId, $categoryId, $id);
+        if (!$userCategory) {
+            $userCategory = new UserCategory();
+            $userCategory->user_id = $userId;
+            $userCategory->category_id = $categoryId;
+            $userCategory->status = 0;
+        } else {
+            $userCategory->status = $userCategory->status == 0 ? 1 : 0;
         }
-
-        $userCategory->status = $userCategory->status == 0 ? 1 : 0;
         $userCategory->save();
         return $this->json(200, "已生效");
     }
@@ -163,7 +155,7 @@ class Master extends User
             throw new JSONException("操作过于频繁，请稍后再试");
         }
         $status = (int)$_POST['status'] == 0 ? 0 : 1;
-        $category = \App\Model\Category::query()->where("owner", 0)->where("status", 1)->get();
+        $category = Category::query()->publicMaster()->get(['id']);
 
         $userId = $this->getUser()->id;
         foreach ($category as $item) {
@@ -179,15 +171,13 @@ class Master extends User
         return $this->json(200, "已生效");
     }
 
-    /** 默认对齐主站公开清单。单独选择分类时保留会员专属分类的管理入口（#922）。 */
+    /** 全部商品与指定分类使用同一公开范围。 */
     private function listedCommodities(Builder $query, int $categoryId): Builder
     {
         Schema::ensureCommodityControl();
-        $categories = Category::query()->select('id')->where('owner', 0)->where('status', 1);
+        $categories = Category::query()->publicMaster()->select('id');
         if ($categoryId) {
             $categories->whereKey($categoryId);
-        } else {
-            $categories->where('hide', 0);
         }
         return $query->where('owner', 0)->where('status', 1)->where('hide', 0)
             ->where('ban', 0)->where('substation_disable', 0)
@@ -393,7 +383,7 @@ class Master extends User
         if (!$business) {
             throw new JSONException("无权限");
         }
-        if ($categoryId !== 0 && !\App\Model\Category::query()->where("owner", 0)->where("id", $categoryId)->exists()) {
+        if ($categoryId !== 0 && !Category::query()->publicMaster()->whereKey($categoryId)->exists()) {
             throw new JSONException("分类不存在，请刷新网页");
         }
 

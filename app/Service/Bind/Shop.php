@@ -64,7 +64,9 @@ class Shop implements \App\Service\Shop
                     }
                 }
 
-                $category = $category->whereNotIn("id", $hideCategory)->whereRaw("(`owner`=0 or `owner`={$bus->user_id})");
+                $category = $category->whereNotIn("id", $hideCategory)->where(function (Builder $query) use ($bus) {
+                    $query->publicMaster()->orWhere('owner', $bus->user_id);
+                });
             }
         } else {
             if (Config::get("substation_display") == 1) {

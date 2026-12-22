@@ -4,6 +4,7 @@ declare (strict_types=1);
 namespace App\Model;
 
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -32,6 +33,12 @@ class Category extends Model
      * @var array
      */
     protected $casts = ['id' => 'integer', 'status' => 'integer', 'sort' => 'integer', 'owner' => 'integer'];
+
+    /** 分站只能继承主站公开分类，主站会员等级的可见性例外不随分类继承。 */
+    public function scopePublicMaster(Builder $query): Builder
+    {
+        return $query->where('owner', 0)->where('status', 1)->where('hide', 0);
+    }
 
 
     /*

@@ -4,11 +4,13 @@ declare(strict_types=1);
 use App\Controller\User\Api\Index;
 use App\Controller\User\Api\Master;
 use App\Model\User;
+use App\Model\UserGroup;
 use App\Service\Bind\Order;
 use App\Service\Bind\Query;
 use App\Service\Bind\Shop;
 use App\Util\Context;
 use Illuminate\Database\Capsule\Manager as DB;
+use Kernel\Exception\JSONException;
 
 if (PHP_SAPI !== 'cli') {
     exit;
@@ -54,7 +56,7 @@ CREATE TABLE fixture_business (id integer primary key, user_id int, subdomain te
 CREATE TABLE fixture_user_commodity (id integer primary key, user_id int, commodity_id int, name text, description text,
     status int default 1, premium int default 0, rounding int default 0, unique(user_id,commodity_id));
 CREATE TABLE fixture_user_category (id integer primary key, user_id int, category_id int, name text, status int default 1);
-CREATE TABLE fixture_category (id integer primary key, name text, owner int, status int, hide int, sort int default 0, icon text, pid int);
+CREATE TABLE fixture_category (id integer primary key, name text, owner int, status int, hide int, sort int default 0, icon text, pid int, user_level_config text);
 CREATE TABLE fixture_order (id integer primary key, commodity_id int, delivery_status int);
 CREATE TABLE fixture_commodity (
     id integer primary key, name text, category_id int, price real, user_price real, merchant_prices text,
@@ -68,7 +70,10 @@ INSERT INTO fixture_user VALUES (42, 2, 0, 'shop', '');
 INSERT INTO fixture_business_level VALUES (9, 'First', 10), (2, 'Second', 20);
 INSERT INTO fixture_business VALUES (1,42,'shop.invalid',NULL,1);
 INSERT INTO fixture_category (id,name,owner,status,hide) VALUES
-    (1,'Cards',0,1,0),(2,'Other',0,1,0),(3,'Old',0,0,0),(4,'Private',0,1,1),(5,'Merchant',11,1,0);
+    (1,'Cards',0,1,0),(2,'Other',0,1,0),(3,'Old',0,0,0),(4,'Private',0,1,1),(5,'Merchant',11,1,0),
+    (6,'Shop members',42,1,1);
+UPDATE fixture_category SET user_level_config='{"9":{"show":1}}' WHERE id IN (4,6);
+UPDATE fixture_category SET pid=4 WHERE id=2;
 INSERT INTO fixture_commodity (id,name,category_id,price,user_price,merchant_prices) VALUES
     (1,'Plus',1,130,119,'{"2":"110","9":"115"}'), (2,'Plus US',1,161.6,145,NULL),
     (3,'Standard',2,32,0,NULL), (4,'Variants',2,100,80,'{"2":"70"}'),
@@ -126,7 +131,17 @@ $main = $storefront('main.invalid');
 unset($main[12]); // Only the main site is allowed to sell this product.
 checkCatalog(array_keys($main) === $ids, 'Store settings differ from the main site');
 checkCatalog(array_keys($catalog(1)['list']) === [1, 2, 14] && !$catalog(3)['total'], 'Wrong category scope');
-checkCatalog(array_keys($catalog(4)['list']) === [7], 'Explicitly selected hidden category must remain configurable');
+$categories = $master->category()['data'];
+checkCatalog($categories['total'] === 2 && array_column($categories['list'], 'id') === [1, 2], 'Settings must only list public main categories');
+checkCatalog($categories['list'][1]['pid'] === null, 'Public child of hidden category must be reachable');
+checkCatalog($catalog(4)['total'] === 0, 'A stale category filter exposed hidden products');
+$group = new UserGroup();
+$group->id = 9;
+$shopService = new Shop();
+checkCatalog(array_column($shopService->getCategory($group), 'id') === [1, 2, 4], 'Main site membership visibility changed');
+$_SERVER['HTTP_HOST'] = 'shop.invalid';
+checkCatalog(array_column($shopService->getCategory($group), 'id') === [1, 2, 6], 'Substation inherited a private main category or lost its own');
+$_SERVER['HTTP_HOST'] = 'main.invalid';
 checkCatalog(array_keys($catalog(0, 1, 3)['list'] + $catalog(0, 2, 3)['list']) === $ids, 'Pagination lost a product');
 checkCatalog($rows[1]['marked_price'] === '110.00' && $rows[1]['price'] === 130.0 && !$rows[1]['user_commodity'], 'Wrong agent or retail price');
 checkCatalog($rows[3]['marked_price'] === '32.00' && $rows[14]['marked_price'] === null, 'Retail fallback or unavailable item');
@@ -165,7 +180,34 @@ checkCatalog($catalog()['list'][15]['user_commodity']['status'] === 0, 'Hidden i
 checkCatalog(DB::table('user_commodity')->where('user_id', 42)->where('status', 0)->count() === 3, 'Bulk visibility changed unlisted products');
 $_POST = ['category_id' => 4, 'status' => 0];
 $master->setCommodityAllStatus();
-checkCatalog($catalog(4)['list'][7]['user_commodity']['status'] === 0, 'Cannot manage hidden category separately');
+checkCatalog(!DB::table('user_commodity')->where('commodity_id', 7)->exists(), 'Bulk edit modified a hidden category');
+
+// 主站在代理打开页面后隐藏分类。旧记录、过期表单和全部显示都不能绕过主站的限制。
+$setting = $master->category()['data']['list'][0]['user_category'];
+DB::table('category')->where('id', 1)->update(['hide' => 1]);
+checkCatalog($master->category()['data']['total'] === 0 && !$catalog()['total'], 'Agent display setting overrode a hidden main category');
+DB::table('category')->where('id', 1)->update(['hide' => 0]);
+$_POST = ['id' => $setting['id'], 'category_id' => 1];
+$master->setCategoryStatus();
+DB::table('category')->where('id', 1)->update(['hide' => 1]);
+checkCatalog($master->category()['data']['total'] === 0 && !$catalog()['total'], 'Newly hidden category is still visible');
+foreach (['setCategoryStatus', 'setCategory', 'setCommodityAllPremium'] as $action) {
+    $_POST = ['id' => $setting['id'], 'category_id' => 1, 'status' => 1, 'premium' => 99];
+    try {
+        $master->$action();
+        throw new RuntimeException("Stale $action succeeded");
+    } catch (JSONException $e) {
+        checkCatalog($e->getMessage() === '分类不存在，请刷新网页', "Unexpected $action failure");
+    }
+}
+$_POST = ['status' => 1];
+$master->setCategoryAllStatus();
+checkCatalog(DB::table('user_category')->where('user_id', 42)->count() === 1, 'Bulk show created hidden category settings');
+DB::table('category')->where('id', 1)->update(['hide' => 0]);
+$restored = $master->category()['data']['list'][0]['user_category'];
+checkCatalog($restored['status'] === 0 && $restored['premium_fixed'] === 1.25, 'Reopening lost agent preferences');
+$master->setCategoryAllStatus();
+checkCatalog($master->category()['data']['list'][0]['user_category']['status'] === 1, 'Cannot show reopened category');
 
 // 不同规格经分类规则加价并向上取整后可能同价，此时无须标「起」。
 DB::table('commodity')->where('id', 15)->update(['config' => "[category]\nA=25.10\nB=25.20\n[sku]\nsize.small=0\nsize.large=0.10"]);
@@ -193,4 +235,4 @@ foreach ([10, 20, 50, 100] as $limit) {
     }
     checkCatalog($result['list'][120]['marked_price'] === '22.00', 'Last page lost inherited markup');
 }
-echo "Master catalog, relisting, pagination, agent prices, markup and storefront quotes passed.\n";
+echo "Master category visibility, relisting, pagination, agent prices, markup and storefront quotes passed.\n";
