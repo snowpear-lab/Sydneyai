@@ -152,8 +152,13 @@ final class MapleUpgradeDraft
                 throw new JSONException('请先用测试会员完成一笔真实升级，确认成功后再对所有买家开放');
             }
             $item->maple_upgrade = json_encode($settings, JSON_THROW_ON_ERROR);
-            $item->status = $mode === 'closed' ? 0 : 1;
-            $item->hide = $mode === 'open' ? 0 : 1;
+            // 关闭和测试只控制能否购买。已公开展示的介绍页继续显示「暂未开放」。
+            if ($mode !== 'closed') {
+                $item->status = 1;
+            }
+            if ($mode === 'open') {
+                $item->hide = 0;
+            }
             $item->save();
             // 只显示自动创建的升级分类。商家改用其他分类时不改动分类状态。
             if ($mode === 'open') {

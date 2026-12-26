@@ -345,7 +345,7 @@ namespace {
     $state = $call('publishUpgrade', ['mode' => 'trial', 'trial' => 1, 'cardId' => '2011523'] + $scope);
     $upgradeItem = Commodity::with('shared')->findOrFail($upgradeItem->id);
     check($state === ['id' => (int)$upgradeItem->id, 'mode' => 'trial', 'trial' => 1, 'cardId' => '2011523', 'verified' => false]
-        && $upgradeItem->status === 1 && (int)$upgradeItem->hide === 1 && count(Http::$requests) === $before, 'Trial mode');
+        && $upgradeItem->status === 1 && (int)$upgradeItem->hide === 0 && count(Http::$requests) === $before, 'Trial mode');
     check(MapleUpgrade::available($upgradeItem, 1) && !MapleUpgrade::available($upgradeItem) && !MapleUpgrade::available($upgradeItem, 2)
         && MapleUpgrade::openTo((int)$upgradeItem->id, 1) && !MapleUpgrade::openTo((int)$upgradeItem->id, 0), 'Trial leaked to other buyers');
     $target = MapleUpgrade::target($upgradeItem, 1);
@@ -593,7 +593,7 @@ namespace {
         'Paid order did not continue after a scope change');
     $order = $buy();
     check($call('publishUpgrade', ['mode' => 'closed'] + $scope)['mode'] === 'closed'
-        && !MapleUpgrade::openTo((int)$upgradeItem->id, 1), 'Closing the product');
+        && !MapleUpgrade::openTo((int)$upgradeItem->id, 1) && $upgradeItem->refresh()->status === 1, 'Closing the product');
     DB::table('maple_upgrade_quote')->where('trade_no', $order->trade_no)->update(['snapshot' => '{']);
     DB::table('commodity')->where('id', $upgradeItem->id)->update(['shared_code' => $directItem->shared_code, 'maple_upgrade' => null]);
     $count = count(Http::$requests);
