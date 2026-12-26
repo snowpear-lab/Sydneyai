@@ -941,6 +941,149 @@ html.shop-compact .shop-nav__right {
     color: var(--uc-ink);
 }
 
+.upgrade-form {
+    display: grid;
+    align-content: start;
+    gap: 20px;
+    min-width: 0;
+}
+
+.upgrade-form [hidden] {
+    display: none !important;
+}
+
+.upgrade-step {
+    display: grid;
+    gap: 12px;
+    justify-items: start;
+    min-width: 0;
+}
+
+.upgrade-step > div,
+.upgrade-step > textarea {
+    width: 100%;
+    min-width: 0;
+}
+
+.upgrade-step[open] > :not(summary) {
+    margin-top: 12px;
+}
+
+.upgrade-step h2,
+.upgrade-step summary {
+    margin: 0;
+    color: var(--uc-ink);
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.upgrade-step summary {
+    padding-block: 10px;
+    cursor: pointer;
+}
+
+.upgrade-form p {
+    margin: 0;
+    color: var(--uc-ink);
+    line-height: 1.65;
+}
+
+.upgrade-form a:not(.chip) {
+    color: var(--uc-ink);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+
+.upgrade-form .form-control {
+    border-color: rgba(128, 128, 128, .75) !important;
+}
+
+.upgrade-form .pay {
+    border-color: rgba(128, 128, 128, .45);
+}
+
+.upgrade-form .form-label {
+    margin: 0;
+    color: var(--uc-ink);
+}
+
+.upgrade-form :is(input:not([type=checkbox]), select, textarea) {
+    font-size: 16px;
+}
+
+.upgrade-form .upgrade-risk {
+    padding-inline-start: 12px;
+    border-inline-start: 3px solid #c8383e;
+}
+
+.upgrade-consent {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    color: var(--uc-ink);
+    line-height: 1.65;
+    cursor: pointer;
+}
+
+.upgrade-consent input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: .25em;
+}
+
+.upgrade-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.upgrade-row select {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+
+.upgrade-form :is(.chip, .pay):disabled {
+    opacity: .55;
+    cursor: not-allowed;
+}
+
+.upgrade-form .upgrade-status {
+    font-weight: 600;
+}
+
+.upgrade-form .upgrade-status:empty {
+    display: none;
+}
+
+.upgrade-form .upgrade-status[data-state=error] {
+    color: #c8383e;
+    color: color-mix(in srgb, #e5484d 74%, var(--uc-ink));
+}
+
+.upgrade-form .upgrade-total {
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+.upgrade-form .pay-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+}
+
+.upgrade-form .pay {
+    text-align: start;
+}
+
+.upgrade-form .pay small {
+    display: block;
+    margin-top: 2px;
+}
+
+.upgrade-form :focus-visible {
+    outline: 2px solid var(--uc-ink);
+    outline-offset: 3px;
+}
+
 /* 商品图按原比例完整显示：卡片不跟右侧一起拉高（规格一多下面会空一大块），
    也不裁切填满（会把图上的文字和主体切掉）。桌面版往下滚时图片停在顶部（#1175） */
 .acg-cover {

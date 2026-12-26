@@ -42,6 +42,7 @@ namespace {
     $connection->statement('ALTER TABLE fixture_category ADD COLUMN icon text');
     $connection->statement('ALTER TABLE fixture_order ADD COLUMN pay_cost real');
     $connection->statement('ALTER TABLE fixture_order ADD COLUMN pay_url text');
+    $connection->statement('ALTER TABLE fixture_order ADD COLUMN password text');
     $connection->statement('ALTER TABLE fixture_pay ADD COLUMN cost real default 0');
     $connection->statement('ALTER TABLE fixture_pay ADD COLUMN cost_type int default 0');
     \Kernel\Util\Lang::reset('zh-cn');
@@ -72,18 +73,19 @@ namespace {
         ],
     ];
     $fees = ['currency' => 'USDT', 'openFeeUsdt' => '0.50', 'cardRechargeFeeRate' => '0'];
-    $offer = ['account' => $direct->id, 'confirm' => true, 'pricing' => 'regional_20',
+    $offer = ['account' => $direct->id, 'confirm' => true, 'pricing' => 'regional_10',
         'currency' => 'CNY', 'autoRechargeCapUsd' => '600.00'];
     $before = count(Http::$requests);
-    rejects(fn() => $call('publishUpgrade', $offer), '暂未开放');
+    rejects(fn() => $call('publishUpgrade', $offer), '开放范围');
+    rejects(fn() => $call('publishUpgrade', ['mode' => 'open', 'confirm' => false] + $offer), '确认');
     $wrongPlan = ['planId' => 'subscription-upgrade', 'checkoutCountry' => 'PH', 'quantity' => 1];
     rejects(fn() => $call('publish', $wrongPlan + $offer), '发码');
     rejects(fn() => \App\Service\MapleCardRequest::build('createCdks', $wrongPlan), '发码');
-    rejects(fn() => \App\Service\MapleCardRequest::build('upgrade', $wrongPlan), '暂未开放');
+    rejects(fn() => \App\Service\MapleCardRequest::build('upgrade', $wrongPlan), '已付款订单');
     rejects(fn() => \App\Service\MapleUpgradeTask::read(['job' => ['id' => 'wrong', 'status' => 'succeeded']], 'original'), '编号');
     rejects(fn() => \App\Service\MapleUpgradeTask::read(['status' => 'succeeded'], 'original'), '编号');
     rejects(fn() => $call('saveUpgradeDraft', ['autoRechargeCapUsd' => '600.01'] + $offer), '上限');
-    rejects(fn() => $call('saveUpgradeDraft', ['pricing' => 'fixed'] + $offer), '20%');
+    rejects(fn() => $call('saveUpgradeDraft', ['pricing' => 'fixed'] + $offer), '10%');
     rejects(fn() => $call('saveUpgradeDraft', ['confirm' => false] + $offer), '确认');
     rejects(fn() => MapleUpgrade::autoRechargeCap('600.01'), '上限');
     check(MapleUpgrade::manualCardAmount('1000') === '1000.00', 'Manual card limit changed');
@@ -98,18 +100,18 @@ namespace {
         return $call('previewUpgrade', ['account' => $direct->id, 'principal' => $principal]);
     };
     $estimate = $preview('10');
-    check($estimate['base'] === '89.04' && $estimate['cost'] === '74.20' && $estimate['factor'] === '7.000000'
+    check($estimate['base'] === '81.62' && $estimate['cost'] === '74.20' && $estimate['factor'] === '7.000000'
         && !str_contains(json_encode($estimate), 'private-fixture') && !isset($estimate['token']), 'Preview or data minimization error');
     $direct->currency_rate = '6.7';
     $direct->save();
     $estimate = $preview('10.00');
-    check($estimate['base'] === '85.22' && $estimate['cost'] === '71.02'
+    check($estimate['base'] === '78.12' && $estimate['cost'] === '71.02'
         && $estimate['openingFee'] === '0.50' && $estimate['serviceFee'] === '0.10',
         'Upgrade preview should use the USDT wallet fees at 6.7');
     $direct->currency_rate = '7';
     $direct->save();
-    check($preview('600')['base'] === '5045.04', 'Exact cap was rejected');
-    check($preview('10.006548')['base'] === '89.10', 'Markup truncated before conversion');
+    check($preview('600')['base'] === '4624.62', 'Exact cap was rejected');
+    check($preview('10.006548')['base'] === '81.67', 'Markup truncated before conversion');
     check(!DB::schema()->hasTable('maple_upgrade_quote'), 'Preview created payable storage');
     Http::$responses[] = ['planRegions' => []] + $plans;
     rejects(fn() => $call('saveUpgradeDraft', $offer), '地区');
@@ -132,6 +134,10 @@ namespace {
     check($call('saveUpgradeDraft', $offer) === array_replace($draft, ['created' => false])
         && DB::table('category')->where('name', 'ChatGPT 会员升级')->count() === 1
         && DB::table('commodity')->where('shared_code', 'like', 'upgrade:%')->count() === 1, 'Draft duplicated');
+    DB::table('commodity')->where('id', $draft['id'])->update(['maple_upgrade' => str_replace('regional_10', 'regional_20', $upgradeItem->maple_upgrade)]);
+    Http::$responses[] = $plans;
+    check($call('saveUpgradeDraft', $offer)['created'] === false, 'Draft saved at the previous markup was rejected');
+    DB::table('commodity')->where('id', $draft['id'])->update(['maple_upgrade' => $upgradeItem->maple_upgrade]);
     foreach (array_slice(Http::$requests, $before) as [$req, , , $level]) {
         check($req->getMethod() === 'GET' && !$level && preg_match('#/(upgrades/config|cards/wallet)$#D', $req->getUri()->getPath()),
             'Draft or preview sent a chargeable request or held a lock');
@@ -146,7 +152,7 @@ namespace {
     $upgradeItem->status = 1;
     $upgradeItem->save();
     rejects(fn() => $orders->trade($buyer, null, $map), '暂未开放');
-    rejects(fn() => MapleUpgradeQuote::prepare($upgradeItem, 1, $billing, 'pro5x', $priceData, $plans, $fees, time() + 300), '暂未开放');
+    rejects(fn() => MapleUpgradeQuote::query($upgradeItem, 1, ['secret_payload' => 'private-fixture', 'authorized' => '1']), '暂未开放');
     check($stores->getItemStock($upgradeItem, $direct, $upgradeItem->shared_code) === '0'
         && !$stores->inventoryState($direct, $upgradeItem, 0, 1, '') && $stores->inventory($direct, $upgradeItem)['stock'] === 0,
         'Draft incorrectly available after status toggle');
@@ -281,7 +287,6 @@ namespace {
     $connection->rollBack();
     echo "Read-only upgrade detail, legacy descriptions and ordinary subscription checks passed.\n";
 
-    // Server-verified numeric fixtures are isolated to this SQLite database. No public route can mint a quote.
     $upgradeItem->maple_upgrade = json_encode(['draft' => false] + MapleUpgrade::draftSettings());
     $upgradeItem->stock = 1;
     $upgradeItem->hide = 0;
@@ -292,10 +297,10 @@ namespace {
     rejects(fn() => $stores->getValuation($upgradeItem, $direct, $upgradeItem->shared_code, 1), '报价');
     $calculate = static fn($price, $account, $wallet) => MapleUpgradePricing::calculate($upgradeItem, $account, 'pro5x', $price, $plans, $wallet);
     $p = $calculate($priceData, $accountData, $fees);
-    check($p['base'] === '89.04' && $p['cost'] === '74.20', 'Markup must include service and opening reserve');
+    check($p['base'] === '81.62' && $p['cost'] === '74.20', 'Markup must include service and opening reserve');
     check($calculate(['amountUsd' => '12.44'] + $priceData, $accountData, ['cardRechargeFeeRate' => '0.012345'] + $fees)['cost'] === '92.36',
         'Recharge fee truncated early');
-    check($calculate($priceData, $accountData, ['openFeeUsdt' => '0.60'] + $fees)['base'] === '89.88', 'Wallet fee not refreshed');
+    check($calculate($priceData, $accountData, ['openFeeUsdt' => '0.60'] + $fees)['base'] === '82.39', 'Wallet fee not refreshed');
     rejects(fn() => $calculate($priceData, $accountData, ['openFeeUsdt' => null] + $fees), '费用');
     rejects(fn() => $calculate($priceData, $accountData, ['cardRechargeFeeRate' => '1'] + $fees), '费率');
     rejects(fn() => $calculate($priceData, $accountData, ['currency' => 'CNY'] + $fees), '结算币种');
@@ -322,125 +327,278 @@ namespace {
     $legacy->maple_upgrade = json_encode($settings, JSON_THROW_ON_ERROR);
     $legacyPrice = static fn($fee) => MapleUpgradePricing::calculate($legacy, $accountData, 'pro5x', $priceData, $plans, ['openFeeUsdt' => $fee] + $fees);
     $estimate = $legacyPrice('0.50');
-    check($estimate['openingFee'] === '0.50' && $estimate['cost'] === '71.02' && $estimate['base'] === '85.22',
+    check($estimate['openingFee'] === '0.50' && $estimate['cost'] === '71.02' && $estimate['base'] === '78.12',
         'Legacy upgrades must use the wallet opening fee');
-    check($legacyPrice('0.60')['base'] === '86.03', 'Legacy upgrade ignored a change to the wallet fee');
+    check($legacyPrice('0.60')['base'] === '78.86', 'Legacy upgrade ignored a change to the wallet fee');
     rejects(fn() => $legacyPrice(null), '费用');
     check(!str_contains(json_encode(MapleUpgrade::redactWidget(['authSessionJson' => ['value' => 'private-fixture']])), 'private-fixture'), 'Legacy widget exposure');
     echo "Hidden draft, rollback, fee preview, precise markup, stock, regional pricing and cap checks passed.\n";
 
-    Context::set(\App\Consts\User::SESSION, $buyer);
-    $api = new \App\Controller\User\Api\Maple();
-    $query = static function (array $params) use ($api, $upgradeItem) {
-        $_POST = ['item_id' => $upgradeItem->id] + $params;
-        return $api->upgradeQuote()['data'];
-    };
+    // Access modes: a hidden trial for one member, and no public opening before a real success.
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+    $scope = ['account' => $direct->id, 'confirm' => true, 'cardId' => ''];
+    rejects(fn() => $call('publishUpgrade', ['mode' => 'open'] + $scope), '真实升级');
+    rejects(fn() => $call('publishUpgrade', ['mode' => 'trial', 'trial' => 999] + $scope), '会员 ID');
+    rejects(fn() => $call('publishUpgrade', ['mode' => 'trial', 'trial' => 1, 'cardId' => 'a b'] + $scope), '虚拟卡');
     $before = count(Http::$requests);
-    rejects(fn() => $query([]), '暂未开放');
-    rejects(fn() => $query(['secret_payload' => 'private-fixture']), '暂未开放');
-    rejects(fn() => $query(['maple_country' => 'PH', 'amount' => '89.04', 'targetPlan' => 'pro5x']), '暂未开放');
-    check(count(Http::$requests) === $before && Http::$responses === [], 'Public route queried an account');
+    $state = $call('publishUpgrade', ['mode' => 'trial', 'trial' => 1, 'cardId' => '2011523'] + $scope);
+    $upgradeItem = Commodity::with('shared')->findOrFail($upgradeItem->id);
+    check($state === ['id' => (int)$upgradeItem->id, 'mode' => 'trial', 'trial' => 1, 'cardId' => '2011523', 'verified' => false]
+        && $upgradeItem->status === 1 && (int)$upgradeItem->hide === 1 && count(Http::$requests) === $before, 'Trial mode');
+    check(MapleUpgrade::available($upgradeItem, 1) && !MapleUpgrade::available($upgradeItem) && !MapleUpgrade::available($upgradeItem, 2)
+        && MapleUpgrade::openTo((int)$upgradeItem->id, 1) && !MapleUpgrade::openTo((int)$upgradeItem->id, 0), 'Trial leaked to other buyers');
+    $target = MapleUpgrade::target($upgradeItem, 1);
+
+    $authorization = '{"accessToken":"private-fixture"}';
+    $api = new \App\Controller\User\Api\Maple();
+    (new \ReflectionProperty($api, 'order'))->setValue($api, $orders);
+    $request = new class extends \Kernel\Context\Abstract\Request {
+        public function __construct() {}
+        public function post(?string $key = null, int $flags = 0): mixed { return $_POST[$key] ?? null; }
+    };
+    (new \ReflectionProperty($api, 'request'))->setValue($api, $request);
+    $post = static function (string $action, array $params) use ($api, $upgradeItem) {
+        // Each step is throttled per address. The limit itself is checked separately.
+        array_map('unlink', glob(BASE_PATH . '/runtime/throttle/*') ?: []);
+        $_POST = ['item_id' => $upgradeItem->id] + $params;
+        return $api->$action()['data'];
+    };
+    Context::set(\App\Consts\User::SESSION, null);
+    rejects(fn() => $post('upgradeQuote', ['secret_payload' => $authorization, 'authorized' => '1']), '暂未开放');
+    rejects(fn() => $post('upgradeResume', ['trade_no' => '1']), '暂未开放');
+    Context::set(\App\Consts\User::SESSION, $buyer);
+    rejects(fn() => $post('upgradeQuote', ['secret_payload' => $authorization]), '授权');
+    rejects(fn() => $post('upgradeQuote', ['secret_payload' => 'x', 'authorized' => '1']), '会话');
+    check(count(Http::$requests) === $before && Http::$responses === [], 'Closed or invalid request queried an account');
     check(MapleUpgradePricing::account($billing, MapleUpgrade::config($upgradeItem)) === $accountData, 'Billing region detection');
     rejects(fn() => MapleUpgradePricing::account(['currentPlan' => 'plus'], MapleUpgrade::config($upgradeItem)), '账单地区');
     rejects(fn() => MapleUpgradePricing::account(['billingAddress' => ['country' => 'US']] + $billing, MapleUpgrade::config($upgradeItem)), '不一致');
     check(array_keys(MapleUpgradePricing::targets($upgradeItem, $accountData, $plans)) === ['pro5x', 'pro20x'], 'Ineligible upgrade target');
-    rejects(fn() => MapleUpgradeQuote::prepare($upgradeItem, 1, $billing, 'plus', $priceData, $plans, $fees, time() + 300), '无法升级');
-    rejects(fn() => MapleUpgradeQuote::prepare($upgradeItem, 1, $billing, 'pro5x', $priceData, $plans, $fees, time() - 1), '失效');
-    $makeQuote = static function () use ($upgradeItem, $buyer, $billing, $plans, $priceData, $fees): array {
-        $ready = MapleUpgradeQuote::prepare($upgradeItem, (int)$buyer->id, $billing, 'pro5x', ['quote' => $priceData],
-            $plans, $fees, time() + 600);
-        check($ready['amount'] === '89.04' && $ready['currency'] === 'CNY' && $ready['country'] === 'PH'
-            && $ready['remaining'] > 0 && $ready['remaining'] <= 300 && !str_contains(json_encode($ready), 'private-fixture')
-            && !isset($ready['cost']) && !isset($ready['principal']) && !isset($ready['sealed']), 'Quote mismatch');
-        return ['maple_quote_token' => $ready['token'], 'maple_country' => 'PH', 'maple_target' => 'pro5x',
-            'maple_expected' => '89.04', 'maple_confirmed' => '1', 'maple_payable' => '89.04'];
-    };
-    rejects(fn() => $orders->trade($buyer, null, $map), '报价');
-    $quote = $makeQuote();
+
+    // Asynchronous account check and quote. The session is sent only by the two documented free lookups.
+    $job = static fn(string $id, string $status, array $result = []) => ['job' => compact('id', 'status', 'result')];
     $stateKey = 'maple_settlement_' . $upgradeItem->id;
+    $detect = static function () use ($post, $job, $billing, $plans, $authorization): array {
+        Http::$responses = [$job('check_1', 'queued')];
+        $first = $post('upgradeQuote', ['secret_payload' => $authorization, 'authorized' => '1']);
+        check($first['status'] === 'checking', 'Account check state');
+        Http::$responses = [$job('check_1', 'running')];
+        check($post('upgradeQuote', ['maple_quote_token' => $first['token']])['status'] === 'checking', 'Account polling');
+        Http::$responses = [$job('check_1', 'succeeded', ['account' => $billing]), $plans];
+        $ready = $post('upgradeQuote', ['maple_quote_token' => $first['token']]);
+        check($ready['status'] === 'select' && $ready['targets'] === ['pro5x', 'pro20x'] && $ready['country'] === 'PH', 'Account result');
+        return $ready;
+    };
+    $makeQuote = static function (array $price = []) use ($post, $job, $detect, $plans, $fees, $priceData, $stateKey): array {
+        $token = $detect()['token'];
+        rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'plus']), '套餐');
+        Http::$responses = [$job('quote_1', 'queued')];
+        check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'quoting', 'Quote state');
+        Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $price + $priceData]), $plans, $fees];
+        $ready = $post('upgradeQuote', ['maple_quote_token' => $token]);
+        check($ready['status'] === 'ready' && $ready['currency'] === 'CNY' && $ready['remaining'] > 0 && $ready['remaining'] <= 300
+            && !str_contains(json_encode($ready), 'private-fixture') && !isset($ready['cost']) && !isset($ready['principal']), 'Quote mismatch');
+        check(!str_contains(json_encode(Session::get($stateKey)), 'private-fixture'), 'Plaintext session');
+        return ['maple_quote_token' => $ready['token'], 'maple_country' => 'PH', 'maple_target' => 'pro5x',
+            'maple_expected' => $ready['amount'], 'maple_confirmed' => '1', 'maple_payable' => $ready['amount']];
+    };
+    $files = static fn(): array => glob(BASE_PATH . '/runtime/maple-upgrade/*.json') ?: [];
+    $sent = static fn(): array => array_values(array_filter(array_slice(Http::$requests, $before),
+        static fn($row) => $row[0]->getMethod() === 'POST' && str_ends_with($row[0]->getUri()->getPath(), '/wholesale/upgrades')));
+    $stored = static fn(Order $order): string => json_encode([$order->getAttributes(), DB::table('maple_upgrade_quote')->get(),
+        DB::table('maple_upgrade_issue')->get(), array_map('file_get_contents', $files())]);
+
+    rejects(fn() => $orders->trade($buyer, null, $map), '报价');
+    $token = $detect()['token'];
+    rejects(fn() => $orders->trade($buyer, null, ['maple_quote_token' => $token, 'maple_confirmed' => '1'] + $map), '报价');
+    Http::$responses = [$job('wrong', 'succeeded', [])];
+    Session::set($stateKey, ['job' => 'expected'] + array_diff_key(Session::get($stateKey), ['price' => true, 'job' => true]));
+    rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '编号');
+    Http::$responses = [$job('expected', 'failed')];
+    rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '重新检测');
+    for ($i = 0; $i < 7; $i++) {
+        $_POST = ['item_id' => $upgradeItem->id, 'secret_payload' => 'x', 'authorized' => '1'];
+        rejects(fn() => $api->upgradeQuote(), $i < 6 ? '会话' : '频繁');
+    }
+
+    $quote = $makeQuote();
     $readyState = Session::get($stateKey);
-    check(!str_contains(json_encode($readyState), 'private-fixture'), 'Plaintext session');
-    $invalid = [
+    foreach ([
         ['maple_quote_token' => 'wrong'], ['maple_expected' => '0.01'], ['maple_confirmed' => '0'],
         ['maple_country' => 'US'], ['maple_target' => 'pro20x'], ['maple_payable' => '0.01'],
         ['coupon' => 'random'], ['num' => 2], ['sku' => ['tier' => '2']],
-    ];
-    foreach ($invalid as $change) {
+    ] as $change) {
         rejects(fn() => $orders->trade($buyer, null, $change + $quote + $map));
     }
-    rejects(fn() => MapleUpgradeQuote::confirmed($upgradeItem, 0, $quote), '失效');
+    rejects(fn() => MapleUpgradeQuote::confirmed($upgradeItem, 0, $quote), '暂未开放');
     $_SERVER['HTTP_HOST'] = 'other.invalid';
     rejects(fn() => MapleUpgradeQuote::confirmed($upgradeItem, 1, $quote), '失效');
     $_SERVER['HTTP_HOST'] = 'fixture.invalid';
+    Session::set($stateKey, ['price' => ['expires' => time() - 1] + $readyState['price']] + $readyState);
+    rejects(fn() => $orders->trade($buyer, null, $quote + $map), '失效');
     Session::set($stateKey, ['expires' => time() - 1] + $readyState);
     rejects(fn() => $orders->trade($buyer, null, $quote + $map), '失效');
+    check(Session::get($stateKey) === null, 'Expired authorization retained');
     Session::set($stateKey, $readyState);
     $direct->currency_rate = '8';
     $direct->save();
     rejects(fn() => $orders->trade($buyer, null, $quote + $map), '失效');
     $direct->currency_rate = '7';
     $direct->save();
-    $originalBalance = $buyer->refresh()->balance;
     $buyer->balance = 1;
     $buyer->save();
     rejects(fn() => $orders->trade($buyer, null, $quote + $map), '余额');
-    check(!glob(BASE_PATH . '/runtime/maple-upgrade/*.json') && DB::table('maple_upgrade_quote')->count() === 0, 'Rollback retained authorization');
-    $buyer->balance = $originalBalance;
+    check($files() === [] && DB::table('maple_upgrade_quote')->count() === 0, 'Rollback retained authorization');
+    $buyer->balance = 1000;
     $buyer->save();
+    check($sent() === [], 'Unpaid order submitted an upgrade');
+
+    // Balance payment, single submission after commit, then a successful task.
+    Http::$responses = [$job('upg_1', 'queued')];
     $result = $orders->trade($buyer, null, $quote + $map);
-    $paidOrder = Order::query()->where('trade_no', $result['tradeNo'])->firstOrFail();
-    check($result['delivery_pending'] && $paidOrder->status === 1 && $paidOrder->delivery_status === 0 && $paidOrder->amount == 89.04
-        && $paidOrder->rent == 74.20 && $buyer->refresh()->balance === 5.18 && count(Http::$requests) === $before
-        && str_contains($paidOrder->shared_error, '退款') && DB::table('maple_upgrade_issue')->count() === 0,
-        'Paid fixture amount or hold mismatch');
-    check(MapleUpgradeQuote::forOrder($paidOrder)['payable'] === '89.04', 'Snapshot amount mismatch');
-    check(!glob(BASE_PATH . '/runtime/maple-upgrade/*.json')
-        && !str_contains(json_encode([$paidOrder->getAttributes(), DB::table('maple_upgrade_quote')->get(),
-            DB::table('maple_upgrade_issue')->get(), $result]), 'private-fixture'), 'Private field persisted');
+    $order = Order::query()->where('trade_no', $result['tradeNo'])->firstOrFail();
+    [$submitted] = $sent();
+    $body = json_decode((string)$submitted[0]->getBody(), true);
+    check($submitted[3] === 0 && $body === [
+        'clientOrderId' => $order->trade_no, 'planId' => 'subscription-upgrade', 'checkoutCountry' => 'PH',
+        'cancelAutoRenew' => true, 'deletePaymentCard' => true, 'upgradePath' => 'plus_to_pro5x',
+        'autoOpenCard' => true, 'autoRechargeCard' => true, 'autoRechargeCapUsd' => 10, 'cardId' => 2011523,
+        'authSessionJson' => $authorization,
+    ], 'Upgrade request differs from the documented payload');
+    check($result['delivery_pending'] && $order->status === 1 && $order->delivery_status === 0 && $order->amount == 81.62
+        && $order->rent == 74.20 && $buyer->refresh()->balance === 918.38 && $order->shared_error === MapleUpgrade::RUNNING
+        && $order->secret === MapleUpgrade::WAITING, 'Paid order state');
+    check($files() === [] && Session::get($stateKey) === null && !str_contains($stored($order) . json_encode($result), 'private-fixture'),
+        'Authorization retained after submission');
+    rejects(fn() => (new \ReflectionMethod(\App\Util\OrderRefund::class, 'assertRefundable'))->invoke(null, $order), '暂不能退款');
     Session::set($stateKey, $readyState);
     rejects(fn() => $orders->trade($buyer, null, $quote + $map), '已创建订单');
-    // A historical job can be reconciled with a read-only request. No order submits an upgrade.
-    DB::table('maple_upgrade_issue')->insert([
-        'reference' => 'order:' . $paidOrder->trade_no, 'shared_id' => $direct->id, 'product' => $upgradeItem->shared_code,
-        'task_id' => 'upgrading', 'result' => '{}', 'created_at' => date('Y-m-d H:i:s'),
-    ]);
-    $paidOrder->shared_error = MapleUpgrade::RUNNING;
-    $paidOrder->save();
-    Http::$responses[] = ['job' => ['id' => 'upgrading', 'status' => 'succeeded']];
-    MapleUpgrade::refreshTask($paidOrder);
-    check($paidOrder->delivery_status === 1 && !str_contains($paidOrder->secret, 'private-fixture'), 'Successful job not delivered');
-    check(count(Http::$requests) === $before + 1 && lastHttp()[0]->getMethod() === 'GET', 'Unexpected submission');
-    echo "Simulated 89.04 debit, binding, rollback, replay, privacy and historical status lookup passed.\n";
+    check(count($sent()) === 1 && MapleUpgrade::submitForOrder($order)->shared_error === MapleUpgrade::RUNNING && count($sent()) === 1,
+        'Repeated submission');
+    Http::$responses = [$job('upg_1', 'succeeded')];
+    MapleUpgrade::refreshTask($order);
+    check($order->delivery_status === 1 && $order->shared_error === null && lastHttp()[0]->getMethod() === 'GET'
+        && str_ends_with(lastHttp()[0]->getUri()->getPath(), '/upgrades/upg_1'), 'Successful task not delivered');
+    echo "Trial access, asynchronous quote, 81.62 debit, documented submission, replay and privacy passed.\n";
 
+    // Gateway payment. Fees are confirmed before checkout and duplicate notifications are rejected.
     DB::table('pay')->where('id', 2)->update(['cost_type' => 1, 'cost' => 0.025]);
+    $buy = static function () use ($orders, $buyer, $makeQuote, $map): Order {
+        $quote = $makeQuote();
+        rejects(fn() => $orders->trade($buyer, null, ['pay_id' => 2] + $quote + $map), '实付');
+        $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '83.66'] + $quote + $map);
+        return Order::query()->where('trade_no', $purchase['tradeNo'])->firstOrFail();
+    };
+    $notify = static fn(Order $order, string $amount = '83.66') => $gateway->callback($order->trade_no,
+        ['trade_no' => $order->trade_no, 'amount' => $amount]);
+    $order = $buy();
+    $count = count($sent());
+    check($order->amount == 83.66 && $order->status === 0 && count($files()) === 1
+        && !str_contains($stored($order), 'private-fixture'), 'Gateway order or plaintext authorization');
+    rejects(fn() => $notify($order, '81.62'));
+    check(count($sent()) === $count, 'Wrong amount submitted an upgrade');
+    Http::$responses = [$job('upg_2', 'failed')];
+    check($notify($order) === 'accepted' && count($sent()) === $count + 1 && $files() === [], 'Gateway submission');
+    check($order->refresh()->status === 1 && $order->delivery_status === 0 && str_contains($order->shared_error, '核对退款')
+        && !MapleUpgrade::resumable($order), 'Failed task state');
+    rejects(fn() => $notify($order));
+    check(count($sent()) === $count + 1, 'Duplicate notification submitted twice');
+
+    // Late payment is accounted for, never submitted, and can continue with a new authorization at the same price.
+    $order = $buy();
+    DB::table('maple_upgrade_quote')->where('trade_no', $order->trade_no)->update(['expires_at' => time() - 1]);
+    $count = count($sent());
+    check(!MapleUpgradeQuote::payable($order) && $notify($order) === 'accepted' && count($sent()) === $count, 'Late payment submitted');
+    check($order->refresh()->status === 1 && $order->shared_error === MapleUpgrade::REAUTHORIZE && $order->secret === MapleUpgrade::RESUME
+        && MapleUpgrade::resumable($order) && $files() === [], 'Late payment state');
+    $resume = static fn(array $quote, ?string $no = null) => $post('upgradeResume', ['trade_no' => $no ?? $order->trade_no] + $quote);
+    rejects(fn() => $resume($makeQuote(['amountUsd' => '11.00'])), '高于原订单');
+    rejects(fn() => $resume($makeQuote(), '1'), '不正确');
+    DB::table('order')->where('id', $order->id)->update(['owner' => 2]);
+    rejects(fn() => $resume($makeQuote()), '不正确');
+    DB::table('order')->where('id', $order->id)->update(['owner' => 0, 'password' => 'fixture-pass']);
+    rejects(fn() => $resume(['password' => 'wrong'] + $makeQuote()), '不正确');
+    check(count($sent()) === $count, 'Unauthorized resume submitted');
+    $balance = $buyer->refresh()->balance;
+    // An explicit upstream rejection leaves the order resumable, with a new request number next time.
+    $refuse = static fn(string $code) => new \GuzzleHttp\Psr7\Response(402, [], json_encode(['error' => ['code' => $code]]));
     $quote = $makeQuote();
-    $online = ['pay_id' => 2, 'maple_payable' => '91.26'] + $quote + $map;
-    rejects(fn() => $orders->trade($buyer, null, ['maple_payable' => '89.04'] + $online), '实付');
-    $purchase = $orders->trade($buyer, null, $online);
-    $order = Order::query()->where('trade_no', $purchase['tradeNo'])->firstOrFail();
-    check($order->amount == 91.26 && $order->gateway_amount == 91.26 && $order->status === 0, 'Gateway charge mismatch');
-    $callback = ['trade_no' => $order->trade_no, 'amount' => '91.26'];
-    rejects(fn() => $gateway->callback($order->trade_no, ['amount' => '89.04'] + $callback));
-    $count = count(Http::$requests);
-    check($gateway->callback($order->trade_no, $callback) === 'accepted' && $order->refresh()->delivery_status === 0
-        && $order->status === 1 && count(Http::$requests) === $count && str_contains($order->shared_error, '退款'), 'Gateway hold');
-    rejects(fn() => $gateway->callback($order->trade_no, $callback));
-    $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '91.26'] + $makeQuote() + $map);
-    $trade = $purchase['tradeNo'];
-    DB::table('maple_upgrade_quote')->where('trade_no', $trade)->update(['expires_at' => time() - 1]);
-    $count = count(Http::$requests);
-    check($gateway->callback($trade, ['trade_no' => $trade, 'amount' => '91.26']) === 'accepted', 'Late notification must be accounted');
-    $order = Order::query()->where('trade_no', $trade)->firstOrFail();
-    check($order->status === 1 && $order->delivery_status === 0 && count(Http::$requests) === $count
-        && !glob(BASE_PATH . '/runtime/maple-upgrade/*.json') && Http::$responses === [], 'Late payment charged upstream');
-    check(str_contains($order->shared_error, '过期'), 'Expired quote not identified');
-    $purchase = $orders->trade($buyer, null, ['pay_id' => 2, 'maple_payable' => '91.26'] + $makeQuote() + $map);
-    $trade = $purchase['tradeNo'];
-    DB::table('maple_upgrade_quote')->where('trade_no', $trade)->update(['snapshot' => '{']);
+    Http::$responses = [$refuse('INSUFFICIENT_CARD_WALLET_BALANCE')];
+    $answer = $resume(['password' => 'fixture-pass'] + $quote);
+    check($answer['resumable'] && $order->refresh()->status === 1 && str_starts_with($order->shared_error, MapleUpgrade::REFUSED)
+        && str_contains($order->shared_error, '余额') && $files() === []
+        && !DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->exists(), 'Rejected submission state');
+    $quote = $makeQuote();
+    // A network failure is uncertain. It is never resubmitted or refunded until the merchant reconciles it.
+    Http::$responses = [static fn() => throw new \RuntimeException('timeout')];
+    $answer = $resume(['password' => 'fixture-pass'] + $quote);
+    $requests = array_map(static fn($row) => json_decode((string)$row[0]->getBody(), true)['clientOrderId'], array_slice($sent(), $count));
+    check($requests === [$order->trade_no . '-2', $order->trade_no . '-3'], 'Resumed request numbers');
+    check(!$answer['resumable'] && $order->refresh()->shared_error === MapleUpgrade::RUNNING && $buyer->refresh()->balance === $balance,
+        'Uncertain submission state');
+    rejects(fn() => $resume(['password' => 'fixture-pass'] + $makeQuote()), '无需重新授权');
+    $check = static fn(array $input) => $call('reconcileUpgrade', ['account' => $direct->id, 'confirm' => true, 'tradeNo' => $order->trade_no] + $input);
+    rejects(fn() => $check(['notSubmitted' => true]), '两分钟');
+    rejects(fn() => $check(['notSubmitted' => true, 'taskId' => 'upg_3']), '只能选一项');
+    Http::$responses = [['job' => ['id' => 'upg_3', 'status' => 'running', 'clientOrderId' => 'another']]];
+    rejects(fn() => $check(['taskId' => 'upg_3']), '其他订单');
+    Http::$responses = [['job' => ['id' => 'upg_3', 'status' => 'running', 'clientOrderId' => $order->trade_no . '-3']], $job('upg_3', 'running')];
+    array_map('unlink', glob(BASE_PATH . '/runtime/throttle/*') ?: []);
+    check($check(['taskId' => 'upg_3'])['status'] === MapleUpgrade::RUNNING, 'Task association');
+    array_map('unlink', glob(BASE_PATH . '/runtime/throttle/*') ?: []);
+    Http::$responses = [$job('upg_3', 'succeeded')];
+    check($check([])['delivered'] && $order->refresh()->delivery_status === 1, 'Reconciled task not delivered');
+    $order = $buy();
+    Http::$responses = [static fn() => throw new \RuntimeException('timeout')];
+    $notify($order);
+    DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->update(['created_at' => '2026-01-01 00:00:00']);
+    $check = static fn(array $input) => $call('reconcileUpgrade', ['account' => $direct->id, 'confirm' => true, 'tradeNo' => $order->trade_no] + $input);
+    $check(['notSubmitted' => true]);
+    check(MapleUpgrade::resumable($order->refresh()), 'Released order cannot be refunded or resumed');
+    // The process stopped after recording payment, before submitting.
+    DB::table('order')->where('id', $order->id)->update(['shared_error' => MapleUpgrade::PENDING, 'secret' => MapleUpgrade::SUBMITTING,
+        'pay_time' => '2026-01-01 00:00:00']);
+    array_map('unlink', glob(BASE_PATH . '/runtime/throttle/*') ?: []);
+    $row = $order->refresh()->getAttributes();
+    MapleUpgrade::refreshRow($row);
+    check($row['secret'] === MapleUpgrade::RESUME && $order->refresh()->shared_error === MapleUpgrade::REAUTHORIZE, 'Interrupted payment');
+    echo "Gateway fees, duplicate and late payment, reauthorization, rejection, timeout and reconciliation passed.\n";
+
+    // A member order is held if review is required. Changing the access scope does not affect an open order.
+    $GLOBALS['review'] = true;
+    $order = $buy();
+    $count = count($sent());
+    $notify($order);
+    check($order->refresh()->status === 1 && $order->shared_error === null && $order->delivery_status === 0 && count($sent()) === $count,
+        'Reviewed order was submitted');
+    $GLOBALS['review'] = false;
+    $order = $buy();
+    $state = $call('publishUpgrade', ['mode' => 'open'] + $scope);
+    check($state['mode'] === 'open' && $state['verified'] && $state['cardId'] === ''
+        && (int)DB::table('category')->where('name', 'ChatGPT 会员升级')->value('hide') === 0
+        && MapleUpgrade::openTo((int)$upgradeItem->id, 0), 'Public opening');
+    check(MapleUpgrade::target($upgradeItem->refresh()->load('shared'), 1) === $target, 'Access scope changed the order terms');
+    $home = new \App\Controller\User\Api\Index();
+    (new \ReflectionProperty($home, 'shop'))->setValue($home, $shop);
+    (new \ReflectionProperty($home, 'order'))->setValue($home, $orders);
+    Context::set(\App\Consts\User::SESSION, null);
+    $public = $home->commodityDetail((int)$upgradeItem->id)['data'];
+    check($public['maple_open'] === true && $public['stock_state'] === 3 && $public['widget'] === []
+        && !isset($public['shared_code']), 'Open product detail');
+    Context::set(\App\Consts\User::SESSION, $buyer);
+    Http::$responses = [$job('upg_5', 'queued')];
+    $notify($order);
+    check($order->refresh()->shared_error === MapleUpgrade::RUNNING && !isset(json_decode((string)$sent()[$count][0]->getBody(), true)['cardId']),
+        'Paid order did not continue after a scope change');
+    $order = $buy();
+    check($call('publishUpgrade', ['mode' => 'closed'] + $scope)['mode'] === 'closed'
+        && !MapleUpgrade::openTo((int)$upgradeItem->id, 1), 'Closing the product');
+    DB::table('maple_upgrade_quote')->where('trade_no', $order->trade_no)->update(['snapshot' => '{']);
     DB::table('commodity')->where('id', $upgradeItem->id)->update(['shared_code' => $directItem->shared_code, 'maple_upgrade' => null]);
-    check($gateway->callback($trade, ['trade_no' => $trade, 'amount' => '91.26']) === 'accepted', 'Damaged snapshot blocked payment');
-    $order = Order::query()->where('trade_no', $trade)->firstOrFail();
-    check($order->status === 1 && $order->delivery_status === 0 && str_contains($order->shared_error, '不符')
-        && count(Http::$requests) === $count && Http::$responses === [], 'Changed product triggered fulfillment');
-    echo "Gateway fee confirmation, duplicate rejection, late payment and damaged snapshot holds passed.\n";
+    $count = count(Http::$requests);
+    check($notify($order) === 'accepted', 'Damaged snapshot blocked payment');
+    check($order->refresh()->status === 1 && $order->delivery_status === 0 && str_contains($order->shared_error, '不符')
+        && !MapleUpgrade::resumable($order) && count(Http::$requests) === $count && Http::$responses === [], 'Changed product triggered fulfillment');
+    echo "Review hold, public opening, scope changes and damaged snapshot holds passed.\n";
 }

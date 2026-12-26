@@ -1261,7 +1261,9 @@ class Shared implements \App\Service\Shared
             return MapleCdk::delivery($order, $commodity);
         }
         if ($order->maple_upgrade_target || MapleUpgrade::isProduct($commodity)) {
-            throw new JSONException('会员升级任务已提交或结果未确认，请先在 MaplePass 卡台查询任务，勿重复提交');
+            throw new JSONException(MapleUpgrade::resumable($order)
+                ? '升级尚未提交，请让买家在商品页重新授权，或直接退款'
+                : '会员升级任务已提交或结果未确认，请在「MaplePass 卡台 → 会员升级 → 核对订单」处理，勿重复提交');
         }
         if ((int)$shared->type === self::TYPE_MAPLE_PASS || str_starts_with($reason, 'maple_order_id:')) {
             if ((int)$shared->type !== self::TYPE_MAPLE_PASS

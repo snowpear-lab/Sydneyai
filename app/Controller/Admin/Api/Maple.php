@@ -43,17 +43,17 @@ class Maple extends Manage
         $raw = $_POST['secret_payload'] ?? '';
         $input = is_string($raw) && strlen($raw) <= 8192 ? json_decode($raw, true, 8) : null;
         $action = $_POST['action'] ?? '';
-        if (!is_array($input) || !in_array($action, ['status', 'connect', 'plans', 'publish', 'publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft'], true)) {
+        if (!is_array($input) || !in_array($action, ['status', 'connect', 'plans', 'publish', 'publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft', 'reconcileUpgrade'], true)) {
             throw new JSONException('卡台请求格式错误，请刷新后重试');
         }
-        if (in_array($action, ['connect', 'publish', 'publishUpgrade', 'saveUpgradeDraft'], true) && ($input['confirm'] ?? null) !== true) {
+        if (in_array($action, ['connect', 'publish', 'publishUpgrade', 'saveUpgradeDraft', 'reconcileUpgrade'], true) && ($input['confirm'] ?? null) !== true) {
             throw new JSONException('请先核对并确认本次操作');
         }
         try {
             // 由服务端确定唯一授权，不接受自定义地址、协议或其他货源的 ID。
             $account = Shared::query()->where('domain', MaplePass::DOMAIN)->first();
             if ($account) {
-                MaplePass::forDesk($account, in_array($action, ['publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft'], true));
+                MaplePass::forDesk($account, in_array($action, ['publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft', 'reconcileUpgrade'], true));
             }
             if ($action === 'status') {
                 return $this->json(data: [
@@ -71,7 +71,8 @@ class Maple extends Manage
                 'publish' => $this->publish($account, $input),
                 'previewUpgrade' => MapleUpgradePricing::preview($account, $input['principal'] ?? null),
                 'saveUpgradeDraft' => $this->saveUpgradeDraft($account, $input),
-                'publishUpgrade' => throw new JSONException(MapleUpgrade::UNAVAILABLE),
+                'publishUpgrade' => $this->publishUpgrade($account, $input),
+                'reconcileUpgrade' => $this->reconcileUpgrade($input),
             });
         } catch (JSONException $e) {
             throw $e;
@@ -162,6 +163,7 @@ class Maple extends Manage
         return [
             'plans' => array_values($plans), 'categories' => $this->categories(), 'currency' => Currency::code(),
             'upgradeWallet' => $account->app_id === MaplePass::CARD_ACCOUNT,
+            'upgrade' => $account->app_id === MaplePass::CARD_ACCOUNT ? MapleUpgradeDraft::state($account) : null,
         ];
     }
 
@@ -271,11 +273,47 @@ class Maple extends Manage
         return ['id' => (int)$product->id, 'price' => $price, 'listed' => true];
     }
 
+    private function publishUpgrade(Shared $account, array $input): array
+    {
+        $trial = $input['trial'] ?? null;
+        $cardId = $input['cardId'] ?? '';
+        if (!is_string($input['mode'] ?? null) || !is_string($cardId) || ($trial !== null && !is_int($trial))) {
+            throw new JSONException('请刷新后重新选择开放范围');
+        }
+        $result = MapleUpgradeDraft::mode($account, $input['mode'], $trial, $cardId);
+        $scope = match ($result['mode']) {
+            'open' => '对所有买家开放',
+            'trial' => "仅对测试会员 {$trial} 开放",
+            default => '关闭',
+        };
+        ManageLog::log($this->getManage(), "MaplePass 会员升级商品 #{$result['id']} {$scope}");
+        $ids = [$result['id']];
+        $action = 'update';
+        $before = null;
+        hook(\App\Consts\Hook::COMMODITY_CHANGE_AFTER, $ids, $action, $before);
+        return MapleUpgradeDraft::state($account->refresh());
+    }
+
+    private function reconcileUpgrade(array $input): array
+    {
+        $tradeNo = $input['tradeNo'] ?? null;
+        $taskId = ($input['taskId'] ?? '') === '' ? null : $input['taskId'];
+        $notSubmitted = ($input['notSubmitted'] ?? false) === true;
+        if (!is_string($tradeNo) || !preg_match('/^\d{1,64}$/D', $tradeNo)
+            || ($taskId !== null && (!is_string($taskId) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/D', $taskId)))
+            || ($taskId !== null && $notSubmitted)) {
+            throw new JSONException('请填写正确的订单号，任务编号和「确认未提交」只能选一项');
+        }
+        $result = MapleUpgrade::reconcile($tradeNo, $taskId, $notSubmitted);
+        ManageLog::log($this->getManage(), "MaplePass 核对会员升级订单 {$tradeNo}" . ($notSubmitted ? '，确认卡台无任务' : ''));
+        return $result;
+    }
+
     private function saveUpgradeDraft(Shared $account, array $input): array
     {
-        if (($input['currency'] ?? null) !== Currency::code() || ($input['pricing'] ?? null) !== 'regional_20'
+        if (($input['currency'] ?? null) !== Currency::code() || ($input['pricing'] ?? null) !== 'regional_10'
             || ($input['autoRechargeCapUsd'] ?? null) !== MapleUpgrade::MAX_AUTO_RECHARGE_USD) {
-            throw new JSONException('请刷新后核对币种、总成本加价 20% 和单笔 600 美元上限');
+            throw new JSONException('请刷新后核对币种、总成本加价 10% 和单笔 600 美元上限');
         }
         $result = MapleUpgradeDraft::save($account);
         if ($result['created']) {

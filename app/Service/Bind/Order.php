@@ -1026,7 +1026,8 @@ class Order implements \App\Service\Order
             \App\Util\Schema::ensureOrderInvoice();
         }
         DB::connection()->getPdo()->exec("set session transaction isolation level serializable");
-        $checkout = function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource, $upgrade, $expectedPayable) {
+        $upgradeFile = null;
+        $checkout = function () use ($commodity, $rent, $rebate, $divideAmount, $business, $sku, $requestNo, $user, $userGroup, $num, $contact, $device, $amount, $owner, $pay, $cardId, $password, $coupon, $from, $promotion, $widget, $race, $callbackDomain, $clientDomain, $invoice, $saveSource, $upgrade, $expectedPayable, &$upgradeFile) {
             $lockedCommodity = $this->lockCommodityForOrder($commodity);
 
             if ((int)$lockedCommodity->status !== 1) {
@@ -1134,7 +1135,7 @@ class Order implements \App\Service\Order
                 if (bccomp($payable, $expectedPayable, 2) !== 0) {
                     throw new JSONException('支付方式或实付金额已变化，请重新确认');
                 }
-                MapleUpgradeQuote::bind($upgrade, $lockedCommodity, $order, $payable);
+                $upgradeFile = MapleUpgradeQuote::bind($upgrade, $lockedCommodity, $order, $payable);
             }
 
             $url = "";
@@ -1247,11 +1248,19 @@ class Order implements \App\Service\Order
                 $notice,
             ];
         };
-        [$result, $notice] = Db::transaction($checkout);
+        try {
+            [$result, $notice] = Db::transaction($checkout);
+        } catch (\Throwable $error) {
+            // 建单回滚后不保留买家授权。原报价还在浏览器会话里，可以重试。
+            if ($upgradeFile !== null) {
+                MapleUpgradeQuote::delete($upgradeFile);
+            }
+            throw $error;
+        }
         if ($upgrade !== null) {
             MapleUpgradeQuote::forget($commodity);
         }
-        if ($notice && $notice[0]->maple_cdk_target) {
+        if ($notice && ($notice[0]->maple_cdk_target || $notice[0]->maple_upgrade_target)) {
             $notice = $this->finishMapleDelivery($notice);
             $result['delivery_pending'] = (int)$notice[0]->delivery_status === 0;
             $result['secret'] = (string)$notice[0]->secret;
@@ -1372,6 +1381,9 @@ class Order implements \App\Service\Order
     private function finishMapleDelivery(array $notice): array
     {
         [$order, $held] = $notice;
+        if (!$held && $order->maple_upgrade_target && $order->shared_error === MapleUpgrade::PENDING) {
+            return [MapleUpgrade::submitForOrder($order), false];
+        }
         if ($held || !$order->maple_cdk_target || $order->shared_error !== MapleCdk::PENDING) {
             return $notice;
         }
@@ -1418,22 +1430,30 @@ class Order implements \App\Service\Order
         //也就是手动发货商品在付款到发货之间的既有形态。
         $risk = new \App\Entity\RiskContext('delivery');
         hook(Hook::USER_API_ORDER_DELIVERY_BEGIN, $risk, $order, $commodity);
-        // 即使收款前已切换货源，旧升级回调也必须入账并挂起，不能发码、分账或代扣。
-        $upgradeHeld = $order->maple_upgrade_target || (!$order->maple_cdk_target && $commodity && MapleUpgrade::marked($commodity));
-        $deliveryHeld = $risk->held() || $upgradeHeld;
+        // 报价与订单不符、或收款前已切换货源的升级订单必须入账并挂起，不能发码、分账或代扣。
+        $upgradeHeld = null;
+        if ($order->maple_upgrade_target) {
+            try {
+                MapleUpgrade::acceptPayment($order);
+            } catch (JSONException $e) {
+                $upgradeHeld = self::sharedFailureReason($e);
+            } catch (\Throwable) {
+                // 钱已到账，读取快照出错也只挂起，不能让付款回滚。
+                $upgradeHeld = '会员升级订单核对失败，请人工处理';
+            }
+        } elseif (!$order->maple_cdk_target && $commodity && MapleUpgrade::marked($commodity)) {
+            $upgradeHeld = '会员升级未提交，请核对订单并处理退款';
+        }
+        $deliveryHeld = $risk->held() || $upgradeHeld !== null;
         if ($deliveryHeld) {
             $order->delivery_status = 0;
             $order->secret = $risk->message("订单正在人工审核中，通过后会立即发货，请耐心等待。");
-            if ($upgradeHeld) {
+            if ($upgradeHeld !== null) {
                 $order->secret = '升级未提交，已记录付款。请联系商家核对退款。';
-                $order->shared_error = '会员升级未提交，请核对订单并处理退款';
-                if ($order->maple_upgrade_target && DB::schema()->hasTable('maple_upgrade_quote')) {
-                    try {
-                        MapleUpgradeQuote::forOrder($order);
-                    } catch (JSONException $e) {
-                        $order->shared_error = self::sharedFailureReason($e);
-                    }
-                }
+                $order->shared_error = $upgradeHeld;
+            } elseif ($order->maple_upgrade_target) {
+                // 人工审核期间不占用升级状态，商家可以直接退款。放行时会重新核对授权。
+                $order->shared_error = null;
             }
             $order->save();
             //告诉订阅方「这次是发货被挂起」：审核放行时会重跑本方法、同一笔订单再触发一次。
@@ -1464,6 +1484,9 @@ class Order implements \App\Service\Order
                 $order->shared_error = self::sharedFailureReason($e);
                 $order->secret = self::SHARED_HOLD_SECRET;
             }
+        } elseif ($order->maple_upgrade_target) {
+            // acceptPayment 已写入待提交或待重新授权状态，付款事务提交后再请求卡台。
+            $order->delivery_status = 0;
         } elseif ($shared) {
             \App\Util\Context::set(Hook::CONTEXT_SHARED_TRADE, null);
             try {
@@ -1820,6 +1843,42 @@ class Order implements \App\Service\Order
         $notice = $this->finishMapleDelivery($notice);
         FeishuOrder::notifyAfterPayment($notice);
         return $callback['success'];
+    }
+
+    /** 已付款但没有提交成功的升级订单换用新授权继续。不再收款，不重复分账。 */
+    public function resumeUpgrade(Commodity $commodity, int $owner, array $map): \App\Model\Order
+    {
+        $state = MapleUpgradeQuote::confirmed($commodity, $owner, $map);
+        $tradeNo = is_string($map['trade_no'] ?? null) ? $map['trade_no'] : '';
+        $password = is_string($map['password'] ?? null) ? $map['password'] : '';
+        $file = null;
+        try {
+            $order = DB::transaction(static function () use ($commodity, $owner, $tradeNo, $password, $state, &$file): \App\Model\Order {
+                Commodity::query()->whereKey($commodity->id)->lockForUpdate()->first();
+                $order = \App\Model\Order::query()->where('trade_no', $tradeNo)->lockForUpdate()->first();
+                if (!$order || (int)$order->commodity_id !== (int)$commodity->id
+                    || $order->maple_upgrade_target !== MapleUpgrade::target($commodity, 1)
+                    || ((int)$order->owner > 0 ? (int)$order->owner !== $owner
+                        : ((string)$order->password === '' || !hash_equals((string)$order->password, $password)))) {
+                    throw new JSONException('订单号或查询密码不正确');
+                }
+                if (!MapleUpgrade::resumable($order)) {
+                    throw new JSONException('该订单无需重新授权，请在订单查询中查看进度');
+                }
+                $file = MapleUpgradeQuote::rebind($state, $order);
+                $order->shared_error = MapleUpgrade::PENDING;
+                $order->secret = MapleUpgrade::SUBMITTING;
+                $order->save();
+                return $order;
+            });
+        } catch (\Throwable $error) {
+            if ($file !== null) {
+                MapleUpgradeQuote::delete($file);
+            }
+            throw $error;
+        }
+        MapleUpgradeQuote::forget($commodity);
+        return MapleUpgrade::submitForOrder($order);
     }
 
     public function getTradeAmount(

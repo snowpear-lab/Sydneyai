@@ -68,7 +68,7 @@ class Index extends User
         $upgrade = !empty($item['maple_upgrade']) || ($invoiceCommodity && MapleUpgrade::marked($invoiceCommodity));
         $item['invoice_supported'] = !$upgrade && $invoiceCommodity && \App\Util\DujiaoInvoice::supported($invoiceCommodity);
         if ($upgrade) {
-            $item = MapleUpgrade::storefrontDetail($item);
+            $item = MapleUpgrade::storefrontDetail($item, MapleUpgrade::openTo((int)$_GET['mid'], (int)($this->getUser()?->id ?? 0)));
         }
 
         if (empty($item['cover'])) {

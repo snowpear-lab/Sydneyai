@@ -7,7 +7,7 @@
     const field = name => form.elements.namedItem(name);
     const ctrl = new AbortController();
     const text = (name, value = '') => { get(name).textContent = value; };
-    let account = 0, currency = '', categories = [], plans = [], selected, pending, upgradeWallet = false;
+    let account = 0, currency = '', categories = [], plans = [], selected, pending, upgradeWallet = false, upgradeState = null;
     let busy = false, publishing = false;
 
     async function request(action, payload = {}) {
@@ -99,9 +99,8 @@
             const title = document.createElement('h3');
             title.textContent = plan.name + ' · 会员升级';
             const summary = document.createElement('p');
-            summary.textContent = i18n(upgradeWallet
-                ? '暂未上架。可按补差金额试算售价或保存隐藏草稿。'
-                : '试算和保存升级草稿需要卡台钱包授权。');
+            summary.dataset.desk = 'upgradeSummary';
+            summary.textContent = upgradeWallet ? accessText() : i18n('试算和保存升级草稿需要卡台钱包授权。');
             if (!upgradeWallet) {
                 details.append(title, summary);
                 row.append(details);
@@ -111,7 +110,7 @@
             details.append(title, summary);
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = i18n('试算与草稿');
+            button.textContent = i18n('试算与开放');
             button.setAttribute('aria-label', button.textContent + ' ' + plan.name);
             button.addEventListener('click', openCalculator);
             row.append(details, button);
@@ -146,6 +145,7 @@
             const data = await request('plans', {account});
             plans = data.plans;
             upgradeWallet = data.upgradeWallet === true;
+            upgradeState = data.upgrade || null;
             currency = data.currency;
             categories = data.categories;
             text('status', i18n('已获取最新套餐。付款后按订单制码，上架不会扣款。'));
@@ -232,9 +232,61 @@
     }
 
     const upgrade = get('upgrade'), principal = get('principal');
+    const upgradeControls = ['calculate', 'draft', 'dismiss', 'saveAccess', 'saveReconcile'];
+
+    function accessText() {
+        if (!upgradeState) return i18n('暂未上架。可按补差金额试算售价或保存隐藏草稿。');
+        const item = i18n('商品') + ' #' + upgradeState.id + ' · ';
+        if (upgradeState.mode === 'open') return item + i18n('已对所有买家开放');
+        if (upgradeState.mode === 'trial') return item + i18n('仅测试会员可购买') + ' #' + upgradeState.trial
+            + ' · ' + i18n('购买页') + ' /item/' + upgradeState.id;
+        return item + i18n('未开放');
+    }
+
+    function chooseMode() {
+        const trial = get('mode').value === 'trial';
+        get('trialField').hidden = !trial;
+        get('trial').required = trial;
+        get('trial').disabled = !trial;
+    }
+
+    function showAccess() {
+        get('draftArea').hidden = !!upgradeState;
+        get('access').hidden = get('reconcile').hidden = !upgradeState;
+        text('upgradeSummary', accessText());
+        if (!upgradeState) return;
+        get('mode').value = upgradeState.mode;
+        get('mode').querySelector('[value=open]').disabled = !upgradeState.verified;
+        get('trial').value = upgradeState.trial ?? '';
+        get('cardId').value = upgradeState.cardId;
+        text('accessState', accessText() + (upgradeState.verified ? ''
+            : ' · ' + i18n('测试会员真实升级成功一单后，才能对所有买家开放')));
+        chooseMode();
+    }
+
+    async function manageUpgrade(action, payload, done) {
+        if (busy || publishing || !upgradeWallet) return;
+        publishing = true;
+        text('upgradeError');
+        text('receipt', i18n('正在提交…'));
+        for (const key of upgradeControls) get(key).disabled = true;
+        try {
+            text('receipt', done(await request(action, {account, confirm: true, ...payload})));
+        } catch (err) {
+            text('receipt');
+            text('upgradeError', err.hint || i18n('未能确认操作结果，请刷新后核对。'));
+        } finally {
+            publishing = false;
+            for (const key of upgradeControls) get(key).disabled = false;
+            get(get('receipt').textContent ? 'receipt' : 'upgradeError').scrollIntoView({block: 'nearest', behavior: 'instant'});
+        }
+    }
+
     function openCalculator() {
         if (busy || publishing || !upgradeWallet) return;
         get('calculator').reset();
+        get('reconcile').reset();
+        showAccess();
         for (const key of ['totals', 'receipt', 'upgradeError']) text(key);
         upgrade.showModal();
         principal.focus();
@@ -260,13 +312,15 @@
         text('upgradeError');
         text(save ? 'receipt' : 'totals', i18n(save ? '正在保存草稿…' : '正在读取卡台费用…'));
         principal.readOnly = true;
-        for (const key of ['calculate', 'draft', 'dismiss']) get(key).disabled = true;
+        for (const key of upgradeControls) get(key).disabled = true;
         try {
             if (save) {
                 const saved = await request('saveUpgradeDraft', {
-                    account, currency, confirm: true, pricing: 'regional_20', autoRechargeCapUsd: '600.00'
+                    account, currency, confirm: true, pricing: 'regional_10', autoRechargeCapUsd: '600.00'
                 });
                 text('receipt', i18n(saved.created ? '已保存草稿' : '已有草稿') + ' #' + saved.id + ' · ' + i18n('未上架'));
+                upgradeState = {id: saved.id, mode: 'closed', trial: null, cardId: '', verified: false};
+                showAccess();
             } else {
                 displayTotals(await request('previewUpgrade', {account, principal: principal.value}));
             }
@@ -275,7 +329,7 @@
             text('upgradeError', err.hint || i18n('未能确认操作结果，请刷新后核对。'));
         } finally {
             principal.readOnly = publishing = false;
-            for (const key of ['calculate', 'draft', 'dismiss']) get(key).disabled = false;
+            for (const key of upgradeControls) get(key).disabled = false;
         }
     }
 
@@ -285,6 +339,25 @@
     });
     principal.addEventListener('input', () => { text('totals'); text('upgradeError'); });
     get('draft').addEventListener('click', () => upgradeAction(true));
+    get('mode').addEventListener('change', chooseMode);
+    get('access').addEventListener('submit', event => {
+        event.preventDefault();
+        const mode = get('mode').value;
+        if (mode === 'open' && !window.confirm(i18n('确认对所有买家开放？买家的登录会话会经过本站并发给 MaplePass。'))) return;
+        manageUpgrade('publishUpgrade', {
+            mode, trial: mode === 'trial' ? Number(get('trial').value) : null, cardId: get('cardId').value.trim()
+        }, data => {
+            upgradeState = data;
+            showAccess();
+            return i18n('已保存') + ' · ' + accessText();
+        });
+    });
+    get('reconcile').addEventListener('submit', event => {
+        event.preventDefault();
+        manageUpgrade('reconcileUpgrade', {
+            tradeNo: get('tradeNo').value.trim(), taskId: get('taskId').value.trim(), notSubmitted: get('notSubmitted').checked
+        }, data => i18n('订单') + ' ' + data.tradeNo + ' · ' + data.status);
+    });
     get('dismiss').addEventListener('click', () => { if (!publishing) upgrade.close(); });
     upgrade.addEventListener('cancel', event => { if (publishing) event.preventDefault(); });
 

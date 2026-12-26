@@ -12,6 +12,8 @@ use Kernel\Exception\JSONException;
 /** 只接受卡台的账号检测、实时报价和同一店铺的结算参数。 */
 final class MapleUpgradePricing
 {
+    /** 总成本加价 10% */
+    private const MARKUP = '1.10';
     private const PLANS = [
         'plus' => 'plus-monthly', 'pro5x' => 'pro5x-monthly',
         'pro20x' => 'pro20x-direct-monthly', 'promax' => 'promax-monthly',
@@ -110,12 +112,19 @@ final class MapleUpgradePricing
             throw new JSONException('该账号当前套餐无法升级到所选套餐');
         }
         $quote = $result['quote'] ?? $result;
-        if (!is_array($quote) || ($quote['targetPlan'] ?? null) !== $target
-            || ($quote['sourcePlan'] ?? null) !== $account['source']
-            || ($quote['upgradePath'] ?? null) !== $path
-            || self::country($quote) !== $country
-            || ($quote['checkoutCountry'] ?? $country) !== $country) {
-            throw new JSONException('卡台报价与账号账单地区或套餐不一致，请重新查询');
+        if (!is_array($quote)) {
+            throw new JSONException('卡台未返回有效的升级报价，请重新查询');
+        }
+        // 只列字段名，方便联调时核对上游返回，不带出账号数据。
+        $mismatch = array_keys(array_filter([
+            'targetPlan' => ($quote['targetPlan'] ?? null) !== $target,
+            'sourcePlan' => ($quote['sourcePlan'] ?? null) !== $account['source'],
+            'upgradePath' => ($quote['upgradePath'] ?? null) !== $path,
+            'billingCountry' => self::country($quote) !== $country,
+            'checkoutCountry' => ($quote['checkoutCountry'] ?? $country) !== $country,
+        ]));
+        if ($mismatch) {
+            throw new JSONException('卡台报价与账号账单地区或套餐不一致，请重新查询（' . implode('、', $mismatch) . '）');
         }
         $amount = self::number($quote['amount'] ?? null);
         $currency = $quote['currency'] ?? null;
@@ -182,7 +191,7 @@ final class MapleUpgradePricing
         // 本金和充值费率各有 6 位小数。保留乘积的 12 位，换算本站币种后再分别舍入到分。
         $total = bcadd(bcadd($usd, bcmul($usd, $rate, 12), 12), bcadd($fee, $opening, 6), 12);
         $cost = SharedCurrency::amount($total, $factor);
-        $base = SharedCurrency::amount(bcmul($total, '1.20', 14), $factor);
+        $base = SharedCurrency::amount(bcmul($total, self::MARKUP, 14), $factor);
         return [
             'cost' => $cost, 'base' => $base, 'currency' => Currency::code(),
             'principal' => $usd, 'serviceFee' => $fee, 'openingFee' => $opening, 'rechargeRate' => $rate, 'factor' => $factor,

@@ -40,8 +40,9 @@ class Pay extends User
         if (!$order->pay) {
             return '支付方式不存在';
         }
-        if ($order->maple_upgrade_target) {
-            return \App\Service\MapleUpgrade::UNAVAILABLE;
+        if ($order->maple_upgrade_target
+            && ((int)$order->status !== 0 || !\App\Service\MapleUpgradeQuote::payable($order))) {
+            return '该升级订单已付款或报价已过期，请查询订单或重新报价';
         }
 
         $data = OrderOption::get($order->id);

@@ -308,6 +308,7 @@ def check_desk(page, width):
         dict(id="subscription-upgrade", name="Plus / Pro 升级", direct=False, regions=[dict(name="菲律宾", code="PH")]),
         dict(id="credits", name="ChatGPT Credits", direct=False, regions=[]),
     ]
+    upgrade_state = dict(id=13, mode="closed", trial=None, cardId="", verified=False)
 
     def respond(route):
         nonlocal account
@@ -352,13 +353,20 @@ def check_desk(page, width):
                 assert payload == dict(account=7, principal="10")
                 if state == "no_fee":
                     return route.fulfill(json={"code": 0, "msg": "暂时无法读取费用"})
-                data = dict(base="89.04" if width == 1366 else "85.22",
+                data = dict(base="81.62" if width == 1366 else "78.12",
                             cost="74.20" if width == 1366 else "71.02", currency="CNY", serviceFee="0.10",
                             openingFee="0.50", factor="7.000000" if width == 1366 else "6.700000", rechargeRate="0")
             if action == "saveUpgradeDraft":
-                assert payload == dict(account=7, confirm=True, currency="CNY", pricing="regional_20", autoRechargeCapUsd="600.00")
+                assert payload == dict(account=7, confirm=True, currency="CNY", pricing="regional_10", autoRechargeCapUsd="600.00")
                 data = dict(id=13, category=8, created=True, listed=False)
-            assert action != "publishUpgrade"
+            if action == "publishUpgrade":
+                assert payload["confirm"] is True and payload["account"] == 7
+                if payload["trial"] == 404:
+                    return route.fulfill(json={"code": 0, "msg": "请填写有效的测试会员 ID"})
+                data = {**upgrade_state, "mode": payload["mode"], "trial": payload["trial"], "cardId": payload["cardId"]}
+            if action == "reconcileUpgrade":
+                assert payload == dict(account=7, confirm=True, tradeNo="123456", taskId="", notSubmitted=True)
+                data = dict(tradeNo="123456", delivered=False, status="MaplePass 会员升级未受理")
         if url.path == "/admin/api/store/maple":
             assert parse_qs(request.post_data)["id"] == ["7"]
             data = {"walletBalanceUsdt": "22.40"}
@@ -378,7 +386,7 @@ def check_desk(page, width):
                 if (r.left < -1 || r.right > innerWidth + 1) issues.push('clipped: ' + node.tagName + node.className);
                 if (node.matches('input,select') && (!node.labels.length || parseFloat(style.fontSize) < 16)) issues.push(node.name);
                 if (node.matches('button,a,summary') && !node.textContent.trim()) issues.push('unnamed');
-                if (node.matches('input,select,button') && r.height < 40) issues.push('small: ' + node.tagName);
+                if (node.matches('input:not([type=checkbox]),select,button') && r.height < 40) issues.push('small: ' + node.tagName);
             }
             if (host.scrollWidth > host.clientWidth + 1) issues.push('overflow');
             return issues;
@@ -428,15 +436,15 @@ def check_desk(page, width):
         get("upgrades").click()
         assert panel.locator("select[name=operation]").input_value() == "config"
         page.keyboard.press("Escape")
-        opener = host.get_by_role("button", name="试算与草稿")
+        opener = host.get_by_role("button", name="试算与开放")
         opener.focus()
         page.keyboard.press("Enter")
         assert not host.get_by_role("button", name="上架升级商品").count()
         assert get("upgrade").is_visible() and get("principal").evaluate(
             "s => s === document.activeElement && getComputedStyle(s).outlineStyle !== 'none'")
-        assert get("upgrade").locator("input,select,textarea").count() == 1
+        assert get("upgrade").locator("input:visible,select:visible,textarea:visible").count() == 1
         assert get("principal").get_attribute("type") == "number"
-        assert "20%" in get("upgrade").inner_text() and "600" in get("upgrade").inner_text()
+        assert "10%" in get("upgrade").inner_text() and "600" in get("upgrade").inner_text()
         get("principal").fill("600.000001")
         get("calculate").click()
         assert not any(p[0] == "previewUpgrade" for p in posts)
@@ -447,7 +455,7 @@ def check_desk(page, width):
         assert not get("totals").inner_text()
         state = "normal"
         get("calculate").click()
-        wait_text("totals", "89.04" if width == 1366 else "85.22")
+        wait_text("totals", "81.62" if width == 1366 else "78.12")
         totals = get("totals").inner_text()
         assert ("74.20 CNY" if width == 1366 else "71.02 CNY") in totals
         assert "开卡预留 0.50 USDT" in totals and "通道费 0.10 USDT" in totals
@@ -459,6 +467,29 @@ def check_desk(page, width):
         get("draft").evaluate("b => {b.click(); b.click()}")
         wait_text("receipt", "#13")
         assert "未上架" in get("receipt").inner_text() and len([p for p in posts if p[0] == "saveUpgradeDraft"]) == 1
+        # Public opening stays disabled until a real upgrade has succeeded.
+        assert get("draftArea").is_hidden() and get("access").is_visible() and get("reconcile").is_visible()
+        assert get("mode").locator("option[value=open]").evaluate("o => o.disabled") and "真实升级成功" in get("accessState").inner_text()
+        assert get("trialField").is_hidden()
+        get("mode").select_option("trial")
+        get("saveAccess").click()
+        assert not any(p[0] == "publishUpgrade" for p in posts)
+        get("trial").fill("404")
+        get("saveAccess").click()
+        wait_text("upgradeError", "会员 ID")
+        get("trial").fill("5")
+        get("cardId").fill("2011523")
+        get("saveAccess").evaluate("b => {b.click(); b.click()}")
+        wait_text("receipt", "仅测试会员可购买 #5")
+        assert [p[1]["trial"] for p in posts if p[0] == "publishUpgrade"] == [404, 5]
+        assert posts[-1][1]["mode"] == "trial" and posts[-1][1]["cardId"] == "2011523"
+        assert "/item/13" in host.locator('[data-desk="upgradeSummary"]').inner_text()
+        get("tradeNo").fill("123456")
+        get("notSubmitted").check()
+        check_layout()
+        snap("access")
+        get("saveReconcile").click()
+        wait_text("receipt", "123456")
         check_layout()
         page.keyboard.press("Escape")
         get("upgrade").wait_for(state="hidden")
@@ -514,7 +545,7 @@ def check_desk(page, width):
             get("refresh").click()
             wait_text(target, message)
             if state == "wholesale":
-                assert not host.get_by_role("button", name="试算与草稿").count()
+                assert not host.get_by_role("button", name="试算与开放").count()
             check_layout()
         assert not errors, errors
         assert not page.evaluate("()=>[...Object.values(localStorage), ...Object.values(sessionStorage)].join().includes('mp_live_')")

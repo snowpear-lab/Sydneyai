@@ -1,4 +1,4 @@
-"""Offline Smarty and browser checks for storefront pricing and read-only upgrades."""
+"""Offline Smarty and browser checks for storefront pricing, closed upgrades and the upgrade checkout."""
 import json
 import os
 import subprocess
@@ -39,8 +39,8 @@ $smarty->left_delimiter = '#{';
 $smarty->right_delimiter = '}';
 $smarty->setCompileDir(getenv('MAPLE_COMPILE'));
 $smarty->assign('user', null);
-$render = static function (array $row) use ($smarty) {
-    $row = \App\Service\MapleUpgrade::storefrontDetail($row);
+$render = static function (array $row, bool $open = false) use ($smarty) {
+    $row = \App\Service\MapleUpgrade::storefrontDetail($row, $open);
     $data = \App\Util\ViewSafe::escape(['item'=>\App\Util\CommodityLang::detail($row)]);
     $smarty->assign('item', $data['item']);
     return $smarty->fetch(template('Item'));
@@ -48,6 +48,7 @@ $render = static function (array $row) use ($smarty) {
 $closed = $render($item);
 $legacy = $render(['cover'=>'/favicon.ico', 'description'=>'请填写 authSessionJson。ignored-private-description',
     'widget'=>[['name'=>'authSessionJson', 'type'=>'textarea']]] + $item);
+$opened = $render(['trade_captcha'=>1] + $item, true);
 $smarty->assign('config', ['currency_symbol'=>'¥']);
 $smarty->assign('item', ['id'=>13, 'name'=>'普通月卡', 'maple_upgrade'=>false, 'maximum'=>0,
     'merchant_member_hint'=>'代理价5件起', 'config'=>['category'=>['标准'=>80, '加量'=>130]]] + $item);
@@ -56,18 +57,20 @@ $smarty->assign('category', [['id'=>1, 'name'=>'ChatGPT', 'commodity_count'=>2, 
 $smarty->assign('categoryId', 1);
 $smarty->assign('config', ['notice'=>'']);
 $listing = $smarty->fetch(template('Index'));
-echo json_encode([$closed, $legacy, $normal, $listing], JSON_THROW_ON_ERROR);
+echo json_encode([$closed, $legacy, $normal, $listing, $opened], JSON_THROW_ON_ERROR);
 """
     with tempfile.TemporaryDirectory() as tmp:
         result = subprocess.run([os.environ.get('PHP_BINARY', 'php')], input=source.encode(), cwd=root,
                                 env={**os.environ, "MAPLE_COMPILE": tmp}, capture_output=True)
         if result.returncode:
             raise RuntimeError((result.stdout + result.stderr).decode(errors="replace")[:500])
-        body, legacy, normal, listing = json.loads(result.stdout)
+        body, legacy, normal, listing, opened = json.loads(result.stdout)
         for public in (body, legacy):
             assert "fixture-item-variable" not in public and "<script" not in public
             assert "ignored-private-description" not in public and "authSessionJson" not in public
         assert "fixture-item-variable" in normal and "/assets/user/controller/index/item.js" in normal
+        assert "fixture-item-variable" not in opened and "/assets/user/controller/index/upgrade.js" in opened
+        assert "/assets/user/controller/index/item.js" not in opened and "暂未开放" not in opened
         assert "<form" in normal and "item-checkout" in normal and "暂未开放" not in normal
     css = ["/assets/common/css/bootstrap.min.css", "/assets/common/css/_.css", "/assets/user/css/_glass.css",
            "/assets/common/fonts/material-icons.css", "/assets/user/css/index.css"]
@@ -100,11 +103,15 @@ echo json_encode([$closed, $legacy, $normal, $listing], JSON_THROW_ON_ERROR);
             else throw new Error('unexpected request');
         };
         </script>""" + normal + "</body></html>"
-    return listing, head + body + cached, head + legacy + cached, ordinary
+    opened = head + deps + """
+        <script>
+        const getVar=()=>null, i18n=x=>x, message={error:x=>document.body.dataset.error=x}, Loading={show(){},hide(){}};
+        </script>""" + opened + "</body></html>"
+    return listing, head + body + cached, head + legacy + cached, ordinary, opened
 
 
 def check(page, width, templates):
-    listing, html, legacy, ordinary = templates
+    listing, html, legacy, ordinary, _ = templates
     errors, posted, stock = [], [], []
     page.set_default_timeout(8000)
     page.on("pageerror", lambda exc: errors.append(str(exc)[:170]))
@@ -261,6 +268,159 @@ def check(page, width, templates):
     print(f"{width}px: listing, stock refresh, closed checkout, bulk prices and variant changes passed")
 
 
+def check_open(page, width, html):
+    errors, quotes, trades, resumes, external = [], [], [], [], []
+    session = '{"accessToken":"fixture-sensitive"}'
+    steps = []
+    page.set_default_timeout(8000)
+    page.on("pageerror", lambda exc: errors.append(str(exc)[:170]))
+
+    def respond(route):
+        req = route.request
+        url = urlparse(req.url)
+        if url.hostname != "local.test":
+            external.append(url.hostname)
+            return route.abort()
+        if url.path == "/item/12":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=html)
+        if url.path.startswith("/assets/") or url.path == "/favicon.ico":
+            file = (root / url.path[1:]).resolve()
+            return route.fulfill(path=str(file)) if file.is_file() and root in file.parents else route.abort()
+        if url.path in ("/upgrade.png", "/user/captcha/image"):
+            return route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>')
+        if url.path == "/user/api/index/pay":
+            return route.fulfill(json={"code": 200, "data": [
+                dict(id=1, name="余额支付", icon="/favicon.ico", handle="#system", cost=0, cost_type=0),
+                dict(id=2, name="支付宝", icon="/favicon.ico", handle="Alipay", cost=0.025, cost_type=1),
+                dict(id=3, name="小额通道", icon="/favicon.ico", handle="Small", cost=0, cost_type=0, max_amount=50)]})
+        if url.path == "/user/index/query":
+            return route.fulfill(content_type="text/html", body="<p>order page</p>")
+        params = {k: v[0] for k, v in parse_qs(req.post_data or "", keep_blank_values=True).items()}
+        if url.path == "/user/api/maple/upgradeQuote":
+            assert req.headers["x-requested-with"] == "XMLHttpRequest" and params["item_id"] == "12"
+            quotes.append(params)
+            return route.fulfill(json=steps.pop(0))
+        if url.path == "/user/api/maple/upgradeResume":
+            resumes.append(params)
+            return route.fulfill(json={"code": 200, "data": {"tradeNo": params["trade_no"], "secret": "升级任务已受理", "resumable": False}})
+        if url.path == "/user/api/order/trade":
+            trades.append(params)
+            if len(trades) == 1:
+                return route.fulfill(json={"code": 0, "msg": "验证码错误"})
+            return route.fulfill(json={"code": 200, "data": {"url": "/user/index/query?tradeNo=99", "tradeNo": "99", "delivery_pending": True}})
+        external.append(url.path)
+        return route.abort()
+
+    def answer(**data):
+        return {"code": 200, "data": dict(token="t1", remaining=600) | data}
+
+    select = answer(status="select", targets=["pro5x", "pro20x"], country="PH", source="plus")
+    ready = answer(status="ready", target="pro5x", country="PH", source="plus", amount="81.62", currency="CNY", remaining=300)
+
+    def fits():
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        issues = page.locator(".upgrade-form").evaluate("""form => [...form.querySelectorAll('input,select,textarea,button')]
+            .filter(n => n.getClientRects().length).filter(n => {
+                const r = n.getBoundingClientRect();
+                return r.left < 0 || r.right > innerWidth + 1 || (!n.labels?.length && !n.textContent.trim());
+            }).map(n => n.id || n.className)""")
+        assert not issues, issues
+
+    def shot(name):
+        if output:
+            Path(output).mkdir(exist_ok=True, parents=True)
+            page.screenshot(path=str(Path(output) / f"upgrade-{name}-{width}.png"), full_page=True)
+
+    def detect():
+        steps.extend([answer(status="checking"), select])
+        page.locator("#upgrade-session").fill(session)
+        page.locator("#upgrade-agree").check()
+        page.locator("#upgrade-check").click()
+        expect(page.locator("#upgrade-status")).to_contain_text("正在检测")
+        page.clock.fast_forward(2600)
+        expect(page.locator("#upgrade-plan")).to_be_visible()
+
+    def price():
+        steps.extend([answer(status="quoting"), ready])
+        page.locator("#upgrade-price").click()
+        expect(page.locator("#upgrade-status")).to_contain_text("正在查询")
+        page.clock.fast_forward(2600)
+        expect(page.locator("#upgrade-pay")).to_be_visible()
+
+    page.route("**/*", respond)
+    page.clock.install()
+    if width == 390:
+        page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+            document.documentElement.dataset.theme = 'dark';
+            document.body.style.background = '#151a21';
+        })""")
+    page.goto("https://local.test/item/12")
+    expect(page.locator("#upgrade-risk")).to_contain_text("登录凭证")
+    assert page.locator("#upgrade-plan").is_hidden() and page.locator("#upgrade-pay").is_hidden()
+    fits()
+    shot("start")
+    # Nothing is sent before the buyer supplies a session and agrees.
+    page.locator("#upgrade-check").click()
+    expect(page.locator("#upgrade-status")).to_contain_text("请先填写")
+    page.locator("#upgrade-session").fill(session)
+    page.locator("#upgrade-check").click()
+    expect(page.locator("#upgrade-status")).to_contain_text("本人授权")
+    assert not quotes
+    detect()
+    assert quotes[0]["secret_payload"] == session and quotes[0]["authorized"] == "1"
+    assert page.locator("#upgrade-session").input_value() == "" and "菲律宾 (PH)" in page.locator("#upgrade-account").inner_text()
+    price()
+    assert all("secret_payload" not in q for q in quotes[1:]) and quotes[2]["targetPlan"] == "pro5x"
+    pay = page.locator(".pay-list .pay")
+    expect(page.locator("#upgrade-total")).to_have_text("Plus → Pro 5x · ¥81.62")
+    expect(pay.nth(0)).to_contain_text("实付 ¥81.62")
+    expect(pay.nth(1)).to_contain_text("实付 ¥83.66")
+    expect(pay.nth(2)).to_be_disabled()
+    fits()
+    shot("pay")
+    pay.nth(1).click()
+    assert not trades
+    page.locator("#upgrade-contact").fill("buyer@example.invalid")
+    page.locator("#upgrade-password").fill("fixture-pass")
+    page.locator("#upgrade-captcha").fill("12")
+    # Changing the target or letting a quote expire removes the payment step.
+    page.locator("#upgrade-target").select_option("pro20x")
+    expect(page.locator("#upgrade-pay")).to_be_hidden()
+    page.locator("#upgrade-target").select_option("pro5x")
+    price()
+    page.clock.fast_forward(301000)
+    expect(page.locator("#upgrade-status")).to_contain_text("报价已过期")
+    expect(page.locator("#upgrade-pay")).to_be_hidden()
+    price()
+    pay.nth(1).click()
+    page.wait_for_function("document.body.dataset.error === '验证码错误'")
+    # A paid order continues with the new authorization, without another trade request.
+    page.locator("#upgrade-resume summary").click()
+    page.locator("#upgrade-order").fill("123456789012345678")
+    page.locator("#upgrade-order-password").fill("fixture-pass")
+    fits()
+    page.locator("#upgrade-continue").click()
+    expect(page.locator("#upgrade-resume-status")).to_have_text("升级任务已受理")
+    assert len(resumes) == 1 and resumes[0]["maple_quote_token"] == "t1" and len(trades) == 1
+    page.locator("#upgrade-continue").click()
+    expect(page.locator("#upgrade-resume-status")).to_contain_text("重新检测账号")
+    assert len(resumes) == 1
+    steps.append({"code": 0, "msg": "卡台查询失败，请确认账号会话有效后重新检测"})
+    page.locator("#upgrade-session").fill(session)
+    page.locator("#upgrade-check").click()
+    expect(page.locator("#upgrade-status")).to_contain_text("卡台查询失败")
+    detect()
+    price()
+    pay.nth(1).evaluate("b => {b.click(); b.click()}")
+    page.wait_for_url("**/user/index/query?tradeNo=99")
+    assert len(trades) == 2 and trades[1]["maple_payable"] == "83.66" and trades[1]["maple_expected"] == "81.62"
+    assert trades[1]["pay_id"] == "2" and trades[1]["num"] == "1" and trades[1]["contact"] == "buyer@example.invalid"
+    assert not any("fixture-sensitive" in value for t in trades + resumes for value in t.values())
+    assert not page.evaluate("[...Object.values(localStorage), ...Object.values(sessionStorage)].join().includes('fixture-sensitive')")
+    assert not errors and not external, (errors, external)
+    print(f"{width}px: authorization, account check, quote, expiry, payment and resumed order passed")
+
+
 if __name__ == "__main__":
     template = render()
     with sync_playwright() as pw:
@@ -269,5 +429,6 @@ if __name__ == "__main__":
             context = browser.new_context(viewport=dict(width=width, height=height), is_mobile=width < 600,
                                           has_touch=width < 600, service_workers='block', reduced_motion='reduce')
             check(context.new_page(), width, template)
+            check_open(context.new_page(), width, template[-1])
             context.close()
         browser.close()

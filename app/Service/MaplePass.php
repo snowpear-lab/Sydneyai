@@ -42,6 +42,12 @@ final class MaplePass
         return $this->request($method, $path, $payload, true);
     }
 
+    /** 有扣费的升级提交，只接受订单流程整理好的参数。 */
+    public function submitUpgrade(array $params): array
+    {
+        return $this->request('POST', '/upgrades', MapleCardRequest::subscriptionUpgrade($params), true);
+    }
+
     public function walletBalance(): string
     {
         $result = $this->card('wallet');

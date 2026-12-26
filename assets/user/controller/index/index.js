@@ -78,7 +78,7 @@
                     <div class="acg-card">
                         <img class="acg-thumb" alt="">
                         <div class="acg-body">
-                            <div class="tags"><span class="badge-soft badge-soft-muted">${i18n('暂未开放')}</span></div>
+                            <div class="tags"><span class="badge-soft badge-soft-muted"></span></div>
                             <p class="goods-title"></p>
                             <div class="stat-row">${i18n('查看详情')}</div>
                         </div>
@@ -86,6 +86,7 @@
                 </a>`);
                 $card.attr({'href': `/item/${item.id}`, 'data-id': item.id});
                 $card.find('img').attr('src', item.cover);
+                $card.find('.tags span').text(i18n(item.maple_open ? '按账号报价' : '暂未开放'));
                 $card.find('.goods-title').text(i18n(item.name));
                 $ItemList.append($card);
                 return;

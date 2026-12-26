@@ -301,6 +301,6 @@ final class MapleCdk
             throw new JSONException('制码回执数量异常');
         }
         return implode(PHP_EOL, array_map(static fn($code) => MapleCardRequest::code($code)
-            . PHP_EOL . 'https://maple11.app/?code=' . rawurlencode($code), $codes));
+            . PHP_EOL . 'https://cdk.bsxai.shop/?code=' . rawurlencode($code), $codes));
     }
 }

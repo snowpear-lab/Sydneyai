@@ -52,7 +52,7 @@ final class MapleCardRequest
     {
         $id = self::id($input, 'planId');
         if (strcasecmp($id, MapleUpgrade::PLAN_ID) === 0) {
-            throw new JSONException('会员升级暂未开放，不支持自动发码或直接提交');
+            throw new JSONException('会员升级只能由已付款订单提交，暂未开放自动发码或手动直接提交');
         }
         return ['planId' => $id, 'checkoutCountry' => self::country($input['checkoutCountry'] ?? null)];
     }
@@ -90,6 +90,19 @@ final class MapleCardRequest
             'clientOrderId' => self::id($input, 'clientOrderId'),
             'cancelAutoRenew' => self::flag($input, 'cancelAutoRenew'),
         ];
+    }
+
+    /** 仅由已付款订单在服务端调用，不开放给后台通用卡台操作。字段与对接文档的提交示例一致。 */
+    public static function subscriptionUpgrade(array $input): array
+    {
+        return [
+            'clientOrderId' => self::id($input, 'clientOrderId'),
+            'planId' => MapleUpgrade::PLAN_ID,
+            'checkoutCountry' => self::country($input['checkoutCountry'] ?? null),
+            'cancelAutoRenew' => true,
+            'deletePaymentCard' => true,
+            'upgradePath' => self::id($input, 'upgradePath'),
+        ] + self::payment(['paymentMode' => 'virtual'] + $input, true) + self::session($input);
     }
 
     private static function payment(array $input, bool $upgrade): array

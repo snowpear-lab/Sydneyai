@@ -6,35 +6,65 @@ namespace App\Service;
 use App\Model\Commodity;
 use App\Model\Order;
 use App\Model\Shared;
+use App\Util\Date;
 use App\Util\Schema;
+use App\Util\SharedTradeFailure;
 use Illuminate\Database\Capsule\Manager as DB;
 use Illuminate\Database\Eloquent\Builder;
 use Kernel\Exception\JSONException;
 
-/** MaplePass 会员升级商品配置、历史订单脱敏和已受理任务查询。 */
+/** MaplePass 会员升级商品：开放状态、付款后提交、任务查询和订单脱敏。 */
 final class MapleUpgrade
 {
     public const PREFIX = 'upgrade:';
     public const PLAN_ID = 'subscription-upgrade';
     public const AUTO = 'AUTO';
     public const UNAVAILABLE = '会员升级暂未开放，无法报价或付款。请勿提交账号登录信息。';
+    /** 已付款，尚未向卡台提交 */
     public const PENDING = 'MaplePass 会员升级待处理';
+    /** 已向卡台提交，结果未定。此状态不能退款或再次提交 */
+    public const RUNNING = 'MaplePass 会员升级处理中';
+    /** 确定没有提交，可以重新授权或退款 */
+    public const REAUTHORIZE = 'MaplePass 会员升级授权已过期，待买家重新授权或退款';
+    /** 卡台明确拒绝，没有扣费，后面附原因。可以重新授权或退款 */
+    public const REFUSED = 'MaplePass 会员升级未受理：';
+    public const SUBMITTING = '已付款，正在提交会员升级任务，请稍后刷新订单。';
+    public const WAITING = '升级任务已受理，请稍后刷新订单查看结果。';
+    public const RESUME = '已付款，但升级尚未提交。请打开会员升级商品页，用「已付款，继续升级」重新授权，或联系商家退款。';
     public const MAX_AUTO_RECHARGE_USD = '600.00';
     private const MAX_MANUAL_CARD_USD = '1000.00';
 
     public static function draftSettings(): array
     {
         return [
-            'draft' => true, 'pricing' => 'regional_20', 'openingReserve' => 'wallet',
+            'draft' => true, 'pricing' => 'regional_10', 'openingReserve' => 'wallet',
             'planId' => self::PLAN_ID, 'checkoutCountry' => self::AUTO, 'targetPlan' => self::AUTO,
             'autoOpenCard' => true, 'autoRechargeCard' => true, 'autoRechargeCapUsd' => self::MAX_AUTO_RECHARGE_USD,
         ];
     }
 
-    public static function available(Commodity $item): bool
+    /** 草稿状态只对指定的测试会员开放，其他买家看到的仍是「暂未开放」。 */
+    public static function available(Commodity $item, int $owner = 0): bool
     {
-        return self::isProduct($item) && (int)$item->status === 1
-            && (self::config($item)['draft'] ?? false) === false;
+        if (!self::isProduct($item) || (int)$item->status !== 1) {
+            return false;
+        }
+        $settings = self::config($item);
+        return ($settings['draft'] ?? false) === false || ($owner > 0 && ($settings['trial'] ?? null) === $owner);
+    }
+
+    /** 页面展示用。配置损坏或货源变更时按未开放处理。 */
+    public static function openTo(int $id, int $owner): bool
+    {
+        $item = Commodity::query()->find($id);
+        if (!$item || !str_starts_with((string)$item->shared_code, self::PREFIX)) {
+            return false;
+        }
+        try {
+            return self::available($item, $owner);
+        } catch (JSONException) {
+            return false;
+        }
     }
 
     public static function productCode(string $planId, string $country, string $targetPlan): string
@@ -67,24 +97,27 @@ final class MapleUpgrade
     }
 
     /** 展示状态独立于手填库存和货源缓存，保留零库存供旧客户端禁止购买。 */
-    public static function storefrontStock(bool $hidden): array
+    public static function storefrontStock(bool $hidden, bool $open = false): array
     {
+        if ($open) {
+            return ['maple_upgrade' => true, 'maple_open' => true, 'stock_state' => 3, 'stock' => lang('按账号报价', 'tpl')];
+        }
         return ['maple_upgrade' => true, 'stock_state' => 0, 'stock' => $hidden ? lang('暂未开放', 'tpl') : 0];
     }
 
-    public static function storefrontCard(array $item): array
+    public static function storefrontCard(array $item, bool $open = false): array
     {
         $item['name'] = strip_tags($item['name']);
         $item['merchant_display_prices'] = [];
         $item['merchant_member_minimum'] = 0;
         $item['merchant_member_hint'] = '';
-        return self::storefrontStock(!empty($item['inventory_hidden'])) + $item;
+        return self::storefrontStock(!empty($item['inventory_hidden']), $open) + $item;
     }
 
     /** 商品页和公开详情接口只展示介绍，不带旧版升级控件或付款指引。 */
-    public static function storefrontDetail(array $item): array
+    public static function storefrontDetail(array $item, bool $open = false): array
     {
-        $item = self::storefrontCard($item);
+        $item = self::storefrontCard($item, $open);
         $item['minimum'] = $item['maximum'] = 1;
         $item['widget'] = [];
         $item['coupon'] = 0;
@@ -144,8 +177,20 @@ final class MapleUpgrade
                 $value['checkoutCountry'] = MapleCardRequest::country($value['checkoutCountry']);
             }
             $value['autoRechargeCapUsd'] = self::autoRechargeCap($value['autoRechargeCapUsd'] ?? null);
+            if (isset($value['cardId'])) {
+                $value['cardId'] = self::cardId($value['cardId']);
+            }
         } catch (JSONException) {
             throw new JSONException('会员升级商品配置损坏，请联系站长');
+        }
+        return $value;
+    }
+
+    /** 指定付款虚拟卡的编号。留空时由卡台自动开卡。 */
+    public static function cardId(mixed $value): string
+    {
+        if (!is_string($value) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/D', $value)) {
+            throw new JSONException('虚拟卡编号格式错误');
         }
         return $value;
     }
@@ -205,15 +250,153 @@ final class MapleUpgrade
         return $value;
     }
 
-    public const RUNNING = 'MaplePass 会员升级处理中';
-    public const WAITING = '升级任务已受理，请稍后刷新订单查看结果。';
-
+    /** 订单绑定升级条款和卡台授权。开放范围和付款卡可以随时调整，不影响已下单的订单。 */
     public static function target(Commodity $commodity, int $quantity): string
     {
+        $terms = json_decode((string)$commodity->maple_upgrade, true);
+        if (is_array($terms)) {
+            unset($terms['draft'], $terms['trial'], $terms['cardId']);
+        } else {
+            $terms = $commodity->maple_upgrade;
+        }
         return hash('sha256', json_encode([
-            $commodity->id, $commodity->shared_id, $commodity->shared_code, $commodity->maple_upgrade,
+            $commodity->id, $commodity->shared_id, $commodity->shared_code, $terms,
             $commodity->shared?->app_id, $commodity->shared?->app_key, $quantity,
         ], JSON_THROW_ON_ERROR));
+    }
+
+    /** 付款事务内调用。报价与订单不符时抛出异常，由调用方挂起核对。 */
+    public static function acceptPayment(Order $order): void
+    {
+        MapleUpgradeQuote::forOrder($order);
+        $commodity = $order->commodity;
+        if (!$commodity || !self::isProduct($commodity) || (int)$order->card_num !== 1
+            || $order->maple_upgrade_target !== self::target($commodity, 1)) {
+            throw new JSONException('升级店铺、套餐或数量与原订单不符，请人工核对');
+        }
+        $ready = MapleUpgradeQuote::payable($order);
+        if (!$ready) {
+            MapleUpgradeQuote::discard($order);
+        }
+        $order->delivery_status = 0;
+        $order->shared_error = $ready ? self::PENDING : self::REAUTHORIZE;
+        $order->secret = $ready ? self::SUBMITTING : self::RESUME;
+    }
+
+    /**
+     * 付款提交后调用。先在事务内登记唯一提交记录，再请求卡台。
+     * 网络超时后只能核对原任务，不能再次请求扣款。
+     */
+    public static function submitForOrder(Order $order): Order
+    {
+        $sent = false;
+        try {
+            [$client, $payload] = DB::transaction(static fn(): array => self::prepare($order), 3);
+            $sent = true;
+            MapleUpgradeQuote::discard($order);
+            self::accept($order, MapleUpgradeTask::accepted($client->submitUpgrade($payload)));
+        } catch (\Throwable $error) {
+            self::suspend($order, $error, $sent);
+        }
+        return $order->refresh();
+    }
+
+    private static function prepare(Order $order): array
+    {
+        $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+        if ((int)$locked->status !== 1 || (int)$locked->delivery_status !== 0
+            || (int)$locked->refund_status !== Order::REFUND_NONE || $locked->shared_error !== self::PENDING) {
+            throw new JSONException('当前订单状态不允许提交升级');
+        }
+        $commodity = Commodity::query()->lockForUpdate()->findOrFail($locked->commodity_id);
+        $store = Shared::query()->lockForUpdate()->findOrFail($commodity->shared_id);
+        $commodity->setRelation('shared', $store);
+        if (!self::isProduct($commodity) || (int)$locked->card_num !== 1
+            || $locked->maple_upgrade_target !== self::target($commodity, 1)) {
+            throw new JSONException('升级店铺、套餐或数量与原订单不符，请人工核对');
+        }
+        $settings = self::config($commodity);
+        $quote = MapleUpgradeQuote::forOrder($locked);
+        // 单笔授权上限只覆盖这次升级的补差，向上取整到美分，不能把整笔商家限额作为充值额。
+        $cap = bcadd($quote['principal'], '0.009999', 2);
+        if (bccomp($cap, $settings['autoRechargeCapUsd'], 2) > 0) {
+            throw new JSONException('该订单超出商家自动充值上限');
+        }
+        $attempt = (int)($quote['attempt'] ?? 1);
+        $payload = [
+            // 只有卡台明确拒绝或从未提交的订单才能重新授权，换编号不会造成重复扣款。
+            'clientOrderId' => $locked->trade_no . ($attempt > 1 ? '-' . $attempt : ''),
+            'checkoutCountry' => $quote['country'], 'upgradePath' => $quote['path'],
+            'autoOpenCard' => $settings['autoOpenCard'], 'autoRechargeCard' => $settings['autoRechargeCard'],
+            'autoRechargeCapUsd' => $cap, 'authSessionJson' => MapleUpgradeQuote::session($locked),
+        ] + (isset($settings['cardId']) ? ['cardId' => $settings['cardId']] : []);
+        // 提前校验参数。登记提交记录后，任何异常都要按结果不明处理。
+        MapleCardRequest::subscriptionUpgrade($payload);
+        $client = MaplePass::forDesk($store, true);
+        DB::table('maple_upgrade_issue')->insert([
+            'reference' => 'order:' . $locked->trade_no, 'shared_id' => $store->id,
+            'product' => $commodity->shared_code, 'created_at' => Date::current(),
+        ]);
+        $locked->shared_error = self::RUNNING;
+        $locked->secret = self::WAITING;
+        $locked->save();
+        return [$client, $payload];
+    }
+
+    private static function accept(Order $order, array $task): void
+    {
+        DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->whereNull('task_id')->update([
+            'task_id' => $task['id'], 'result' => json_encode(['status' => $task['status']], JSON_THROW_ON_ERROR),
+        ]);
+        if (self::finished($task['status'])) {
+            self::record($order, $task);
+        }
+    }
+
+    /** 没有发出或被明确拒绝的可以重新授权、退款。其他情况保留处理中状态，等待核对。 */
+    private static function suspend(Order $order, \Throwable $error, bool $sent): void
+    {
+        $rejected = $sent && $error instanceof SharedTradeFailure && !$error->mayHaveSucceeded();
+        if ($sent && !$rejected) {
+            return;
+        }
+        $reason = $error instanceof SharedTradeFailure ? $error->detail()
+            : ($error instanceof JSONException ? $error->getMessage() : '提交前检查失败，请重新授权');
+        try {
+            DB::transaction(static function () use ($order, $reason, $sent): void {
+                $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+                // 已由另一个请求提交时，状态是处理中，这里不改动。
+                if ($locked->shared_error !== ($sent ? self::RUNNING : self::PENDING)) {
+                    return;
+                }
+                if ($sent) {
+                    DB::table('maple_upgrade_issue')->where('reference', 'order:' . $locked->trade_no)
+                        ->whereNull('task_id')->delete();
+                }
+                self::release($locked, self::REFUSED . $reason);
+            });
+        } catch (\Throwable) {
+            // 保留原状态。未提交的订单会在查单时转为待重新授权，已提交的由商家核对。
+        }
+    }
+
+    private static function release(Order $locked, string $reason): void
+    {
+        $locked->shared_error = mb_substr($reason, 0, 255);
+        $locked->secret = self::RESUME;
+        $locked->save();
+    }
+
+    public static function resumable(Order $order): bool
+    {
+        return (int)$order->status === 1 && (int)$order->delivery_status === 0
+            && (int)$order->refund_status === Order::REFUND_NONE
+            && ($order->shared_error === self::REAUTHORIZE || str_starts_with((string)$order->shared_error, self::REFUSED));
+    }
+
+    private static function finished(string $status): bool
+    {
+        return in_array($status, ['succeeded', 'failed', 'cancelled'], true);
     }
 
     private static function record(Order $order, array $task): void
@@ -246,10 +429,14 @@ final class MapleUpgrade
     /** 仅在已通过订单授权的查单入口读任务。查询失败保留处理中状态，不再触发付款或升级。 */
     public static function refreshTask(Order $order): void
     {
-        if (!$order->maple_upgrade_target || $order->shared_error !== self::RUNNING
+        if (!$order->maple_upgrade_target || !in_array($order->shared_error, [self::PENDING, self::RUNNING], true)
             || (int)$order->status !== 1 || (int)$order->delivery_status !== 0
             || (int)$order->refund_status !== Order::REFUND_NONE
             || \App\Util\Throttle::tooMany('maple:task:' . $order->id, 1, 5)) {
+            return;
+        }
+        if ($order->shared_error === self::PENDING) {
+            self::expirePending($order);
             return;
         }
         $issue = DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->first();
@@ -266,15 +453,85 @@ final class MapleUpgrade
             // 临时网络故障不会把已受理的任务改成失败。
             return;
         }
-        if (in_array($task['status'], ['succeeded', 'failed', 'cancelled'], true)) {
+        if (self::finished($task['status'])) {
             self::record($order, $task);
             $order->refresh();
         }
     }
 
+    /** 付款入账后进程中断的订单从未提交，过两分钟转为可重新授权。 */
+    private static function expirePending(Order $order): void
+    {
+        if (strtotime((string)$order->pay_time) > time() - 120) {
+            return;
+        }
+        DB::transaction(static function () use ($order): void {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($locked->shared_error === self::PENDING && (int)$locked->refund_status === Order::REFUND_NONE) {
+                self::release($locked, self::REAUTHORIZE);
+            }
+        });
+        $order->refresh();
+    }
+
+    /**
+     * 商家核对处理中的订单。填写任务编号时关联并查询结果，
+     * 确认卡台没有该任务且未扣款时解除占用，之后可以退款或重新授权。
+     */
+    public static function reconcile(string $tradeNo, ?string $taskId, bool $notSubmitted): array
+    {
+        $order = Order::query()->where('trade_no', $tradeNo)->first();
+        if (!$order || !$order->maple_upgrade_target) {
+            throw new JSONException('未找到该会员升级订单');
+        }
+        if (in_array($order->shared_error, [self::PENDING, self::RUNNING], true) && ($taskId !== null || $notSubmitted)) {
+            if ($taskId !== null) {
+                // 先确认编号能查到，再关联，避免填错后无法更正。
+                if (!$order->commodity?->shared) {
+                    throw new JSONException('该订单的商品已更换货源，请人工处理');
+                }
+                $response = MaplePass::forDesk($order->commodity->shared, true)->card('task', ['taskId' => $taskId]);
+                MapleUpgradeTask::read($response, $taskId);
+                $job = $response['data'] ?? $response;
+                $remote = ($job['job'] ?? $job['task'] ?? $job)['clientOrderId'] ?? null;
+                if ($remote !== null && !str_starts_with((string)$remote, (string)$order->trade_no)) {
+                    throw new JSONException('该任务属于其他订单，请核对任务编号');
+                }
+            }
+            DB::transaction(static function () use ($order, $taskId, $notSubmitted): void {
+                $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+                $row = DB::table('maple_upgrade_issue')->where('reference', 'order:' . $locked->trade_no);
+                $issue = (clone $row)->lockForUpdate()->first();
+                if ($locked->shared_error !== self::RUNNING || !$issue || $issue->task_id) {
+                    throw new JSONException('该订单已有任务编号或尚未提交，无需手动处理');
+                }
+                if ($notSubmitted) {
+                    // 请求最长约 40 秒，避免在提交途中解除。
+                    if (strtotime((string)$issue->created_at) > time() - 120) {
+                        throw new JSONException('升级刚刚提交，请两分钟后再核对');
+                    }
+                    $row->delete();
+                    self::release($locked, self::REFUSED . '商家已确认卡台没有任务和扣款');
+                    return;
+                }
+                if (DB::table('maple_upgrade_issue')->where('task_id', $taskId)->exists()) {
+                    throw new JSONException('该任务编号已关联其他订单');
+                }
+                $row->update(['task_id' => $taskId]);
+            });
+            $order->refresh();
+        }
+        self::refreshTask($order);
+        return [
+            'tradeNo' => $order->trade_no, 'delivered' => (int)$order->delivery_status === 1,
+            'status' => (int)$order->delivery_status === 1 ? '升级成功' : ((string)$order->shared_error ?: '无异常'),
+        ];
+    }
+
     public static function refreshRow(array &$item): void
     {
-        if (($item['secret'] ?? null) !== self::WAITING || (int)$item['status'] !== 1 || (int)$item['delivery_status'] !== 0) {
+        if (!in_array($item['secret'] ?? null, [self::WAITING, self::SUBMITTING], true)
+            || (int)$item['status'] !== 1 || (int)$item['delivery_status'] !== 0) {
             return;
         }
         $order = Order::query()->find($item['id']);

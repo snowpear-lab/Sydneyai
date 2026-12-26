@@ -366,7 +366,7 @@ class Index extends User
             }
 
             if ($upgrade) {
-                $data[$key] = MapleUpgrade::storefrontCard($data[$key]);
+                $data[$key] = MapleUpgrade::storefrontCard($data[$key], MapleUpgrade::openTo((int)$val['id'], (int)($user?->id ?? 0)));
                 continue;
             }
             if ($cdkStock !== null) {
@@ -427,7 +427,7 @@ class Index extends User
         hook(Hook::USER_API_INDEX_COMMODITY_DETAIL_INFO, $array);
 
         if (!empty($array['maple_upgrade'])) {
-            $array = MapleUpgrade::storefrontDetail($array);
+            $array = MapleUpgrade::storefrontDetail($array, MapleUpgrade::openTo($commodityId, (int)($this->getUser()?->id ?? 0)));
         } elseif (!isset($array['stock_state'])) {
             $array['stock_state'] = $this->shop->getStockState($array['stock']);
             if ($array['inventory_hidden'] == 1) {
@@ -638,7 +638,8 @@ class Index extends User
         }
 
         if (MapleUpgrade::marked($commodity)) {
-            return $this->json(data: MapleUpgrade::storefrontStock((bool)$commodity->inventory_hidden));
+            return $this->json(data: MapleUpgrade::storefrontStock((bool)$commodity->inventory_hidden,
+                MapleUpgrade::openTo((int)$commodity->id, (int)($this->getUser()?->id ?? 0))));
         }
         $cdkStock = MapleCdk::storefrontStock($commodity);
         if ($cdkStock !== null) {

@@ -33,7 +33,7 @@
 </style>
 <main class="container py-4 item-page">
 
-    #{if !empty($item.maple_upgrade)}
+    #{if !empty($item.maple_upgrade) && empty($item.maple_open)}
         <section class="panel item-panel item-upgrade mt-3 mx-auto" aria-labelledby="upgrade-title">
             <div class="panel-body">
                 <div class="row g-4">
@@ -52,6 +52,90 @@
                         #{/if}
                         <a class="chip is-primary mt-3" href="/">#{t("返回商城")}</a>
                     </div>
+                </div>
+            </div>
+        </section>
+    #{elseif !empty($item.maple_upgrade)}
+        <section class="panel item-panel item-upgrade mt-3 mx-auto" id="maple-upgrade" data-id="#{$item.id}" aria-labelledby="upgrade-title">
+            <div class="panel-body">
+                <div class="row g-4">
+                    <div class="col-12 col-lg-5">
+                        #{if !empty($item.cover) && $item.cover != '/favicon.ico'}
+                            <div class="acg-cover mb-3"><img class="item-cover" src="#{$item.cover}" alt=""></div>
+                        #{/if}
+                        <h1 class="h4" id="upgrade-title">#{$item.name}</h1>
+                        #{if !empty($item.description)}
+                            <div class="item-detail">#{$item.description}</div>
+                        #{/if}
+                    </div>
+                    <form method="post" class="col-12 col-lg-7 upgrade-form" autocomplete="off" novalidate>
+                        <section class="upgrade-step">
+                            <h2>#{t("1. 授权并检测账号")}</h2>
+                            <p>#{t("在浏览器登录要升级的 ChatGPT 账号，打开下面的地址，复制页面显示的全部内容。")}</p>
+                            <p><a href="https://chatgpt.com/api/auth/session" target="_blank" rel="noopener noreferrer">chatgpt.com/api/auth/session</a></p>
+                            <label class="form-label" for="upgrade-session">#{t("账号会话")}</label>
+                            <textarea class="form-control" id="upgrade-session" rows="4" maxlength="131072" autocomplete="off"
+                                      autocapitalize="none" spellcheck="false" aria-describedby="upgrade-risk"></textarea>
+                            <p class="upgrade-risk" id="upgrade-risk">#{t("这段内容等同于账号的登录凭证，拿到的人可以进入你的 ChatGPT 账号。请只填写本人账号，不要发给客服或其他人。OpenAI 不允许共享登录凭证，账号可能因此受到限制。")}</p>
+                            <label class="upgrade-consent">
+                                <input type="checkbox" id="upgrade-agree">
+                                <span>#{t("我是账号本人，了解上述风险，同意本站把会话交给 MaplePass，用于检测账号、查询价格和付款后升级。会话在本站加密暂存，提交升级后删除。升级完成后会关闭自动续费。")}</span>
+                            </label>
+                            <button type="button" class="chip is-primary" id="upgrade-check">#{t("检测账号")}</button>
+                        </section>
+                        <section class="upgrade-step" id="upgrade-plan" hidden>
+                            <h2>#{t("2. 选择升级套餐")}</h2>
+                            <p id="upgrade-account"></p>
+                            <label class="form-label" for="upgrade-target">#{t("升级到")}</label>
+                            <div class="upgrade-row">
+                                <select class="form-control" id="upgrade-target"></select>
+                                <button type="button" class="chip is-primary" id="upgrade-price">#{t("查询价格")}</button>
+                            </div>
+                        </section>
+                        <p class="upgrade-status" id="upgrade-status" role="status"></p>
+                        <section class="upgrade-step" id="upgrade-pay" hidden>
+                            <h2>#{t("3. 确认并付款")}</h2>
+                            <p class="upgrade-total" id="upgrade-total"></p>
+                            #{if !$user}
+                                <div>
+                                    <label class="form-label" for="upgrade-contact">#{contact_type_msg($item.contact_type)}</label>
+                                    <input type="text" class="form-control" id="upgrade-contact" name="contact" required minlength="3">
+                                </div>
+                            #{/if}
+                            <div>
+                                <label class="form-label" for="upgrade-password">#{t("查询密码")}</label>
+                                <input type="password" class="form-control" id="upgrade-password" name="password" minlength="6" maxlength="32"
+                                       required autocomplete="new-password" placeholder="#{t('设置6至32位查询密码，请妥善保存')}">
+                            </div>
+                            #{if $item.trade_captcha == 1}
+                                <div>
+                                    <label class="form-label" for="upgrade-captcha">#{t("人机验证")}</label>
+                                    <div class="input-group captcha-group" style="width: 240px;">
+                                        <input type="text" class="form-control captcha-input" id="upgrade-captcha" name="captcha" required placeholder="#{t('图形验证码')}">
+                                        <div class="input-group-append"><img class="input-group-text captcha-img" alt="#{t('点击更换验证码')}" src="/user/captcha/image?action=trade"></div>
+                                    </div>
+                                </div>
+                            #{/if}
+                            <p>#{t("请在 15 分钟内完成付款。超时付款仍会入账，但需要重新授权才能继续升级。")}</p>
+                            <div class="pay-list"></div>
+                        </section>
+                        <details class="upgrade-step" id="upgrade-resume">
+                            <summary>#{t("已付款，继续升级")}</summary>
+                            <p>#{t("订单提示需要重新授权时使用，不会再次收款。先在上面重新检测账号，并查询原套餐的价格。")}</p>
+                            <div>
+                                <label class="form-label" for="upgrade-order">#{t("订单号")}</label>
+                                <input type="text" class="form-control" id="upgrade-order" inputmode="numeric" pattern="[0-9]+" maxlength="64" required>
+                            </div>
+                            #{if !$user}
+                                <div>
+                                    <label class="form-label" for="upgrade-order-password">#{t("该订单的查询密码")}</label>
+                                    <input type="password" class="form-control" id="upgrade-order-password" required autocomplete="off">
+                                </div>
+                            #{/if}
+                            <button type="button" class="chip is-primary" id="upgrade-continue">#{t("提交升级")}</button>
+                            <p class="upgrade-status" id="upgrade-resume-status" role="status"></p>
+                        </details>
+                    </form>
                 </div>
             </div>
         </section>
@@ -257,5 +341,7 @@
 </main>
 #{if empty($item.maple_upgrade)}
 #{ready("/assets/user/controller/index/item.js?bulk-price=1&order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&guard=20261220")}
+#{elseif !empty($item.maple_open)}
+#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-1")}
 #{/if}
 #{include file="./Footer.html"}

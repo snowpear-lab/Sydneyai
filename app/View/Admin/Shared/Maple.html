@@ -68,6 +68,8 @@
     .maple-desk .desk-totals strong { font-size: 1.25rem; }
     .maple-desk .desk-draft { border-top: 1px solid var(--md-on-surface-med); padding-top: 16px; }
     .maple-desk .desk-credentials { margin-block: 20px 0; }
+    .maple-desk .desk-check { display: flex; align-items: flex-start; gap: 10px; }
+    .maple-desk .desk-check input { flex: none; width: 20px; height: 20px; min-height: 20px; margin-top: .2em; padding: 0; }
     @media (hover: hover) {
         .maple-desk button:not(:disabled):hover { border-color: var(--md-primary); box-shadow: var(--md-e2); }
     }
@@ -119,27 +121,65 @@
                 <dialog class="maple-panel desk-upgrade" data-desk="upgrade" aria-labelledby="desk-upgrade-title">
                     <div class="mp-body">
                         <div class="mp-header">
-                            <h2 id="desk-upgrade-title">#{t("会员升级试算")}</h2>
+                            <h2 id="desk-upgrade-title">#{t("会员升级")}</h2>
                             <button type="button" data-desk="dismiss">#{t("关闭")}</button>
                         </div>
-                        <p>#{t("仅供商家核算。试算会读取卡台费用和店铺汇率，不会查询买家账号或扣款。")}</p>
+                        <p>#{t("试算仅供商家核算，会读取卡台费用和店铺汇率，不会查询买家账号或扣款。")}</p>
                         <form method="post" class="mp-section" data-desk="calculator" autocomplete="off">
                             <label>#{t("升级补差金额（USD）")}
                                 <input data-desk="principal" inputmode="decimal" type="number" min="0.000001" max="600" step="0.000001"
                                        required aria-describedby="desk-upgrade-rule">
                             </label>
-                            <p id="desk-upgrade-rule">#{t("单笔上限 600 美元。补差、通道费、开卡预留和充值手续费合计后加价 20%。")}</p>
+                            <p id="desk-upgrade-rule">#{t("单笔上限 600 美元。补差、通道费、开卡预留和充值手续费合计后加价 10%。")}</p>
                             <div class="desk-actions">
                                 <button type="submit" class="desk-primary" data-desk="calculate">#{t("试算售价")}</button>
                             </div>
                         </form>
                         <div class="desk-totals" data-desk="totals" role="status" aria-atomic="true"></div>
-                        <div class="mp-section desk-draft">
-                            <p>#{t("商城暂未开放升级。保存后将创建隐藏的「ChatGPT 会员升级」分类和一个未上架商品，重复保存不会新增商品。")}</p>
+                        <div class="mp-section desk-draft" data-desk="draftArea">
+                            <p>#{t("保存后将创建隐藏的「ChatGPT 会员升级」分类和一个未上架商品，重复保存不会新增商品。")}</p>
                             <div class="desk-actions">
                                 <button type="button" data-desk="draft">#{t("保存升级草稿")}</button>
                             </div>
                         </div>
+                        <form method="post" class="mp-section desk-draft" data-desk="access" autocomplete="off" hidden>
+                            <h3>#{t("开放范围")}</h3>
+                            <p data-desk="accessState"></p>
+                            <label>#{t("谁可以购买")}
+                                <select data-desk="mode">
+                                    <option value="closed">#{t("关闭")}</option>
+                                    <option value="trial">#{t("仅测试会员")}</option>
+                                    <option value="open">#{t("所有买家")}</option>
+                                </select>
+                            </label>
+                            <label data-desk="trialField">#{t("测试会员 ID")}
+                                <input data-desk="trial" type="number" inputmode="numeric" min="1" step="1">
+                            </label>
+                            <label>#{t("付款虚拟卡 ID（可选，留空自动开卡）")}
+                                <input data-desk="cardId" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" autocapitalize="none" spellcheck="false">
+                            </label>
+                            <p>#{t("开放后，买家的 ChatGPT 登录会话会经过本站并发给 MaplePass。测试会员的订单会真实扣款和升级，请使用自己的账号。")}</p>
+                            <div class="desk-actions">
+                                <button type="submit" data-desk="saveAccess">#{t("保存开放范围")}</button>
+                            </div>
+                        </form>
+                        <form method="post" class="mp-section desk-draft" data-desk="reconcile" autocomplete="off" hidden>
+                            <h3>#{t("核对订单")}</h3>
+                            <p>#{t("订单长时间显示处理中时使用。没有任务编号的订单，请先到 MaplePass 查找对应任务和扣款。")}</p>
+                            <label>#{t("本站订单号")}
+                                <input data-desk="tradeNo" inputmode="numeric" pattern="[0-9]+" maxlength="64" required>
+                            </label>
+                            <label>#{t("卡台任务编号（可选）")}
+                                <input data-desk="taskId" maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" autocapitalize="none" spellcheck="false">
+                            </label>
+                            <label class="desk-check">
+                                <input data-desk="notSubmitted" type="checkbox">
+                                <span>#{t("我已在 MaplePass 确认没有该任务，也没有扣款。解除后可以退款或让买家重新授权")}</span>
+                            </label>
+                            <div class="desk-actions">
+                                <button type="submit" data-desk="saveReconcile">#{t("核对订单")}</button>
+                            </div>
+                        </form>
                         <p class="desk-info" data-desk="receipt" role="status"></p>
                         <p class="desk-error" data-desk="upgradeError" role="alert"></p>
                     </div>
@@ -183,6 +223,6 @@
         </div>
     </div>
 </div>
-#{ready("/assets/admin/controller/shared/maple.js?rev=20261220-limit1")}
-#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261220-limit1")}
+#{ready("/assets/admin/controller/shared/maple.js?rev=20261225-cdk1")}
+#{ready("/assets/admin/controller/shared/maple-desk.js?rev=20261226-upgrade2")}
 #{include file="../Footer.html"}

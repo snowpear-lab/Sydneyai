@@ -26,7 +26,7 @@
         catalog: ['查看自动发码套餐', '买家付款后按订单生成 CDK 和兑换链接。要直接上架，请从「MaplePass 卡台」选择套餐和地区。', []],
         configure: ['配置自动发码套餐', '按套餐编号和国家新增或更新。单张成本须包含订阅费及制码费。启用后还需在「接入货源」入库和定价，已有商品请同步。', ['planId', 'checkoutCountry', 'title', 'unit_price_usdt', 'max_quantity', 'in_stock']],
         cdks: ['查询卡密列表', '查看已生成的 CDK、使用状态和兑换账号。卡密可直接兑换，请妥善保管。', []],
-        createCdks: ['手动生成 CDK', '每张收取 0.10 USDT 制码费。用户在 maple11.app 兑换时，上游还会从可用虚拟卡扣取订阅费。每次最多 1000 张。', ['planId', 'checkoutCountry', 'quantity']],
+        createCdks: ['手动生成 CDK', '每张收取 0.10 USDT 制码费。用户在 cdk.bsxai.shop 兑换时，上游还会从可用虚拟卡扣取订阅费。每次最多 1000 张。', ['planId', 'checkoutCountry', 'quantity']],
         voidCdk: ['作废未使用的 CDK', '作废后无法兑换，制码费将退回卡台钱包。已发货的卡密请先核对订单。', ['code']]
     };
     const confirmed = new Set(['accountCheck', 'quote', 'upgrade', 'cancel', 'subscriptionCancel', 'subscriptionRenew',
@@ -190,7 +190,7 @@
         function describe(object) {
             const row = element('div', null, 'mp-entry');
             if (action === 'createCdks' && typeof object === 'string' && /^MPC-[A-Za-z0-9-]+$/.test(object)) {
-                row.append(element('strong', object), element('bdi', 'https://maple11.app/?code=' + encodeURIComponent(object)));
+                row.append(element('strong', object), element('bdi', 'https://cdk.bsxai.shop/?code=' + encodeURIComponent(object)));
                 return row;
             }
             if (typeof object !== 'object' || !object) {

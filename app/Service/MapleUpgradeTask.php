@@ -5,25 +5,95 @@ namespace App\Service;
 
 use Kernel\Exception\JSONException;
 
-/** 历史任务只接受与已存编号匹配的状态，不保留上游结果正文。 */
+/** 检测、报价和付款后的升级共用任务协议。轮询只接受服务端保存的任务编号。 */
 final class MapleUpgradeTask
 {
+    private const ACTIVE = ['queued', 'running', 'pending_verify'];
+
+    /** 查询已受理的升级任务，不保留上游结果正文。 */
     public static function read(array $response, string $expectedId): array
     {
+        $job = self::job($response);
+        if (self::id($job) !== $expectedId) {
+            throw new JSONException('卡台返回的任务编号不一致');
+        }
+        return ['id' => $expectedId, 'status' => self::status($job, true)];
+    }
+
+    /** 升级提交后的回执。没有任务编号时结果不明，不能当作失败重提。 */
+    public static function accepted(array $response): array
+    {
+        $job = self::job($response);
+        $id = self::id($job);
+        if ($id === null) {
+            throw new JSONException('卡台未返回升级任务编号');
+        }
+        return ['id' => $id, 'status' => self::status($job, true)];
+    }
+
+    /**
+     * 免费的账号检测和报价。可能立即返回结果，也可能返回任务编号供轮询。
+     * @return array{id:?string,result:?array}
+     */
+    public static function lookup(array $response, ?string $expectedId = null): array
+    {
         $data = $response['data'] ?? $response;
-        $job = $data['job'] ?? $data['task'] ?? $data;
+        $job = self::job($response);
+        $id = self::id($job);
+        if ($expectedId !== null && $id !== $expectedId) {
+            throw new JSONException('卡台返回的任务编号不一致');
+        }
+        if ($expectedId === null && !isset($data['job']) && !isset($data['task']) && !isset($job['status']) && !isset($job['state'])
+            && $id === null) {
+            // 同步响应仍须通过账号或报价的字段校验才能使用。
+            return ['id' => null, 'result' => $job];
+        }
+        $status = self::status($job, $id !== null);
+        if (in_array($status, ['failed', 'cancelled'], true)) {
+            throw new JSONException('卡台查询失败，请确认账号会话有效后重新检测');
+        }
+        if ($status === 'succeeded') {
+            $result = $job['result'] ?? $job;
+            if (!is_array($result)) {
+                throw new JSONException('卡台未返回有效的任务结果');
+            }
+            return ['id' => $id, 'result' => $result];
+        }
+        if ($id === null) {
+            throw new JSONException('卡台未返回任务编号，请重新查询');
+        }
+        return ['id' => $id, 'result' => null];
+    }
+
+    private static function job(array $response): array
+    {
+        $data = $response['data'] ?? $response;
+        $job = is_array($data) ? ($data['job'] ?? $data['task'] ?? $data) : null;
         if (!is_array($job)) {
             throw new JSONException('卡台未返回有效的任务结果');
         }
+        return $job;
+    }
+
+    private static function id(array $job): ?string
+    {
         $id = $job['id'] ?? $job['jobId'] ?? $job['taskId'] ?? null;
-        if ((!is_string($id) && !is_int($id)) || (string)$id !== $expectedId) {
-            throw new JSONException('卡台返回的任务编号不一致');
+        if ($id === null) {
+            return null;
         }
-        $status = $job['status'] ?? $job['state'] ?? 'queued';
+        if ((!is_string($id) && !is_int($id)) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/D', (string)$id)) {
+            throw new JSONException('卡台返回的任务编号无效');
+        }
+        return (string)$id;
+    }
+
+    private static function status(array $job, bool $queued): string
+    {
+        $status = $job['status'] ?? $job['state'] ?? ($queued ? 'queued' : null);
         $status = is_string($status) ? strtolower($status) : '';
-        if (!in_array($status, ['queued', 'running', 'pending_verify', 'failed', 'cancelled', 'succeeded'], true)) {
+        if (!in_array($status, [...self::ACTIVE, 'failed', 'cancelled', 'succeeded'], true)) {
             throw new JSONException('卡台任务状态无法确认，请稍后重试');
         }
-        return ['id' => $expectedId, 'status' => $status];
+        return $status;
     }
 }

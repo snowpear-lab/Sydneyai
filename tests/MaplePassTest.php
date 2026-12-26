@@ -300,7 +300,7 @@ namespace {
     rejects(fn() => DB::transaction(fn() => MapleCdk::issueForOrder($order)), '付款事务');
     Http::$responses[] = ['cdks' => [['code' => $codes[0], 'status' => 'UNUSED'] + $plan, ['code' => $codes[1]]]];
     $sent = finish($orders, $notice);
-    check($sent->delivery_status === 1 && $sent->shared_error === null && str_contains($sent->secret, 'https://maple11.app/?code=' . $codes[1]), 'Automatic CDK delivery');
+    check($sent->delivery_status === 1 && $sent->shared_error === null && str_contains($sent->secret, 'https://cdk.bsxai.shop/?code=' . $codes[1]), 'Automatic CDK delivery');
     check(lastHttp()[3] === 0 && json_decode((string)lastHttp()[0]->getBody(), true) === $plan + ['quantity' => 2], 'Post-commit request');
     check(finish($orders, $duplicate)->secret === $sent->secret && count(Http::$requests) === $before + 1, 'Duplicate automatic issue');
     check(!str_contains($sent->toJson(), 'maple_cdk_target'), 'Internal delivery target exposed');

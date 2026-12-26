@@ -117,6 +117,9 @@ interface Order
      */
     public function retrySharedDelivery(\App\Model\Order $order): \App\Model\Order;
 
+    /** 用新的报价和授权继续已付款、未提交成功的会员升级订单。 */
+    public function resumeUpgrade(\App\Model\Commodity $commodity, int $owner, array $map): \App\Model\Order;
+
     /** 接收共享货源异步回调中的最终交付内容。 */
     public function completeSharedDelivery(\App\Model\Order $order, string $secret, string $remoteTradeNo = ''): \App\Model\Order;
 
