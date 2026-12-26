@@ -69,8 +69,16 @@
                         #{/if}
                     </div>
                     <form method="post" class="col-12 col-lg-7 upgrade-form" autocomplete="off" novalidate>
+                        <section class="upgrade-step" id="upgrade-plan">
+                            <h2><label for="upgrade-target">#{t("1. 选择升级套餐")}</label></h2>
+                            <div class="upgrade-row">
+                                <select class="form-control" id="upgrade-target" data-targets="#{$item.upgrade_targets}"></select>
+                                <button type="button" class="chip is-primary" id="upgrade-price" hidden>#{t("重新报价")}</button>
+                            </div>
+                            <p id="upgrade-account" hidden></p>
+                        </section>
                         <section class="upgrade-step">
-                            <h2>#{t("1. 授权并检测账号")}</h2>
+                            <h2>#{t("2. 检测账号并报价")}</h2>
                             <p>#{t("在浏览器登录要升级的 ChatGPT 账号，打开下面的地址，复制页面显示的全部内容。")}</p>
                             <p><a href="https://chatgpt.com/api/auth/session" target="_blank" rel="noopener noreferrer">chatgpt.com/api/auth/session</a></p>
                             <label class="form-label" for="upgrade-session">#{t("账号会话")}</label>
@@ -82,15 +90,6 @@
                                 <span>#{t("我是账号本人，了解上述风险，同意本站把会话交给 MaplePass，用于检测账号、查询价格和付款后升级。会话在本站加密暂存，提交升级后删除。升级完成后会关闭自动续费。")}</span>
                             </label>
                             <button type="button" class="chip is-primary" id="upgrade-check">#{t("检测账号并报价")}</button>
-                        </section>
-                        <section class="upgrade-step" id="upgrade-plan" hidden>
-                            <h2>#{t("2. 选择升级套餐")}</h2>
-                            <p id="upgrade-account"></p>
-                            <label class="form-label" for="upgrade-target">#{t("升级到")}</label>
-                            <div class="upgrade-row">
-                                <select class="form-control" id="upgrade-target"></select>
-                                <button type="button" class="chip is-primary" id="upgrade-price">#{t("重新报价")}</button>
-                            </div>
                         </section>
                         <p class="upgrade-status" id="upgrade-status" role="status"></p>
                         <a class="chip is-primary upgrade-offer" id="upgrade-offer" href="/" hidden></a>
@@ -117,25 +116,9 @@
                                     </div>
                                 </div>
                             #{/if}
-                            <p>#{t("请在 15 分钟内完成付款。超时付款仍会入账，但需要重新授权才能继续升级。")}</p>
+                            <p>#{t("请在 15 分钟内完成付款，付款成功后系统会自动提交升级。超时付款请联系客服，切勿重复付款。")}</p>
                             <div class="pay-list"></div>
                         </section>
-                        <details class="upgrade-step" id="upgrade-resume">
-                            <summary>#{t("已付款，继续升级")}</summary>
-                            <p>#{t("订单提示需要重新授权时使用，不会再次收款。先在上面重新检测账号，并选择原订单的套餐。")}</p>
-                            <div>
-                                <label class="form-label" for="upgrade-order">#{t("订单号")}</label>
-                                <input type="text" class="form-control" id="upgrade-order" inputmode="numeric" pattern="[0-9]+" maxlength="64" required>
-                            </div>
-                            #{if !$user}
-                                <div>
-                                    <label class="form-label" for="upgrade-order-password">#{t("该订单的查询密码")}</label>
-                                    <input type="password" class="form-control" id="upgrade-order-password" required autocomplete="off">
-                                </div>
-                            #{/if}
-                            <button type="button" class="chip is-primary" id="upgrade-continue">#{t("提交升级")}</button>
-                            <p class="upgrade-status" id="upgrade-resume-status" role="status"></p>
-                        </details>
                     </form>
                 </div>
             </div>
@@ -343,6 +326,6 @@
 #{if empty($item.maple_upgrade)}
 #{ready("/assets/user/controller/index/item.js?bulk-price=1&order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&guard=20261220")}
 #{elseif !empty($item.maple_open)}
-#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-4")}
+#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-5")}
 #{/if}
 #{include file="./Footer.html"}

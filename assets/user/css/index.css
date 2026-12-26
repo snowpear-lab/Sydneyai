@@ -965,21 +965,11 @@ html.shop-compact .shop-nav__right {
     min-width: 0;
 }
 
-.upgrade-step[open] > :not(summary) {
-    margin-top: 12px;
-}
-
-.upgrade-step h2,
-.upgrade-step summary {
+.upgrade-step h2 {
     margin: 0;
     color: var(--uc-ink);
     font-size: 1.05rem;
     font-weight: 700;
-}
-
-.upgrade-step summary {
-    padding-block: 10px;
-    cursor: pointer;
 }
 
 .upgrade-form p {
@@ -1041,6 +1031,8 @@ html.shop-compact .shop-nav__right {
 .upgrade-row select {
     flex: 1 1 160px;
     min-width: 0;
+    appearance: auto;
+    cursor: pointer;
 }
 
 .upgrade-form :is(.chip, .pay):disabled {

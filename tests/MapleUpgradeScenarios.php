@@ -433,6 +433,10 @@ namespace {
         'user' => ['name' => 'private-fixture'], 'note' => 'private-fixture', 'amount' => 12.5, 'private@fixture' => 1]));
     check(!str_contains($shape, 'private') && str_contains($shape, '"plan":"plus"') && str_contains($shape, '12.5'), 'Diagnostic exposes private data');
     check(array_keys(MapleUpgradePricing::targets($upgradeItem, $accountData, $plans)) === ['pro5x', 'pro20x'], 'Ineligible upgrade target');
+    $fixed = clone $upgradeItem;
+    $fixed->maple_upgrade = json_encode(['targetPlan' => 'pro20x'] + MapleUpgrade::config($upgradeItem), JSON_THROW_ON_ERROR);
+    check(MapleUpgradePricing::targetPlans(MapleUpgrade::config($fixed)['targetPlan']) === ['pro20x']
+        && array_keys(MapleUpgradePricing::targets($fixed, $accountData, $plans)) === ['pro20x'], 'Fixed upgrade target changed');
 
     // Asynchronous account check and quote. The session is sent only by the two documented free lookups.
     $job = static fn(string $id, string $status, array $result = []) => ['job' => compact('id', 'status', 'result')];
@@ -639,6 +643,7 @@ namespace {
     check(!MapleUpgradeQuote::payable($order) && $notify($order) === 'accepted' && count($sent()) === $count, 'Late payment submitted');
     check($order->refresh()->status === 1 && $order->shared_error === MapleUpgrade::REAUTHORIZE && $order->secret === MapleUpgrade::RESUME
         && MapleUpgrade::resumable($order) && $files() === [], 'Late payment state');
+    check($support($order->secret) && !str_contains($order->secret, '已付款，继续升级'), 'Late payment points to removed form');
     $resume = static fn(array $quote, ?string $no = null) => $post('upgradeResume', ['trade_no' => $no ?? $order->trade_no] + $quote);
     rejects(fn() => $resume($makeQuote(['amountUsd' => '11.00'])), '高于原订单');
     rejects(fn() => $resume($makeQuote(), '1'), '不正确');

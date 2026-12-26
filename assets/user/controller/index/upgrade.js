@@ -8,11 +8,13 @@
     const planName = key => names[key] || key;
     const money = value => format.currencySymbol() + format.amountRemoveTrailingZeros(value);
     const session = get('session'), agree = get('agree'), target = get('target');
+    const plans = target.dataset.targets.split(',');
     const buttons = [get('check'), get('price'), target];
     let token = null, quote = null, expiry = 0, sequence = 0, submitting = false, methods = [];
     let polling, timer, controller;
 
-    function status(text = '', error = false, node = get('status')) {
+    function status(text = '', error = false) {
+        const node = get('status');
         node.textContent = text;
         if (error) node.dataset.state = 'error';
         else delete node.dataset.state;
@@ -28,6 +30,23 @@
 
     const valid = () => quote && Date.now() < expiry && agree.checked && quote.target === target.value;
 
+    function showPlans(choices, detected) {
+        const selected = target.value;
+        const options = choices.map(key => new Option(planName(key), key));
+        const unavailable = detected && selected !== '' && !choices.includes(selected);
+        if (unavailable || (!detected && choices.length > 1)) {
+            const placeholder = new Option(i18n(unavailable ? '请选择可用套餐' : '自动匹配可升级套餐'), '');
+            placeholder.disabled = unavailable;
+            options.unshift(placeholder);
+        }
+        target.replaceChildren(...options);
+        if (unavailable) target.value = '';
+        else if (choices.includes(selected)) target.value = selected;
+        get('price').hidden = !detected || !target.value;
+    }
+
+    showPlans(plans, false);
+
     /** 更换套餐只作废报价。更换会话或撤回同意时，连同账号检测结果一起作废。 */
     function reset(account) {
         sequence++;
@@ -41,13 +60,13 @@
         status();
         if (account) {
             token = null;
-            get('plan').hidden = true;
-            target.replaceChildren();
+            get('account').hidden = true;
+            showPlans(plans, false);
         }
     }
 
-    async function post(path, params, signal) {
-        const response = await fetch('/user/api/maple/' + path, {
+    async function post(params, signal) {
+        const response = await fetch('/user/api/maple/upgradeQuote', {
             method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
             headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
             body: new URLSearchParams({item_id: itemId, ...params})
@@ -66,7 +85,7 @@
         for (const node of buttons) node.disabled = true;
         let waiting = false;
         try {
-            const data = await post('upgradeQuote', params, controller.signal);
+            const data = await post(params, controller.signal);
             if (seq !== sequence) return;
             if (data.status === 'unsubscribed') {
                 reset(true);
@@ -80,26 +99,30 @@
                 }
                 return;
             }
-            token = data.token;
             if (data.status === 'checking' || data.status === 'quoting') {
                 waiting = true;
                 status(i18n(data.status === 'checking' ? '正在检测账号和账单地区…' : '正在查询升级价格…'));
-                polling = setTimeout(() => query({maple_quote_token: token}, seq), 2500);
+                polling = setTimeout(() => query({maple_quote_token: data.token}, seq), 2500);
                 return;
             }
             clearTimeout(timer);
             if (data.status === 'select') {
                 // 账号已检测，后续只用服务端编号，页面不再保留会话。
+                token = data.token;
                 session.value = '';
                 showAccount(data);
-                target.replaceChildren(...data.targets.map(key => new Option(planName(key), key)));
-                get('plan').hidden = false;
+                showPlans(data.targets, true);
                 status();
                 timer = setTimeout(() => {
                     reset(true);
                     status(i18n('授权已过期，请重新检测账号'), true);
                 }, data.remaining * 1000);
-                // 地区以卡台检测为准，识别后直接给出第一个可选套餐的报价。
+                if (!target.value) {
+                    status(i18n('当前账号无法升级到所选套餐，请重新选择'), true);
+                    target.disabled = false;
+                    target.focus();
+                    return;
+                }
                 requestPrice();
             } else if (data.status === 'ready' && data.target === target.value && +data.amount > 0 && data.remaining > 0) {
                 ready(data);
@@ -116,12 +139,14 @@
     }
 
     function showAccount(data) {
+        get('account').hidden = false;
         get('account').textContent = i18n('账单地区') + ' ' + region(data.country)
             + ' · ' + i18n('当前套餐') + ' ' + planName(data.source);
     }
 
     function requestPrice() {
         if (!token || !target.value) return;
+        get('price').hidden = false;
         reset(false);
         status(i18n('正在查询升级价格…'));
         query({maple_quote_token: token, targetPlan: target.value}, sequence);
@@ -221,30 +246,6 @@
         });
     }
 
-    async function resume() {
-        const report = get('resume-status');
-        if (submitting) return;
-        if (!valid()) {
-            status(i18n('请先重新检测账号，并查询原套餐的价格'), true, report);
-            return;
-        }
-        const password = get('order-password');
-        if (!complete([get('order'), password].filter(Boolean))) return;
-        submitting = get('continue').disabled = true;
-        status(i18n('正在提交升级…'), false, report);
-        try {
-            const data = await post('upgradeResume', {
-                trade_no: get('order').value.trim(), password: password?.value || '', ...confirmed()
-            });
-            reset(true);
-            status(data.secret, data.resumable, report);
-        } catch (error) {
-            status(error.hint || i18n('未收到提交结果，请先查询订单，不要重复提交'), true, report);
-        } finally {
-            submitting = get('continue').disabled = false;
-        }
-    }
-
     session.addEventListener('input', () => reset(true));
     agree.addEventListener('change', () => reset(true));
     target.addEventListener('change', requestPrice);
@@ -261,7 +262,6 @@
         query({secret_payload: value, authorized: '1'}, sequence);
     });
     get('price').addEventListener('click', requestPrice);
-    get('continue').addEventListener('click', resume);
     host.querySelector('form').addEventListener('submit', event => event.preventDefault());
     host.querySelector('.captcha-img')?.addEventListener('click', refreshCaptcha);
     util.post({

@@ -30,7 +30,7 @@ final class MapleUpgrade
     public const REFUSED = 'MaplePass 会员升级未受理：';
     public const SUBMITTING = '已付款，正在提交会员升级任务，请稍后刷新订单。';
     public const WAITING = '升级任务已受理，请稍后刷新订单查看结果。';
-    public const RESUME = '已付款，但升级尚未提交。请打开会员升级商品页，用「已付款，继续升级」重新授权，或联系商家退款。';
+    public const RESUME = '订单已付款，升级尚未提交。请保留订单号，联系客服或在售后群求助。请勿重复付款。';
     private const SUPPORT = '订单已付款，会员升级暂未完成。请保留订单号，联系客服或在售后群求助。请勿重复付款，也不要发送账号会话或查询密码。';
     public const MAX_AUTO_RECHARGE_USD = '600.00';
     private const MAX_MANUAL_CARD_USD = '1000.00';

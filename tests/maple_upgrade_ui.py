@@ -48,7 +48,7 @@ $render = static function (array $row, bool $open = false) use ($smarty) {
 $closed = $render($item);
 $legacy = $render(['cover'=>'/favicon.ico', 'description'=>'请填写 authSessionJson。ignored-private-description',
     'widget'=>[['name'=>'authSessionJson', 'type'=>'textarea']]] + $item);
-$opened = $render(['trade_captcha'=>1] + $item, true);
+$opened = $render(['trade_captcha'=>1, 'upgrade_targets'=>implode(',', \App\Service\MapleUpgradePricing::targetPlans('AUTO'))] + $item, true);
 $smarty->assign('config', ['currency_symbol'=>'¥']);
 $smarty->assign('item', ['id'=>13, 'name'=>'普通月卡', 'maple_upgrade'=>false, 'maximum'=>0,
     'merchant_member_hint'=>'代理价5件起', 'config'=>['category'=>['标准'=>80, '加量'=>130]]] + $item);
@@ -269,7 +269,7 @@ def check(page, width, templates):
 
 
 def check_open(page, width, html):
-    errors, quotes, trades, resumes, external = [], [], [], [], []
+    errors, quotes, trades, external = [], [], [], []
     session = '{"accessToken":"fixture-sensitive"}'
     steps = []
     page.set_default_timeout(8000)
@@ -300,9 +300,6 @@ def check_open(page, width, html):
             assert req.headers["x-requested-with"] == "XMLHttpRequest" and params["item_id"] == "12"
             quotes.append(params)
             return route.fulfill(json=steps.pop(0))
-        if url.path == "/user/api/maple/upgradeResume":
-            resumes.append(params)
-            return route.fulfill(json={"code": 200, "data": {"tradeNo": params["trade_no"], "secret": "升级任务已受理", "resumable": False}})
         if url.path == "/user/api/order/trade":
             trades.append(params)
             if len(trades) == 1:
@@ -316,6 +313,7 @@ def check_open(page, width, html):
 
     select = answer(status="select", targets=["pro5x", "pro20x"], country="PH", source="plus")
     ready = answer(status="ready", target="pro5x", country="PH", source="plus", amount="81.62", currency="CNY", remaining=300)
+    pro20 = answer(status="ready", target="pro20x", country="PH", source="plus", amount="900.00", currency="CNY", remaining=300)
 
     def fits():
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
@@ -331,8 +329,8 @@ def check_open(page, width, html):
             Path(output).mkdir(exist_ok=True, parents=True)
             page.screenshot(path=str(Path(output) / f"upgrade-{name}-{width}.png"), full_page=True)
 
-    def detect():
-        steps.extend([answer(status="checking"), select, answer(status="quoting"), ready])
+    def detect(result=ready):
+        steps.extend([answer(status="checking"), select, answer(status="quoting"), result])
         page.locator("#upgrade-session").fill(session)
         page.locator("#upgrade-agree").check()
         page.locator("#upgrade-check").click()
@@ -360,7 +358,12 @@ def check_open(page, width, html):
         })""")
     page.goto("https://local.test/item/12")
     expect(page.locator("#upgrade-risk")).to_contain_text("登录凭证")
-    assert page.locator("#upgrade-plan").is_hidden() and page.locator("#upgrade-pay").is_hidden()
+    target = page.locator("#upgrade-target")
+    expect(target).to_be_visible()
+    assert target.bounding_box()["y"] < page.locator("#upgrade-session").bounding_box()["y"]
+    assert page.locator("#upgrade-pay").is_hidden() and page.locator("#upgrade-price").is_hidden()
+    assert not page.locator("#upgrade-resume, #upgrade-continue, #upgrade-order").count()
+    assert target.locator("option").all_text_contents() == ["自动匹配可升级套餐", "Plus", "Pro 5x", "Pro 20x", "Pro Max"]
     fits()
     shot("start")
     # Nothing is sent before the buyer supplies a session and agrees.
@@ -381,13 +384,14 @@ def check_open(page, width, html):
     expect(pay.nth(2)).to_be_disabled()
     fits()
     shot("pay")
+    expect(page.locator("#upgrade-pay")).to_contain_text("付款成功后系统会自动提交升级")
     pay.nth(1).click()
     assert not trades
     page.locator("#upgrade-contact").fill("buyer@example.invalid")
     page.locator("#upgrade-password").fill("fixture-pass")
     page.locator("#upgrade-captcha").fill("12")
     # Changing the target or letting a quote expire removes the payment step.
-    steps.append(answer(status="ready", target="pro20x", country="PH", source="plus", amount="900.00", currency="CNY", remaining=300))
+    steps.append(pro20)
     page.locator("#upgrade-target").select_option("pro20x")
     expect(page.locator("#upgrade-total")).to_have_text("Plus → Pro 20x · ¥900")
     assert quotes[-1]["targetPlan"] == "pro20x"
@@ -402,17 +406,34 @@ def check_open(page, width, html):
     price()
     pay.nth(1).click()
     page.wait_for_function("document.body.dataset.error === '验证码错误'")
-    # A paid order continues with the new authorization, without another trade request.
-    page.locator("#upgrade-resume summary").click()
-    page.locator("#upgrade-order").fill("123456789012345678")
-    page.locator("#upgrade-order-password").fill("fixture-pass")
-    fits()
-    page.locator("#upgrade-continue").click()
-    expect(page.locator("#upgrade-resume-status")).to_have_text("升级任务已受理")
-    assert len(resumes) == 1 and resumes[0]["maple_quote_token"] == "t1" and len(trades) == 1
-    page.locator("#upgrade-continue").click()
-    expect(page.locator("#upgrade-resume-status")).to_contain_text("重新检测账号")
-    assert len(resumes) == 1
+    # Explicit choices must survive entering the account and confirming consent.
+    page.locator("#upgrade-agree").uncheck()
+    expect(page.locator("#upgrade-pay")).to_be_hidden()
+    before = len(quotes)
+    target.select_option("pro20x")
+    page.locator("#upgrade-session").fill(session)
+    page.locator("#upgrade-agree").check()
+    assert len(quotes) == before
+    steps.extend([select, pro20])
+    page.locator("#upgrade-check").click()
+    expect(page.locator("#upgrade-total")).to_have_text("Plus → Pro 20x · ¥900")
+    assert len(quotes) == before + 2 and quotes[-1]["targetPlan"] == "pro20x"
+    assert target.input_value() == "pro20x" and len(trades) == 1
+    # A target unavailable on this account must not fall back to the first plan.
+    page.locator("#upgrade-session").fill(session)
+    target.select_option("plus")
+    before = len(quotes)
+    steps.append(select)
+    page.locator("#upgrade-check").click()
+    expect(page.locator("#upgrade-status")).to_contain_text("请重新选择")
+    expect(target).to_be_focused()
+    assert target.input_value() == "" and len(quotes) == before + 1
+    expect(page.locator("#upgrade-pay")).to_be_hidden()
+    expect(page.locator("#upgrade-price")).to_be_hidden()
+    steps.append(ready)
+    target.select_option("pro5x")
+    expect(page.locator("#upgrade-pay")).to_be_visible()
+    assert quotes[-1]["targetPlan"] == "pro5x"
     # An account without a subscription is sent to the Plus card. A new check removes the link.
     offer = page.locator("#upgrade-offer")
     expect(offer).to_be_hidden()
@@ -430,15 +451,19 @@ def check_open(page, width, html):
     page.locator("#upgrade-check").click()
     expect(page.locator("#upgrade-status")).to_contain_text("卡台查询失败")
     expect(offer).to_be_hidden()
-    detect()
+    target.select_option("pro20x")
+    detect(pro20)
+    expect(pay.nth(1)).to_contain_text("实付 ¥922.5")
     pay.nth(1).evaluate("b => {b.click(); b.click()}")
     page.wait_for_url("**/user/index/query?tradeNo=99")
-    assert len(trades) == 2 and trades[1]["maple_payable"] == "83.66" and trades[1]["maple_expected"] == "81.62"
+    assert len(trades) == 2 and trades[0]["maple_payable"] == "83.66" and trades[0]["maple_expected"] == "81.62"
+    assert trades[1]["maple_payable"] == "922.50" and trades[1]["maple_expected"] == "900.00"
     assert trades[1]["pay_id"] == "2" and trades[1]["num"] == "1" and trades[1]["contact"] == "buyer@example.invalid"
-    assert not any("fixture-sensitive" in value for t in trades + resumes for value in t.values())
+    assert [t["maple_target"] for t in trades] == ["pro5x", "pro20x"]
+    assert not any("fixture-sensitive" in value for t in trades for value in t.values())
     assert not page.evaluate("[...Object.values(localStorage), ...Object.values(sessionStorage)].join().includes('fixture-sensitive')")
     assert not errors and not external, (errors, external)
-    print(f"{width}px: authorization, account check, quote, expiry, payment and resumed order passed")
+    print(f"{width}px: plan selection, eligibility, quote, expiry and direct checkout passed")
 
 
 if __name__ == "__main__":

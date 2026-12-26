@@ -124,11 +124,17 @@ final class MapleUpgradePricing
         return ['country' => $country, 'source' => self::plan($source)] + ($inferred ? ['inferred' => true] : []);
     }
 
+    /** 检测前只按商品限制列出目标，检测后再核对账号实际可走的升级路径。 */
+    public static function targetPlans(string $target): array
+    {
+        return $target === MapleUpgrade::AUTO ? array_keys(self::PLANS) : [$target];
+    }
+
     public static function targets(Commodity $item, array $account, array $config): array
     {
         $settings = MapleUpgrade::config($item);
         $country = $account['country'];
-        $target = $settings['targetPlan'];
+        $choices = self::targetPlans($settings['targetPlan']);
         $plan = MaplePlans::fromConfig($item->shared, $config)[$settings['planId']] ?? null;
         if (!$plan || !in_array($country, array_column($plan['regions'], 'code'), true)) {
             throw new JSONException('该账号的账单地区暂不支持升级');
@@ -139,8 +145,8 @@ final class MapleUpgradePricing
                 continue;
             }
             $choice = $path['targetPlan'] ?? null;
-            if (!is_string($choice) || !isset(self::PLANS[$choice]) || ($path['sourcePlan'] ?? null) !== $account['source']
-                || ($target !== MapleUpgrade::AUTO && $choice !== $target) || ($path['enabled'] ?? true) !== true
+            if (!in_array($choice, $choices, true) || ($path['sourcePlan'] ?? null) !== $account['source']
+                || ($path['enabled'] ?? true) !== true
                 || ($path['available'] ?? true) !== true || ($path['disabled'] ?? false) !== false) {
                 continue;
             }

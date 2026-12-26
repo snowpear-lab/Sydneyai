@@ -10,6 +10,7 @@ use App\Interceptor\UserVisitor;
 use App\Interceptor\Waf;
 use App\Model\Config;
 use App\Service\MapleUpgrade;
+use App\Service\MapleUpgradePricing;
 use App\Service\Shop;
 use App\Util\Tree;
 use Kernel\Annotation\Inject;
@@ -69,6 +70,10 @@ class Index extends User
         $item['invoice_supported'] = !$upgrade && $invoiceCommodity && \App\Util\DujiaoInvoice::supported($invoiceCommodity);
         if ($upgrade) {
             $item = MapleUpgrade::storefrontDetail($item, MapleUpgrade::openTo((int)$_GET['mid'], (int)($this->getUser()?->id ?? 0)));
+            if (!empty($item['maple_open'])) {
+                $target = MapleUpgrade::config($invoiceCommodity)['targetPlan'];
+                $item['upgrade_targets'] = implode(',', MapleUpgradePricing::targetPlans($target));
+            }
         }
 
         if (empty($item['cover'])) {
