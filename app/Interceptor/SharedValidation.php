@@ -44,6 +44,9 @@ class SharedValidation implements InterceptorInterface
         if (!is_string($sign) || !hash_equals($signature, $sign)) {
             throw new JSONException("密钥错误");
         }
+        if ((int)$user->status !== 1) {
+            throw new JSONException("商户账号已停用");
+        }
         //保存会话
         Context::set(Shared::SESSION, $user);
     }

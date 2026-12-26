@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="商家供货 API 接入指南，涵盖签名、同步商品、询价、余额下单、发货和超时补查。">
+    <title>商城供货 API 接入指南</title>
+    <link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<header class="hero"><div class="wrap">
+    <nav aria-label="接口文档"><a href="shared.html" aria-current="page">商城供货 API</a><a href="index.html">CDK 自动兑换 API</a></nav>
+    <h1>商城供货 API</h1>
+    <p class="lead">将商品同步到你的店铺，用商户余额进货，并在发货完成后把卡密交给买家。</p>
+    <div class="base-url">主站地址&nbsp; https://bsxai.shop</div>
+</div></header>
+<main><div class="wrap">
+    <nav class="contents" aria-label="本页目录">
+        <a href="#connect">接入准备</a><a href="#sign">签名示例</a><a href="#products">商品与库存</a>
+        <a href="#trade">询价与下单</a><a href="#query">查单与发货</a><a href="#retry">超时与报错</a>
+    </nav>
+
+    <section class="endpoint" id="connect">
+        <h2>接入准备</h2>
+        <ol>
+            <li>登录供货商城，在<a href="/user/security/personal">个人资料</a>中取得自己的商户 ID（<code>app_id</code>）和商户密钥（<code>app_key</code>）。密钥只保存在你的服务端，用于本地签名。</li>
+            <li>在<a href="/user/security/ipWhitelist">对接白名单</a>登记下单服务器的出口 IP。登记后仅允许名单中的 IP 下单。开启资金操作二次验证的账号必须先登记。</li>
+            <li>用下方示例确认店名和余额，联系供货商确认商品已上架并开放 API。正式下单前请<a href="/user/recharge/index">充值商户余额</a>。</li>
+        </ol>
+        <p>使用异次元店铺系统时，可在后台「店铺共享」选择「异次元(V3.1.2 重构后全新版)」，填写供货商城的 HTTPS 地址、商户 ID 和密钥后测试连接。若供货商指定了分站地址，所有请求都使用该地址。</p>
+        <p>本页适用于开放对接的普通商品和卡密。需要检测账号并按地区报价的会员升级请在商品页办理。已取得兑换码的买家可查看<a href="index.html">CDK 自动兑换 API</a>。</p>
+    </section>
+
+    <section class="endpoint" id="sign">
+        <div class="endpoint-head"><h2>签名与余额查询</h2><code class="path">POST /shared/authentication/connect</code></div>
+        <p>所有接口均使用 HTTPS POST，表单格式为 <code>application/x-www-form-urlencoded</code>。每次提交 <code>app_id</code>、业务参数和 <code>sign</code>。请勿把密钥放进表单、网址或浏览器代码。</p>
+        <p>签名时移除 <code>sign</code>，按 PHP <code>ksort</code> 排序顶层字段，忽略值为空字符串的顶层字段，保留数字 0。将表单编码结果拼上 <code>&amp;key=商户密钥</code>，对整串执行一次 <code>urldecode</code>，再取小写 MD5。数组按提交顺序参与签名。</p>
+        <h3>PHP 8 示例</h3>
+        <p>在服务端设置环境变量 <code>SHOP_APP_ID</code> 和 <code>SHOP_APP_KEY</code>。以下示例只读店铺信息，后续示例复用同一个函数。</p>
+        <pre><code>&lt;?php
+function shopRequest(string $path, array $fields = []): array
+{
+    $appId = getenv('SHOP_APP_ID');
+    $key = getenv('SHOP_APP_KEY');
+    if (!$appId || !$key) {
+        throw new RuntimeException('请配置商户 ID 和密钥');
+    }
+    unset($fields['sign'], $fields['app_key']);
+    $fields['app_id'] = $appId;
+    ksort($fields);
+    $signed = array_filter($fields, fn($v) =&gt; $v !== '');
+    $fields['sign'] = md5(urldecode(http_build_query($signed) . '&amp;key=' . $key));
+
+    $curl = curl_init('https://bsxai.shop' . $path);
+    curl_setopt_array($curl, [
+        CURLOPT_POST =&gt; true,
+        CURLOPT_POSTFIELDS =&gt; http_build_query($fields),
+        CURLOPT_RETURNTRANSFER =&gt; true,
+        CURLOPT_CONNECTTIMEOUT =&gt; 5,
+        CURLOPT_TIMEOUT =&gt; 30,
+    ]);
+    $body = curl_exec($curl);
+    if ($body === false || curl_getinfo($curl, CURLINFO_HTTP_CODE) !== 200) {
+        throw new RuntimeException('请求结果未知，下单时请按原请求号补查');
+    }
+    $result = json_decode($body, true, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+    if (($result['code'] ?? null) !== 200) {
+        throw new RuntimeException($result['msg'] ?? '接口响应异常');
+    }
+    return $result['data'];
+}
+
+$shop = shopRequest('/shared/authentication/connect');</code></pre>
+        <h3>成功响应</h3>
+        <pre><code>{"code":200,"msg":"success","data":{"shopName":"示例商城","balance":300.50}}</code></pre>
+        <p>HTTP 200 也可能包含业务错误。仅当 JSON 中的 <code>code</code> 为 200 时读取 <code>data</code>。失败时读取 <code>msg</code>，例如 <code>{"code":0,"msg":"密钥错误"}</code>。</p>
+    </section>
+
+    <section class="endpoint" id="products">
+        <h2>同步商品、规格与库存</h2>
+        <dl>
+            <dt><code>POST /shared/commodity/items</code> · 商品列表</dt>
+            <dd>只需公共参数。遍历分类数组中的 <code>children</code>，保存商品的 <code>code</code>、名称 <code>name</code> 和价格。列表库存可能来自缓存，下单前按所选规格再查一次。</dd>
+            <dt><code>POST /shared/commodity/item</code> · 商品详情</dt>
+            <dd>传 <code>code</code>。从 <code>config.category</code> 选择种类 <code>race</code>，从 <code>config.sku</code> 选择规格，例如 <code>sku[地区]=香港</code>。按 <code>minimum</code>、<code>maximum</code> 检查购买数量，0 表示该项无限制。按 <code>widget</code> 中的字段名收集买家信息。</dd>
+            <dt><code>POST /shared/commodity/stock</code> · 规格库存</dt>
+            <dd>传 <code>code</code>，按需附上 <code>race</code> 和 <code>sku</code>。返回 <code>stock</code>，可能为数字字符串。</dd>
+            <dt><code>POST /shared/commodity/inventory</code> · 库存和定价配置</dt>
+            <dd>传 <code>sharedCode</code>，可选 <code>race</code>。读取 <code>count</code>、<code>delivery_way</code> 和 INI 格式的 <code>config</code>。单品拿货价见 <code>factory_price</code>，分种类价格见配置中的 <code>category_factory</code>。</dd>
+            <dt><code>POST /shared/commodity/inventoryState</code> · 下单前检查</dt>
+            <dd>传 <code>shared_code</code> 和正整数 <code>num</code>，可选 <code>race</code>、<code>card_id</code>。成功表示检查通过，库存仍可能变化。多规格商品请同时使用 <code>stock</code> 检查所选组合。</dd>
+            <dt><code>POST /shared/commodity/draftCard</code> · 可预选卡片</dt>
+            <dd>仅在 <code>draft_status=1</code> 时使用。传 <code>code</code>、<code>page</code>（从 1 开始）、<code>limit</code>（默认 10），可选 <code>race</code>、<code>sku</code>。从 <code>list</code> 读取预览 <code>draft</code> 和卡片 <code>id</code>。</dd>
+            <dt><code>POST /shared/commodity/draft</code> · 预选加价</dt>
+            <dd>传 <code>code</code>、<code>card_id</code> 和已选的 <code>race</code>、<code>sku</code>，读取 <code>draft_premium</code>。预选卡片时按 1 件询价和下单。</dd>
+        </dl>
+    </section>
+
+    <section class="endpoint" id="trade">
+        <h2>询价与余额下单</h2>
+        <h3><code>POST /shared/commodity/valuation</code></h3>
+        <p>传 <code>code</code>、<code>num</code> 和实际选择的 <code>race</code>、<code>sku</code>、<code>card_id</code>。返回本次数量的合计报价 <code>price</code> 和币种 <code>currency_code</code>。报价随商品和商户等级变化，实际扣款见下单返回的 <code>amount</code>。</p>
+        <pre><code>$code = '替换为商品编码';
+$selection = ['num' =&gt; 1];  // 按商品详情添加种类和规格
+$quote = shopRequest('/shared/commodity/valuation', ['code' =&gt; $code] + $selection);</code></pre>
+        <h3><code>POST /shared/commodity/trade</code></h3>
+        <p><strong>此请求会直接扣除商户余额。</strong>传 <code>shared_code</code> 和正整数 <code>num</code>，沿用询价时的选择。商品有必填控件时，用每个控件的 <code>name</code> 作为表单顶层字段名，值为买家填写的内容。可选参数还有 <code>coupon</code>、<code>contact</code>、<code>password</code>、<code>device</code>。</p>
+        <p>每笔订单生成一个全站唯一的 <code>request_no</code>，例如用 <code>bin2hex(random_bytes(9))</code> 生成 18 位随机串。先保存到你的订单，再发请求。允许 1～19 位英文字母、数字、短横线和下划线，避免仅靠大小写区分。省略或传空字符串会失去按号去重和超时补查能力。</p>
+        <pre><code>// 从本地订单读取已保存的请求号，重试时沿用原值。
+$requestNo = $localOrder['request_no'] ?? '';
+if (!preg_match('/^[A-Za-z0-9_-]{1,19}$/D', $requestNo)) {
+    throw new RuntimeException('请先为本地订单保存有效的请求号');
+}
+$sale = shopRequest('/shared/commodity/trade', [
+    'shared_code' =&gt; $code,
+    'request_no' =&gt; $requestNo,
+] + $selection);</code></pre>
+        <h3>已扣款、等待发货的响应示例</h3>
+        <pre><code>{"code":200,"data":{
+  "tradeNo":"628432712345678901","amount":25.00,
+  "delivery_status":0,"delivery_pending":true,"secret":"等待发货"
+}}</code></pre>
+        <p>保存 <code>tradeNo</code> 字符串。<code>delivery_status=1</code> 表示已发货，此时再读取 <code>secret</code>。为 0 时继续查单，即使 <code>secret</code> 已有提示文字也要等待。</p>
+    </section>
+
+    <section class="endpoint" id="query">
+        <h2>查单与发货</h2>
+        <p>只能查询当前商户的订单。订单号均按字符串保存和传输，避免长整数丢失精度。</p>
+        <h3><code>POST /shared/commodity/query</code></h3>
+        <p>收到商城订单号后，用 <code>tradeNo</code> 查询。返回 <code>status</code>（0 未付款、1 已付款）、<code>delivery_status</code>（0 待发货、1 已发货）、<code>secret</code>、<code>request_no</code>、<code>widget</code> 和文件信息 <code>files</code>。</p>
+        <pre><code>$order = shopRequest('/shared/commodity/query', ['tradeNo' =&gt; $sale['tradeNo']]);</code></pre>
+        <h3><code>POST /shared/commodity/queryByRequest</code></h3>
+        <p>下单超时或响应丢失时，传原始 <code>request_no</code>。命中时额外返回 <code>found=true</code> 和 <code>trade_no</code>。后续调用 <code>query</code> 时将该值作为 <code>tradeNo</code> 提交。</p>
+        <pre><code>$order = shopRequest('/shared/commodity/queryByRequest', ['request_no' =&gt; $requestNo]);</code></pre>
+        <h3>已发货的补查响应示例</h3>
+        <pre><code>{"code":200,"data":{
+  "found":true,"trade_no":"628432712345678901","request_no":"shop-20261226_001",
+  "status":1,"delivery_status":1,"secret":"示例卡密","widget":null,"files":null
+}}</code></pre>
+        <p>查单时确认两个状态都为 1，再按商城订单号去重发货。<code>secret</code> 可包含卡密或文件下载链接。请只向对应买家展示，避免写入公开日志。</p>
+    </section>
+
+    <section class="endpoint" id="retry">
+        <h2>超时与报错处理</h2>
+        <dl>
+            <dt>请求超时、响应无法解析或提示 <code>The request ID already exists</code></dt>
+            <dd>先用同一个商户和原请求号补查。若返回 <code>{"code":200,"data":{"found":false}}</code>，可能仍在处理，请间隔数秒再查。确需重试时沿用原请求号和订单参数。若反复提示重复且查不到订单，请联系供货商核对。更换请求号可能导致重复扣款。</dd>
+            <dt>商户 ID 不存在、密钥错误或账号已停用</dt>
+            <dd>核对商户 ID、密钥和实际提交的表单，注意数组顺序和空值。重置密钥后要同步更新服务端。账号停用期间所有供货请求都会被拒绝，请联系商城处理。</dd>
+            <dt>白名单拒绝、余额不足或商品未开放对接</dt>
+            <dd>检查服务器出口 IP、商户可用余额和商品开放状态。库存不足时刷新规格库存，重新询价后再确认购买。</dd>
+        </dl>
+    </section>
+</div></main>
+</body>
+</html>

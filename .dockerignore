@@ -18,6 +18,9 @@
 # ── 2) 放行运行必需的目录与文件 ────────────────────────────────────────────
 !app/**
 !assets/**
+!guide/faka-api-integration/index.html
+!guide/faka-api-integration/shared.html
+!guide/faka-api-integration/guide.css
 !config/**
 !docker/**
 !kernel/**

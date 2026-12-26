@@ -409,7 +409,9 @@ class Commodity extends Shared
      */
     public function trade(Request $request): array
     {
+        $requestNo = $this->requestNo($request, optional: true);
         $map = $request->post(flags: Filter::NORMAL);
+        $map['request_no'] = $requestNo;
         $map['pay_id'] = 1; //强制走余额支付
 
         // 对接白名单：会员登记了来源 IP 就只放行清单内的来源；开启「资金操作二次验证」的账号清单为空时一律拒绝
@@ -507,6 +509,19 @@ class Commodity extends Shared
         return $this->json(200, 'success', $this->orderPayload($order));
     }
 
+    // 与 order.request_no CHAR(19) 保持一致。按签名原文校验，避免过滤或截断后不同的请求号撞在一起。
+    private function requestNo(Request $request, bool $optional = false): string
+    {
+        $value = $request->unsafePost('request_no');
+        if ($optional && ($value === null || $value === '')) {
+            return '';
+        }
+        if (!is_string($value) || !preg_match('/^[A-Za-z0-9_-]{1,19}$/D', $value)) {
+            throw new JSONException("请求号必须为 1 至 19 位字母、数字、下划线或短横线");
+        }
+        return $value;
+    }
+
     /**
      * 按下游的请求号查单（#1172）。下游下单时上游已经成交、但下游没拿到结果，
      * 下游手上只有自己的请求号（它的订单号），靠这个把那笔单找回来，而不是再买一次。
@@ -515,10 +530,7 @@ class Commodity extends Shared
      */
     public function queryByRequest(): array
     {
-        $requestNo = trim((string)$this->request->post('request_no'));
-        if (!preg_match('/^[A-Za-z0-9]{1,32}$/D', $requestNo)) {
-            throw new JSONException("请求号不正确");
-        }
+        $requestNo = $this->requestNo($this->request);
         $order = \App\Model\Order::query()->where("request_no", $requestNo)->where("owner", $this->getUser()->id)->first();
         if (!$order) {
             return $this->json(200, 'success', ['found' => false]);

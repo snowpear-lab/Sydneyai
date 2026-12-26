@@ -722,7 +722,7 @@ class Order implements \App\Service\Order
         $from = $_COOKIE['promotion_from'] ?? 0;
         $owner = $user == null ? 0 : $user->id;
         $race = (string)$map['race'];
-        $requestNo = (string)$map['request_no'];
+        $requestNo = (string)($map['request_no'] ?? '');
         $sku = $map['sku'] ?: null;
 
         if ($user && $user->pid > 0) {
@@ -1057,7 +1057,7 @@ class Order implements \App\Service\Order
                 $contact = Str::generateRandStr(16);
             }
 
-            if ($requestNo && \App\Model\Order::query()->where("request_no", $requestNo)->first()) {
+            if ($requestNo !== '' && \App\Model\Order::query()->where("request_no", $requestNo)->exists()) {
                 throw new JSONException("The request ID already exists");
             }
 
@@ -1093,7 +1093,9 @@ class Order implements \App\Service\Order
             $order->user_id = (int)$lockedCommodity->owner;
             $order->rent = $rent;
 
-            if ($requestNo) $order->request_no = $requestNo;
+            if ($requestNo !== '') {
+                $order->request_no = $requestNo;
+            }
             if (!empty($race)) $order->race = $race;
             if (!empty($sku)) $order->sku = $sku;
             if ($lockedCommodity->draft_status == 1 && $cardId != 0) $order->card_id = $cardId;
