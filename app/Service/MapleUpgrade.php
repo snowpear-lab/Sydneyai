@@ -319,6 +319,11 @@ final class MapleUpgrade
         $quote = MapleUpgradeQuote::forOrder($locked);
         // 单笔授权上限只覆盖这次升级的补差，向上取整到美分，不能把整笔商家限额作为充值额。
         $cap = bcadd($quote['principal'], '0.009999', 2);
+        if (!empty($quote['converted'])) {
+            // 换算汇率与实际扣款可能有小幅差异，留 3% 余量，仍不超过商家上限。
+            $cap = bcadd(bcmul($quote['principal'], '1.03', 6), '0.009999', 2);
+            $cap = bccomp($cap, $settings['autoRechargeCapUsd'], 2) > 0 ? $settings['autoRechargeCapUsd'] : $cap;
+        }
         if (bccomp($cap, $settings['autoRechargeCapUsd'], 2) > 0) {
             throw new JSONException('该订单超出商家自动充值上限');
         }

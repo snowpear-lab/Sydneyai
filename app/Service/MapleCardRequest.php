@@ -18,7 +18,7 @@ final class MapleCardRequest
             'accountCheck' => ['POST', '/upgrades/account-check', self::session($input)],
             'quote' => ['POST', '/upgrades/quote', self::session($input) + self::quote($input)],
             'upgrade' => ['POST', '/upgrades', self::upgrade($input)],
-            'task' => ['GET', '/upgrades/' . self::id($input, 'taskId'), null],
+            'task' => ['GET', '/upgrades/' . self::jobKind($input) . self::id($input, 'taskId'), null],
             'cancel' => ['POST', '/upgrades/' . self::id($input, 'taskId') . '/cancel', null],
             'subscriptionCancel' => ['POST', '/upgrades/subscription-cancel', self::session($input) + ['confirm' => true]],
             'subscriptionRenew' => ['POST', '/upgrades/subscription-renew', self::session($input) + self::payment($input, false)],
@@ -178,6 +178,19 @@ final class MapleCardRequest
             throw new JSONException('开始时间不能晚于结束时间');
         }
         return http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** 直充任务直接用编号查询，检测、报价和续费操作的任务各有独立地址，与卡台返回的 pollPath 一致。 */
+    private static function jobKind(array $input): string
+    {
+        $kind = $input['kind'] ?? null;
+        if ($kind === null) {
+            return '';
+        }
+        if (!in_array($kind, ['account-check', 'quote', 'subscription-cancel', 'subscription-renew'], true)) {
+            throw new JSONException('不支持的任务类型');
+        }
+        return $kind . '/';
     }
 
     private static function quantity(array $input, int $max): int

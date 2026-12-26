@@ -61,12 +61,12 @@
 
 ### 购买流程
 
-1. 买家粘贴本人的 `authSessionJson` 并确认授权。系统调用 `account-check` 自动识别账单地区和当前套餐，随即调用 `quote` 给出默认套餐的报价，切换套餐时自动重新报价。两个接口免费，返回任务编号时用 `GET /upgrades/{id}` 轮询。
+1. 买家粘贴本人的 `authSessionJson` 并确认授权。系统调用 `account-check` 自动识别账单地区和当前套餐，随即调用 `quote` 给出默认套餐的报价，切换套餐时自动重新报价。两个接口免费，返回任务编号时，分别用 `GET /upgrades/account-check/{id}` 和 `GET /upgrades/quote/{id}` 轮询（与返回的 `pollPath` 一致，对接文档未写）。直充任务仍用 `GET /upgrades/{id}`。
 2. 授权 15 分钟内有效，单次报价 5 分钟内有效，下单后须在 15 分钟内付款。
 3. 付款入账后，系统先登记唯一提交记录，再调用 `POST /upgrades`。参数为 `planId: subscription-upgrade`、`upgradePath`、`cancelAutoRenew: true`、`deletePaymentCard: true`，自动充值上限按本单补差计算。
 4. 买家查询订单时，系统读取任务状态并更新结果。
 
-报价必须包含 `targetPlan`、`sourcePlan`、`upgradePath`、账单地区和美元金额（`amountUsd`、`amountUsdt`，或币种为 USD、USDT 的 `amount`）。缺少或不符时停止报价，并在提示中列出字段名。地区月价不能代替升级补差。查价不检查卡台钱包余额。余额不足时，买家付款后卡台会拒绝升级，充值后可让买家重新授权，或退款。对接文档没有给出返回示例，首次联调请重点核对这些字段。
+报价需要有 `amount` 和 `currency`。只有当地货币时，按卡台同一套餐和地区的「当地价 / 美元价」换算，并给自动充值上限留 3% 余量。返回的套餐、升级路径或账单地区与本次请求不符时停止报价，并在提示中列出字段名。无法识别的返回会把字段结构写入 `runtime/log` 的 `maple-upgrade.log`，不含账号和会话。地区月价不能代替升级补差。查价不检查卡台钱包余额。余额不足时，买家付款后卡台会拒绝升级，充值后可让买家重新授权，或退款。对接文档没有给出返回示例，首次联调请重点核对这些字段。
 
 ### 买家授权的保存
 

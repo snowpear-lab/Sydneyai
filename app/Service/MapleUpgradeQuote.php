@@ -13,6 +13,7 @@ use App\Util\RequestLogCrypto;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Container\Di;
 use Kernel\Exception\JSONException;
+use Kernel\Util\Log;
 use Kernel\Util\Session;
 
 /**
@@ -79,7 +80,8 @@ final class MapleUpgradeQuote
                     'authSessionJson' => self::open($state['sealed'], hash('sha256', $state['token'])),
                 ]));
             } elseif (isset($state['job'])) {
-                $job = MapleUpgradeTask::lookup($client->card('task', ['taskId' => $state['job']]), $state['job']);
+                $response = $client->card('task', ['taskId' => $state['job'], 'kind' => isset($state['account']) ? 'quote' : 'account-check']);
+                $job = MapleUpgradeTask::lookup($response, $state['job']);
             } else {
                 return self::present($state);
             }
@@ -104,15 +106,34 @@ final class MapleUpgradeQuote
             $state['job'] = $job['id'];
         } elseif (!isset($state['account'])) {
             $config = $client->card('config');
-            $state['account'] = MapleUpgradePricing::account($job['result'], $settings);
-            $state['targets'] = array_keys(MapleUpgradePricing::targets($item, $state['account'], $config['data'] ?? $config));
+            $state['account'] = self::diagnose('account', $job['result'],
+                static fn(array $result): array => MapleUpgradePricing::account($result, $settings));
+            $state['targets'] = array_keys(self::diagnose('targets', $job['result'],
+                static fn(): array => MapleUpgradePricing::targets($item, $state['account'], $config['data'] ?? $config)));
             unset($state['job']);
         } else {
-            $state['price'] = self::price($item, $client, $state, $job['result']);
+            $state['price'] = self::diagnose('quote', $job['result'],
+                static fn(array $result): array => self::price($item, $client, $state, $result));
             unset($state['job']);
         }
         Session::set(self::KEY . $item->id, $state);
         return self::present($state);
+    }
+
+    /** 卡台返回无法识别时记录字段结构，供商家调整对接。不记录账号、会话和原始内容。 */
+    private static function diagnose(string $stage, array $result, callable $read): array
+    {
+        try {
+            return $read($result);
+        } catch (JSONException $error) {
+            try {
+                Log::inst()->write(json_encode([
+                    'stage' => $stage, 'reason' => $error->getMessage(), 'fields' => MapleUpgradeTask::shape($result),
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'maple-upgrade');
+            } catch (\Throwable) {
+            }
+            throw $error;
+        }
     }
 
     /** 按白名单保留计价字段，不保存上游原始响应或账号标识。 */
@@ -216,7 +237,7 @@ final class MapleUpgradeQuote
         DB::table('maple_upgrade_quote')->where('trade_no', $order->trade_no)->update([
             'reference' => $reference,
             'snapshot' => json_encode(['attempt' => (int)($old['attempt'] ?? 1) + 1]
-                + array_intersect_key($price, array_flip(['country', 'source', 'path', 'principal'])) + $old, JSON_THROW_ON_ERROR),
+                + array_intersect_key($price, array_flip(['country', 'source', 'path', 'principal', 'converted'])) + $old, JSON_THROW_ON_ERROR),
             'expires_at' => $expires,
         ]);
         return self::store($state, $reference, (string)$order->trade_no, $expires);

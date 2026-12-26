@@ -357,7 +357,10 @@
             if (run) form.requestSubmit();
         }
 
+        const jobKinds = new Map();
+
         async function request(name, values, signal) {
+            if (name === 'task' && jobKinds.has(values.taskId)) values = {...values, kind: jobKinds.get(values.taskId)};
             const response = await fetch('/admin/api/store/maple', {
                 method: 'POST', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
                 redirect: 'error', signal,
@@ -378,6 +381,9 @@
             const value = data?.data ?? data;
             const job = value?.job ?? value?.task ?? value;
             const id = String(job?.id ?? job?.taskId ?? job?.jobId ?? previousId ?? '');
+            // 检测和报价任务的查询地址与直充任务不同，按卡台返回的地址区分。
+            const kind = /\/upgrades\/(account-check|quote|subscription-cancel|subscription-renew)\/[^/]+$/.exec(String(value?.pollPath ?? ''))?.[1];
+            if (kind) jobKinds.set(id, kind);
             const state = String(job?.status || job?.state || '').toLowerCase();
             if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(id)) return;
             const label = i18n('任务编号') + ' ' + id;

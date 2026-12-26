@@ -48,9 +48,16 @@ final class MapleUpgradeTask
             // 同步响应仍须通过账号或报价的字段校验才能使用。
             return ['id' => null, 'result' => $job];
         }
+        // 只读查询没有扣款风险，兼容步骤里使用的 success 等完成标记。
+        if (in_array($job['status'] ?? null, ['success', 'completed'], true)) {
+            $job['status'] = 'succeeded';
+        }
         $status = self::status($job, $id !== null);
         if (in_array($status, ['failed', 'cancelled'], true)) {
-            throw new JSONException('卡台查询失败，请确认账号会话有效后重新检测');
+            $code = is_string($job['errorCode'] ?? null) ? $job['errorCode'] : '';
+            throw new JSONException(preg_match('/401|oauth|session|token/i', $code)
+                ? '账号会话已失效，请重新登录 ChatGPT，复制最新的全部内容后再检测'
+                : '卡台查询失败，请稍后重新检测，或联系商家');
         }
         if ($status === 'succeeded') {
             $result = $job['result'] ?? $job;
@@ -63,6 +70,26 @@ final class MapleUpgradeTask
             throw new JSONException('卡台未返回任务编号，请重新查询');
         }
         return ['id' => $id, 'result' => null];
+    }
+
+    /** 联调用的字段结构。只保留套餐、地区、金额类字段的值，其余只记类型，不含账号和授权。 */
+    public static function shape(mixed $value, string $key = '', int $depth = 0): mixed
+    {
+        if (is_array($value)) {
+            if ($depth > 5) {
+                return 'array';
+            }
+            $result = [];
+            foreach (array_slice($value, 0, 40, true) as $name => $item) {
+                $name = is_int($name) || preg_match('/^[A-Za-z][A-Za-z0-9_]{0,40}$/D', $name) ? $name : '?';
+                $result[$name] = self::shape($item, (string)$name, $depth + 1);
+            }
+            return $result;
+        }
+        $public = preg_match('/plan|country|currency|amount|price|status|region|upgradePath|errorCode|^type$/i', $key)
+            && (is_int($value) || is_float($value) || is_bool($value)
+                || (is_string($value) && preg_match('/^[A-Za-z0-9_. :-]{1,48}$/D', $value)));
+        return $public ? $value : get_debug_type($value);
     }
 
     private static function job(array $response): array

@@ -55,20 +55,35 @@ final class MapleUpgradePricing
         return $code;
     }
 
+    /** 统一 ChatGPT 与卡台的套餐写法，如 chatgptplusplan、Pro Lite。无法对应的原样保留，由升级路径拒绝。 */
+    private static function plan(string $name): string
+    {
+        $key = preg_replace('/^chatgpt|[^a-z0-9]|plan$/', '', strtolower($name));
+        return ['prolite' => 'pro5x'][$key] ?? $key;
+    }
+
     public static function account(array $result, array $settings): array
     {
-        $account = $result['account'] ?? $result;
-        if (!is_array($account) || !($country = self::country($account))) {
+        $country = $source = null;
+        foreach ([$result['account'] ?? null, $result['subscription'] ?? null, $result['billing'] ?? null, $result] as $node) {
+            if (!is_array($node)) {
+                continue;
+            }
+            $country ??= self::country($node);
+            foreach (['currentPlan', 'plan', 'planType', 'subscriptionPlan', 'sourcePlan'] as $key) {
+                $source ??= is_string($node[$key] ?? null) ? $node[$key] : null;
+            }
+        }
+        if (!$country) {
             throw new JSONException('未检测到账单地区，请检查账号后重试');
         }
         if ($settings['checkoutCountry'] !== MapleUpgrade::AUTO && $country !== $settings['checkoutCountry']) {
             throw new JSONException('账号账单地区与该商品不符，请选择对应地区的商品');
         }
-        $source = $account['currentPlan'] ?? $account['plan'] ?? null;
-        if (!is_string($source) || !preg_match('/^[a-zA-Z0-9_-]{1,32}$/D', $source)) {
+        if (!is_string($source) || !preg_match('/^[a-zA-Z0-9_ -]{1,32}$/D', $source)) {
             throw new JSONException('卡台未识别当前订阅套餐，无法确认升级资格');
         }
-        return ['country' => $country, 'source' => strtolower($source)];
+        return ['country' => $country, 'source' => self::plan($source)];
     }
 
     public static function targets(Commodity $item, array $account, array $config): array
@@ -115,12 +130,13 @@ final class MapleUpgradePricing
         if (!is_array($quote)) {
             throw new JSONException('卡台未返回有效的升级报价，请重新查询');
         }
+        // 报价任务由服务端按本账号和套餐创建并核对编号。返回里没写的字段沿用请求值，写了就必须一致。
         // 只列字段名，方便联调时核对上游返回，不带出账号数据。
         $mismatch = array_keys(array_filter([
-            'targetPlan' => ($quote['targetPlan'] ?? null) !== $target,
-            'sourcePlan' => ($quote['sourcePlan'] ?? null) !== $account['source'],
-            'upgradePath' => ($quote['upgradePath'] ?? null) !== $path,
-            'billingCountry' => self::country($quote) !== $country,
+            'targetPlan' => ($quote['targetPlan'] ?? $target) !== $target,
+            'sourcePlan' => self::plan((string)($quote['sourcePlan'] ?? $account['source'])) !== $account['source'],
+            'upgradePath' => ($quote['upgradePath'] ?? $path) !== $path,
+            'billingCountry' => (self::country($quote) ?? $country) !== $country,
             'checkoutCountry' => ($quote['checkoutCountry'] ?? $country) !== $country,
         ]));
         if ($mismatch) {
@@ -146,13 +162,20 @@ final class MapleUpgradePricing
                 $usd = $value;
             }
         }
-        // 地区整月标价仅供参考，不能代替本次升级的美元结算金额。
-        if ($usd === null) {
+        $converted = $usd === null;
+        if ($converted) {
+            // 只返回当地货币时，按卡台同一套餐和地区的「当地价 / 美元价」换算。整月标价只取汇率，不代替补差金额。
+            $month = $config['planPrices'][$sku][$country] ?? null;
+            if ($month !== null && $currency === ($local['currency'] ?? null)) {
+                $usd = bcadd(bcdiv(bcmul($amount, self::number($month), 12), self::number($local['amount'] ?? null), 12), '0.0000005', 6);
+            }
+        }
+        if ($usd === null || bccomp($usd, '0', 6) <= 0) {
             throw new JSONException('卡台未提供本次升级的美元结算金额，暂时无法报价');
         }
         return [
             'country' => $country, 'source' => $account['source'], 'target' => $target, 'path' => $path,
-            'localAmount' => $amount, 'localCurrency' => $currency,
+            'localAmount' => $amount, 'localCurrency' => $currency, 'converted' => $converted,
         ] + self::totals($item->shared, self::principal($usd, $settings['autoRechargeCapUsd']), $settings, $config, $wallet);
     }
 

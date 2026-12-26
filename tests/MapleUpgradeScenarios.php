@@ -304,16 +304,21 @@ namespace {
     rejects(fn() => $calculate($priceData, $accountData, ['openFeeUsdt' => null] + $fees), '费用');
     rejects(fn() => $calculate($priceData, $accountData, ['cardRechargeFeeRate' => '1'] + $fees), '费率');
     rejects(fn() => $calculate($priceData, $accountData, ['currency' => 'CNY'] + $fees), '结算币种');
-    foreach (['billingCountry', 'sourcePlan', 'targetPlan', 'upgradePath'] as $field) {
-        $incomplete = $priceData;
-        unset($incomplete[$field]);
-        rejects(fn() => $calculate($incomplete, $accountData, $fees), '不一致');
+    // 没写的字段沿用服务端请求值，写了但不同必须拒绝。
+    foreach (['billingCountry' => 'US', 'sourcePlan' => 'go', 'targetPlan' => 'plus', 'upgradePath' => 'go_to_plus'] as $field => $other) {
+        check($calculate(array_diff_key($priceData, [$field => 1]), $accountData, $fees)['base'] === '81.62', 'Optional echo field required');
+        rejects(fn() => $calculate([$field => $other] + $priceData, $accountData, $fees), $field);
     }
+    // 只有当地货币时按卡台价格表换算：640 PHP * 76.15 / 5000 = 9.7472 USD。
+    $localOnly = array_diff_key($priceData, ['amountUsd' => true]);
+    $p = $calculate($localOnly, $accountData, $fees);
+    check($p['principal'] === '9.747200' && $p['converted'] === true && $p['cost'] === '72.43', 'Local currency conversion');
+    check($calculate($priceData, $accountData, $fees)['converted'] === false, 'Settlement amount was converted');
     rejects(fn() => $calculate(['country' => 'US'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate(['currency' => 'EUR'] + $priceData, $accountData, $fees), '币种');
     rejects(fn() => $calculate(['amountUsdt' => '11'] + $priceData, $accountData, $fees), '金额不一致');
     rejects(fn() => $calculate(['currency' => 'USD'] + $priceData, $accountData, $fees), '金额不一致');
-    rejects(fn() => $calculate(array_diff_key($priceData, ['amountUsd' => true]), $accountData, $fees), '结算金额');
+    rejects(fn() => MapleUpgradePricing::calculate($upgradeItem, $accountData, 'pro5x', $localOnly, array_diff_key($plans, ['planPrices' => 1]), $fees), '结算金额');
     rejects(fn() => $calculate(['amountUsd' => '600.01'] + $priceData, $accountData, $fees), '自动充值');
     rejects(fn() => $calculate(['checkoutCountry' => 'US'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate(['targetPlan' => 'plus'] + $priceData, $accountData, $fees), '不一致');
@@ -376,6 +381,13 @@ namespace {
     check(MapleUpgradePricing::account($billing, MapleUpgrade::config($upgradeItem)) === $accountData, 'Billing region detection');
     rejects(fn() => MapleUpgradePricing::account(['currentPlan' => 'plus'], MapleUpgrade::config($upgradeItem)), '账单地区');
     rejects(fn() => MapleUpgradePricing::account(['billingAddress' => ['country' => 'US']] + $billing, MapleUpgrade::config($upgradeItem)), '不一致');
+    foreach ([['subscription' => ['planType' => 'chatgptplusplan', 'billingCountry' => 'PH']], ['account' => ['plan' => 'Plus'], 'billing' => ['country' => 'ph']]] as $variant) {
+        check(MapleUpgradePricing::account($variant, MapleUpgrade::config($upgradeItem)) === $accountData, 'Account result variant');
+    }
+    check(MapleUpgradePricing::account(['currentPlan' => 'Pro Lite', 'country' => 'PH'], MapleUpgrade::config($upgradeItem))['source'] === 'pro5x', 'Pro Lite name');
+    $shape = json_encode(\App\Service\MapleUpgradeTask::shape(['email' => 'private-fixture', 'plan' => 'plus', 'country' => 'PH', 'accessToken' => 'private-fixture',
+        'user' => ['name' => 'private-fixture'], 'note' => 'private-fixture', 'amount' => 12.5, 'private@fixture' => 1]));
+    check(!str_contains($shape, 'private') && str_contains($shape, '"plan":"plus"') && str_contains($shape, '12.5'), 'Diagnostic exposes private data');
     check(array_keys(MapleUpgradePricing::targets($upgradeItem, $accountData, $plans)) === ['pro5x', 'pro20x'], 'Ineligible upgrade target');
 
     // Asynchronous account check and quote. The session is sent only by the two documented free lookups.
@@ -386,7 +398,8 @@ namespace {
         $first = $post('upgradeQuote', ['secret_payload' => $authorization, 'authorized' => '1']);
         check($first['status'] === 'checking', 'Account check state');
         Http::$responses = [$job('check_1', 'running')];
-        check($post('upgradeQuote', ['maple_quote_token' => $first['token']])['status'] === 'checking', 'Account polling');
+        check($post('upgradeQuote', ['maple_quote_token' => $first['token']])['status'] === 'checking'
+            && str_ends_with(lastHttp()[0]->getUri()->getPath(), '/upgrades/account-check/check_1'), 'Account polling');
         Http::$responses = [$job('check_1', 'succeeded', ['account' => $billing]), $plans];
         $ready = $post('upgradeQuote', ['maple_quote_token' => $first['token']]);
         check($ready['status'] === 'select' && $ready['targets'] === ['pro5x', 'pro20x'] && $ready['country'] === 'PH', 'Account result');
@@ -398,7 +411,9 @@ namespace {
         Http::$responses = [$job('quote_1', 'queued')];
         check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'quoting', 'Quote state');
         Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $price + $priceData]), $plans, $fees];
+        $polled = count(Http::$requests);
         $ready = $post('upgradeQuote', ['maple_quote_token' => $token]);
+        check(str_ends_with(Http::$requests[$polled][0]->getUri()->getPath(), '/upgrades/quote/quote_1'), 'Quote polling address');
         check($ready['status'] === 'ready' && $ready['currency'] === 'CNY' && $ready['remaining'] > 0 && $ready['remaining'] <= 300
             && !str_contains(json_encode($ready), 'private-fixture') && !isset($ready['cost']) && !isset($ready['principal']), 'Quote mismatch');
         check(!str_contains(json_encode(Session::get($stateKey)), 'private-fixture'), 'Plaintext session');
@@ -419,6 +434,8 @@ namespace {
     rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '编号');
     Http::$responses = [$job('expected', 'failed')];
     rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '重新检测');
+    Http::$responses = [['job' => ['id' => 'expected', 'status' => 'failed', 'errorCode' => 'protocol_tool_account_check_401', 'result' => null]]];
+    rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '会话已失效');
     for ($i = 0; $i < 7; $i++) {
         submit($api, ['item_id' => $upgradeItem->id, 'secret_payload' => 'x', 'authorized' => '1']);
         rejects(fn() => $api->upgradeQuote(), $i < 6 ? '会话' : '频繁');
