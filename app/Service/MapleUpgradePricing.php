@@ -62,9 +62,44 @@ final class MapleUpgradePricing
         return ['prolite' => 'pro5x'][$key] ?? $key;
     }
 
-    public static function account(array $result, array $settings): array
+    /** 升级支持的地区币种各不相同，可由账单币种确定结算地区。同币种有多个地区时不猜测。 */
+    private static function regionByCurrency(mixed $currency, array $config): ?string
+    {
+        $codes = [];
+        foreach ((array)($config['planRegions'][MapleUpgrade::PLAN_ID] ?? []) as $region) {
+            if (is_array($region) && is_string($currency) && ($region['currency'] ?? null) === strtoupper($currency)
+                && is_string($region['code'] ?? null)) {
+                $codes[] = $region['code'];
+            }
+        }
+        return count($codes) === 1 ? $codes[0] : null;
+    }
+
+    /** 卡台按 accounts 列出个人和工作区账号，取会话当前选中的那个。 */
+    private static function selected(array $result): ?array
+    {
+        $accounts = array_values(array_filter((array)($result['accounts'] ?? []), 'is_array'));
+        foreach ($accounts as $account) {
+            if (($account['accountId'] ?? null) !== null && $account['accountId'] === ($result['selectedAccountId'] ?? null)) {
+                return $account;
+            }
+        }
+        return count($accounts) === 1 ? $accounts[0] : null;
+    }
+
+    public static function account(array $result, array $settings, array $config = []): array
     {
         $country = $source = null;
+        if (isset($result['accounts'])) {
+            $result = self::selected($result);
+            if ($result === null) {
+                throw new JSONException('未能确定要升级的账号，请在 ChatGPT 切换到个人账号后重新复制');
+            }
+            // subscriptionPlan 会保留已失效的旧套餐，是否有效以订阅状态和 planType 为准。
+            if (($result['hasActiveSubscription'] ?? true) === false || ($result['planType'] ?? null) === 'free') {
+                throw new JSONException('该账号没有生效中的订阅，无法补差升级。请先开通会员，或换用已订阅的账号');
+            }
+        }
         foreach ([$result['account'] ?? null, $result['subscription'] ?? null, $result['billing'] ?? null, $result] as $node) {
             if (!is_array($node)) {
                 continue;
@@ -74,6 +109,8 @@ final class MapleUpgradePricing
                 $source ??= is_string($node[$key] ?? null) ? $node[$key] : null;
             }
         }
+        $inferred = $country === null;
+        $country ??= self::regionByCurrency($result['billingCurrency'] ?? null, $config);
         if (!$country) {
             throw new JSONException('未检测到账单地区，请检查账号后重试');
         }
@@ -83,7 +120,7 @@ final class MapleUpgradePricing
         if (!is_string($source) || !preg_match('/^[a-zA-Z0-9_ -]{1,32}$/D', $source)) {
             throw new JSONException('卡台未识别当前订阅套餐，无法确认升级资格');
         }
-        return ['country' => $country, 'source' => self::plan($source)];
+        return ['country' => $country, 'source' => self::plan($source)] + ($inferred ? ['inferred' => true] : []);
     }
 
     public static function targets(Commodity $item, array $account, array $config): array
@@ -121,6 +158,14 @@ final class MapleUpgradePricing
     public static function calculate(Commodity $item, array $account, string $target, array $result, array $config, array $wallet): array
     {
         $settings = MapleUpgrade::config($item);
+        if (!empty($account['inferred'])) {
+            // 地区由账单币种推定时，以实时报价写明的地区或当地币种为准。
+            $live = is_array($result['quote'] ?? null) ? $result['quote'] : $result;
+            $currency = $live['currency'] ?? null;
+            $account['country'] = self::country($live)
+                ?? (in_array($currency, ['USD', 'USDT'], true) ? null : self::regionByCurrency($currency, $config))
+                ?? $account['country'];
+        }
         $country = $account['country'];
         $path = self::targets($item, $account, $config)[$target] ?? null;
         if ($path === null) {

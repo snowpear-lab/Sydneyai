@@ -13,7 +13,6 @@ use App\Util\RequestLogCrypto;
 use Illuminate\Database\Capsule\Manager as DB;
 use Kernel\Container\Di;
 use Kernel\Exception\JSONException;
-use Kernel\Util\Log;
 use Kernel\Util\Session;
 
 /**
@@ -107,7 +106,7 @@ final class MapleUpgradeQuote
         } elseif (!isset($state['account'])) {
             $config = $client->card('config');
             $state['account'] = self::diagnose('account', $job['result'],
-                static fn(array $result): array => MapleUpgradePricing::account($result, $settings));
+                static fn(array $result): array => MapleUpgradePricing::account($result, $settings, $config['data'] ?? $config));
             $state['targets'] = array_keys(self::diagnose('targets', $job['result'],
                 static fn(): array => MapleUpgradePricing::targets($item, $state['account'], $config['data'] ?? $config)));
             unset($state['job']);
@@ -126,12 +125,7 @@ final class MapleUpgradeQuote
         try {
             return $read($result);
         } catch (JSONException $error) {
-            try {
-                Log::inst()->write(json_encode([
-                    'stage' => $stage, 'reason' => $error->getMessage(), 'fields' => MapleUpgradeTask::shape($result),
-                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'maple-upgrade');
-            } catch (\Throwable) {
-            }
+            MapleUpgradeTask::log($stage, $error->getMessage(), $result);
             throw $error;
         }
     }
@@ -171,7 +165,8 @@ final class MapleUpgradeQuote
         if (isset($state['job'])) {
             return $data + ['status' => isset($state['account']) ? 'quoting' : 'checking'];
         }
-        return $data + ['status' => 'select', 'targets' => $state['targets']] + $state['account'];
+        return $data + ['status' => 'select', 'targets' => $state['targets']]
+            + array_intersect_key($state['account'], array_flip(['country', 'source']));
     }
 
     public static function forget(Commodity $item): void

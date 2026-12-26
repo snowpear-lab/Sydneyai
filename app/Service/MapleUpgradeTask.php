@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use Kernel\Exception\JSONException;
+use Kernel\Util\Log;
 
 /** 检测、报价和付款后的升级共用任务协议。轮询只接受服务端保存的任务编号。 */
 final class MapleUpgradeTask
@@ -55,9 +56,12 @@ final class MapleUpgradeTask
         $status = self::status($job, $id !== null);
         if (in_array($status, ['failed', 'cancelled'], true)) {
             $code = is_string($job['errorCode'] ?? null) ? $job['errorCode'] : '';
-            throw new JSONException(preg_match('/401|oauth|session|token/i', $code)
-                ? '账号会话已失效，请重新登录 ChatGPT，复制最新的全部内容后再检测'
-                : '卡台查询失败，请稍后重新检测，或联系商家');
+            if (preg_match('/401|oauth|session|token/i', $code)) {
+                throw new JSONException('账号会话已失效，请重新登录 ChatGPT，复制最新的全部内容后再检测');
+            }
+            $reason = self::reason($job['message'] ?? null);
+            self::log('failed', $reason, ['type' => $job['type'] ?? null, 'errorCode' => $code]);
+            throw new JSONException('卡台查询失败' . ($reason === '' ? '，请稍后重新检测，或联系商家' : '：' . $reason));
         }
         if ($status === 'succeeded') {
             $result = $job['result'] ?? $job;
@@ -70,6 +74,24 @@ final class MapleUpgradeTask
             throw new JSONException('卡台未返回任务编号，请重新查询');
         }
         return ['id' => $id, 'result' => null];
+    }
+
+    /** 卡台的失败说明可以帮助买家处理，去掉邮箱、编号和链接后再使用。 */
+    private static function reason(mixed $message): string
+    {
+        $text = is_string($message) ? trim(strip_tags($message)) : '';
+        $text = preg_replace(['~https?://\S+~i', '/\S+@\S+/u', '/[A-Za-z0-9_.-]{24,}/'], '***', $text);
+        return mb_substr((string)$text, 0, 120);
+    }
+
+    public static function log(string $stage, string $reason, array $fields): void
+    {
+        try {
+            Log::inst()->write(json_encode(['stage' => $stage, 'reason' => $reason, 'fields' => self::shape($fields)],
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'maple-upgrade');
+        } catch (\Throwable) {
+            // 日志不可写不影响买家查询。
+        }
     }
 
     /** 联调用的字段结构。只保留套餐、地区、金额类字段的值，其余只记类型，不含账号和授权。 */
@@ -86,7 +108,7 @@ final class MapleUpgradeTask
             }
             return $result;
         }
-        $public = preg_match('/plan|country|currency|amount|price|status|region|upgradePath|errorCode|^type$/i', $key)
+        $public = preg_match('/plan|country|currency|amount|price|status|region|tier|platform|upgradePath|errorCode|^type$|Eligible$|hasActive/i', $key)
             && (is_int($value) || is_float($value) || is_bool($value)
                 || (is_string($value) && preg_match('/^[A-Za-z0-9_. :-]{1,48}$/D', $value)));
         return $public ? $value : get_debug_type($value);

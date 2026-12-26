@@ -78,8 +78,7 @@
             if (data.status === 'select') {
                 // 账号已检测，后续只用服务端编号，页面不再保留会话。
                 session.value = '';
-                get('account').textContent = i18n('账单地区') + ' ' + region(data.country)
-                    + ' · ' + i18n('当前套餐') + ' ' + planName(data.source);
+                showAccount(data);
                 target.replaceChildren(...data.targets.map(key => new Option(planName(key), key)));
                 get('plan').hidden = false;
                 status();
@@ -103,6 +102,11 @@
         }
     }
 
+    function showAccount(data) {
+        get('account').textContent = i18n('账单地区') + ' ' + region(data.country)
+            + ' · ' + i18n('当前套餐') + ' ' + planName(data.source);
+    }
+
     function requestPrice() {
         if (!token || !target.value) return;
         reset(false);
@@ -112,6 +116,7 @@
 
     function ready(data) {
         quote = data;
+        showAccount(data);
         expiry = Date.now() + data.remaining * 1000;
         get('total').textContent = planName(data.source) + ' → ' + planName(data.target) + ' · ' + money(data.amount);
         status(i18n('报价有效至') + ' ' + new Date(expiry).toLocaleTimeString('zh-CN', {hour12: false}));

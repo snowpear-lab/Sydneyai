@@ -385,6 +385,23 @@ namespace {
         check(MapleUpgradePricing::account($variant, MapleUpgrade::config($upgradeItem)) === $accountData, 'Account result variant');
     }
     check(MapleUpgradePricing::account(['currentPlan' => 'Pro Lite', 'country' => 'PH'], MapleUpgrade::config($upgradeItem))['source'] === 'pro5x', 'Pro Lite name');
+    // 2026-12-26 真实返回的字段结构，值为虚构。卡台只给账单币种，不给地区。
+    $regions = $plans;
+    $regions['planRegions']['subscription-upgrade'] = [['code' => 'PH', 'currency' => 'PHP'], ['code' => 'US', 'currency' => 'USD'], ['code' => 'DE', 'currency' => 'EUR']];
+    $live = static fn(array $change = [], array $more = []) => ['email' => 'private-fixture', 'selectedAccountId' => 'a2', 'accountCount' => 1 + count($more),
+        'accounts' => [...$more, $change + ['accountId' => 'a2', 'planType' => 'plus', 'subscriptionPlan' => 'chatgptplusplan', 'tier' => 'x', 'planLabel' => 'Plus',
+            'hasActiveSubscription' => true, 'subscriptionStatus' => 'active', 'billingCurrency' => 'PHP']]];
+    $readAccount = static fn(array $result) => MapleUpgradePricing::account($result, MapleUpgrade::config($upgradeItem), $regions);
+    check($readAccount($live()) === $accountData + ['inferred' => true], 'Billing currency region');
+    check($readAccount($live(['billingCurrency' => 'USD'], [['accountId' => 'a1', 'planType' => 'team', 'billingCurrency' => 'EUR']]))['country'] === 'US', 'Selected account');
+    check($readAccount($live(['planType' => 'prolite']))['source'] === 'pro5x', 'Live Pro Lite plan');
+    rejects(fn() => $readAccount($live(['planType' => 'free', 'hasActiveSubscription' => false, 'subscriptionStatus' => 'inactive'])), '没有生效中的订阅');
+    rejects(fn() => $readAccount($live(['billingCurrency' => 'KRW'])), '账单地区');
+    rejects(fn() => $readAccount(['selectedAccountId' => 'other'] + $live([], [['accountId' => 'a1']])), '个人账号');
+    $inferred = ['country' => 'US', 'inferred' => true] + $accountData;
+    $localQuote = array_diff_key($priceData, ['billingCountry' => 1, 'amountUsd' => 1]);
+    check(MapleUpgradePricing::calculate($upgradeItem, $inferred, 'pro5x', $localQuote, $regions, $fees)['country'] === 'PH', 'Live quote currency should decide the region');
+    check(MapleUpgradePricing::calculate($upgradeItem, $inferred, 'pro5x', ['amount' => '80', 'currency' => 'USD'], $regions, $fees)['country'] === 'US', 'USD quote changed the region');
     $shape = json_encode(\App\Service\MapleUpgradeTask::shape(['email' => 'private-fixture', 'plan' => 'plus', 'country' => 'PH', 'accessToken' => 'private-fixture',
         'user' => ['name' => 'private-fixture'], 'note' => 'private-fixture', 'amount' => 12.5, 'private@fixture' => 1]));
     check(!str_contains($shape, 'private') && str_contains($shape, '"plan":"plus"') && str_contains($shape, '12.5'), 'Diagnostic exposes private data');
@@ -436,6 +453,8 @@ namespace {
     rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '重新检测');
     Http::$responses = [['job' => ['id' => 'expected', 'status' => 'failed', 'errorCode' => 'protocol_tool_account_check_401', 'result' => null]]];
     rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '会话已失效');
+    Http::$responses = [['job' => ['id' => 'expected', 'status' => 'failed', 'errorCode' => 'not_eligible', 'message' => 'a@b.cc 不满足升级资格']]];
+    rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '：*** 不满足升级资格');
     for ($i = 0; $i < 7; $i++) {
         submit($api, ['item_id' => $upgradeItem->id, 'secret_payload' => 'x', 'authorized' => '1']);
         rejects(fn() => $api->upgradeQuote(), $i < 6 ? '会话' : '频繁');

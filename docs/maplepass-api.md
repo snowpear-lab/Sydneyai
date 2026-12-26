@@ -61,7 +61,7 @@
 
 ### 购买流程
 
-1. 买家粘贴本人的 `authSessionJson` 并确认授权。系统调用 `account-check` 自动识别账单地区和当前套餐，随即调用 `quote` 给出默认套餐的报价，切换套餐时自动重新报价。两个接口免费，返回任务编号时，分别用 `GET /upgrades/account-check/{id}` 和 `GET /upgrades/quote/{id}` 轮询（与返回的 `pollPath` 一致，对接文档未写）。直充任务仍用 `GET /upgrades/{id}`。
+1. 买家粘贴本人的 `authSessionJson` 并确认授权。系统调用 `account-check` 识别当前套餐和账单币种（`accounts[].planType`、`billingCurrency`），再按升级支持地区的币种确定账单地区，随即调用 `quote` 给出默认套餐的报价，切换套餐时自动重新报价。两个接口免费，返回任务编号时，分别用 `GET /upgrades/account-check/{id}` 和 `GET /upgrades/quote/{id}` 轮询（与返回的 `pollPath` 一致，对接文档未写）。直充任务仍用 `GET /upgrades/{id}`。
 2. 授权 15 分钟内有效，单次报价 5 分钟内有效，下单后须在 15 分钟内付款。
 3. 付款入账后，系统先登记唯一提交记录，再调用 `POST /upgrades`。参数为 `planId: subscription-upgrade`、`upgradePath`、`cancelAutoRenew: true`、`deletePaymentCard: true`，自动充值上限按本单补差计算。
 4. 买家查询订单时，系统读取任务状态并更新结果。
