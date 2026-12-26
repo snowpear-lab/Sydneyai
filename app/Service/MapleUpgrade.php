@@ -31,6 +31,7 @@ final class MapleUpgrade
     public const SUBMITTING = '已付款，正在提交会员升级任务，请稍后刷新订单。';
     public const WAITING = '升级任务已受理，请稍后刷新订单查看结果。';
     public const RESUME = '已付款，但升级尚未提交。请打开会员升级商品页，用「已付款，继续升级」重新授权，或联系商家退款。';
+    private const SUPPORT = '订单已付款，会员升级暂未完成。请保留订单号，联系客服或在售后群求助。请勿重复付款，也不要发送账号会话或查询密码。';
     public const MAX_AUTO_RECHARGE_USD = '600.00';
     private const MAX_MANUAL_CARD_USD = '1000.00';
 
@@ -378,17 +379,18 @@ final class MapleUpgrade
                     DB::table('maple_upgrade_issue')->where('reference', 'order:' . $locked->trade_no)
                         ->whereNull('task_id')->delete();
                 }
-                self::release($locked, self::REFUSED . $reason);
+                // 卡台明确拒绝时先引导售后，避免买家在商家补足余额前反复提交。
+                self::release($locked, self::REFUSED . $reason, $sent ? self::SUPPORT : self::RESUME);
             });
         } catch (\Throwable) {
             // 保留原状态。未提交的订单会在查单时转为待重新授权，已提交的由商家核对。
         }
     }
 
-    private static function release(Order $locked, string $reason): void
+    private static function release(Order $locked, string $reason, string $message = self::RESUME): void
     {
         $locked->shared_error = mb_substr($reason, 0, 255);
-        $locked->secret = self::RESUME;
+        $locked->secret = $message;
         $locked->save();
     }
 
@@ -426,7 +428,7 @@ final class MapleUpgrade
             ]);
             $locked->delivery_status = $done ? 1 : 0;
             $locked->shared_error = $done ? null : 'MaplePass 升级任务失败或已取消，请核对退款';
-            $locked->secret = $done ? '会员升级成功，请在账号中查看订阅。' : '会员升级未完成，请联系商家处理。';
+            $locked->secret = $done ? '会员升级成功，请在账号中查看订阅。' : self::SUPPORT;
             $locked->save();
         });
     }

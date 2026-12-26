@@ -156,6 +156,36 @@ final class MapleUpgradePricing
         return $paths;
     }
 
+    /** amount 是主单位，amountDue 是已含税和抵扣的最小货币单位。展示文本只用于核对。 */
+    private static function quoteAmount(array $quote, string $currency): string
+    {
+        if (!array_key_exists('amountDue', $quote)) {
+            return self::number($quote['amount'] ?? null);
+        }
+        $minor = self::number($quote['amountDue']);
+        if (!ctype_digit($minor)) {
+            throw new JSONException('卡台返回的升级应付金额必须为整数');
+        }
+        $amount = match ($currency) {
+            'JPY', 'CLP' => $minor,
+            'PHP', 'SEK', 'EGP', 'USD', 'EUR', 'MXN', 'GBP' => bcdiv($minor, '100', 2),
+            default => throw new JSONException('无法确认该币种的升级金额单位'),
+        };
+        if (array_key_exists('amount', $quote) && bccomp(self::number($quote['amount']), $amount, 6) !== 0) {
+            throw new JSONException('卡台返回的升级金额不一致，请重新查询');
+        }
+        if (isset($quote['amountDueDisplay'])) {
+            $display = $quote['amountDueDisplay'];
+            // 只核对一个带币种的数值，兼容 1,234.56 和 1 234,56 等地区格式。
+            if (!is_string($display)
+                || !preg_match('/^[\p{Sc}\p{L}\s]*([0-9]+(?:[.,\s][0-9]{3})*)(?:[.,]([0-9]{1,2}))?[\p{Sc}\p{L}\s]*$/uD', $display, $parts)
+                || bccomp(preg_replace('/\D/', '', $parts[1]) . '.' . ($parts[2] ?? '0'), $amount, 2) !== 0) {
+                throw new JSONException('卡台展示金额与应付金额不一致，请重新查询');
+            }
+        }
+        return $amount;
+    }
+
     public static function calculate(Commodity $item, array $account, string $target, array $result, array $config, array $wallet): array
     {
         $settings = MapleUpgrade::config($item);
@@ -181,6 +211,7 @@ final class MapleUpgradePricing
         $mismatch = array_keys(array_filter([
             'targetPlan' => ($quote['targetPlan'] ?? $target) !== $target,
             'sourcePlan' => self::plan((string)($quote['sourcePlan'] ?? $account['source'])) !== $account['source'],
+            'currentPlan' => self::plan((string)($quote['currentPlan'] ?? $account['source'])) !== $account['source'],
             'upgradePath' => ($quote['upgradePath'] ?? $path) !== $path,
             'billingCountry' => (self::country($quote) ?? $country) !== $country,
             'checkoutCountry' => ($quote['checkoutCountry'] ?? $country) !== $country,
@@ -188,11 +219,11 @@ final class MapleUpgradePricing
         if ($mismatch) {
             throw new JSONException('卡台报价与账号账单地区或套餐不一致，请重新查询（' . implode('、', $mismatch) . '）');
         }
-        $amount = self::number($quote['amount'] ?? null);
         $currency = $quote['currency'] ?? null;
         if (!is_string($currency) || !preg_match('/^[A-Z]{3,4}$/D', $currency)) {
             throw new JSONException('卡台未返回有效的报价币种');
         }
+        $amount = self::quoteAmount($quote, $currency);
         $sku = self::PLANS[$target];
         $local = $config['planLocalPrices'][$sku][$country] ?? null;
         if (!in_array($currency, ['USD', 'USDT'], true) && $currency !== ($local['currency'] ?? null)) {

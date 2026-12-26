@@ -313,6 +313,33 @@ namespace {
     $localOnly = array_diff_key($priceData, ['amountUsd' => true]);
     $p = $calculate($localOnly, $accountData, $fees);
     check($p['principal'] === '9.747200' && $p['converted'] === true && $p['cost'] === '72.43', 'Local currency conversion');
+    // 真实报价的字段结构，使用虚构金额。应付额已包含抵扣与税费。
+    $dueQuote = ['currentPlan' => 'plus', 'targetPlan' => 'pro5x', 'billingCurrency' => 'PHP',
+        'currency' => 'PHP', 'amountDue' => 64000, 'amountDueDisplay' => '₱640.00', 'amountExcludingTax' => 60000, 'taxAmount' => 4000];
+    $duePrice = $calculate($dueQuote, $accountData, $fees);
+    check($duePrice['localAmount'] === '640.00' && $duePrice['principal'] === $p['principal']
+        && $duePrice['base'] === '79.67', 'PHP amountDue must be converted from centavos exactly once');
+    check($calculate(['quote' => ['amountDue' => '123456', 'amountDueDisplay' => 'PHP 1,234.56'] + $dueQuote],
+        $accountData, $fees)['localAmount'] === '1234.56', 'Grouped display amount');
+    check($calculate(['amountDue' => 123456, 'amountDueDisplay' => '1 234,56 PHP'] + $dueQuote,
+        $accountData, $fees)['localAmount'] === '1234.56', 'Localized decimal separator');
+    check($calculate(['currency' => 'USD', 'amountDue' => 1001], $accountData, $fees)['principal'] === '10.01', 'USD cents');
+    check($calculate(['amount' => '640'] + $dueQuote, $accountData, $fees)['base'] === $duePrice['base'], 'Matching amounts');
+    foreach ([0, -1, '1.25', null, 'invalid'] as $invalid) {
+        rejects(fn() => $calculate(['amountDue' => $invalid] + $dueQuote, $accountData, $fees), '金额');
+    }
+    rejects(fn() => $calculate(['amount' => '64000'] + $dueQuote, $accountData, $fees), '不一致');
+    rejects(fn() => $calculate(['amountDueDisplay' => '₱64,000.00'] + $dueQuote, $accountData, $fees), '不一致');
+    rejects(fn() => $calculate(['currentPlan' => 'go'] + $dueQuote, $accountData, $fees), 'currentPlan');
+    foreach (['JP' => 'JPY', 'CL' => 'CLP'] as $country => $currency) {
+        $zeroPlans = $plans;
+        $zeroPlans['planRegions']['subscription-upgrade'] = [['code' => $country]];
+        $zeroPlans['planLocalPrices']['pro5x-monthly'][$country] = ['currency' => $currency, 'amount' => 10000];
+        $zeroPlans['planPrices']['pro5x-monthly'][$country] = '80';
+        $zero = MapleUpgradePricing::calculate($upgradeItem, ['country' => $country] + $accountData, 'pro5x',
+            ['currency' => $currency, 'amountDue' => 1250, 'amountDueDisplay' => "$currency 1,250"], $zeroPlans, $fees);
+        check($zero['principal'] === '10.000000', 'Zero-decimal amount scaled incorrectly');
+    }
     check($calculate($priceData, $accountData, $fees)['converted'] === false, 'Settlement amount was converted');
     rejects(fn() => $calculate(['country' => 'US'] + $priceData, $accountData, $fees), '不一致');
     rejects(fn() => $calculate(['currency' => 'EUR'] + $priceData, $accountData, $fees), '币种');
@@ -483,6 +510,12 @@ namespace {
     $token = $detect()['token'];
     Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $priceData]), $plans, ['wallet' => ['balanceUsdt' => 0] + $fees]];
     check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'ready', 'Empty wallet blocked a quote');
+    Http::$responses = [$job('quote_due', 'queued')];
+    check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'quoting', 'Refresh quote');
+    Http::$responses = [$job('quote_due', 'succeeded', $dueQuote), $plans, $fees];
+    $dueReady = $post('upgradeQuote', ['maple_quote_token' => $token]);
+    check($dueReady['status'] === 'ready' && $dueReady['amount'] === '79.67' && $dueReady['currency'] === 'CNY',
+        'Flat amountDue result should enable checkout');
     $quote = $makeQuote();
     $readyState = Session::get($stateKey);
     foreach ([
@@ -561,6 +594,10 @@ namespace {
     };
     $notify = static fn(Order $order, string $amount = '83.66') => $gateway->callback($order->trade_no,
         ['trade_no' => $order->trade_no, 'amount' => $amount]);
+    $support = static function (string $text): bool {
+        return str_contains($text, '已付款') && str_contains($text, '联系客服') && str_contains($text, '售后群')
+            && str_contains($text, '请勿重复付款') && !str_contains($text, 'MaplePass');
+    };
     $order = $buy();
     $count = count($sent());
     check($order->amount == 83.66 && $order->status === 0 && count($files()) === 1
@@ -569,10 +606,31 @@ namespace {
     check(count($sent()) === $count, 'Wrong amount submitted an upgrade');
     Http::$responses = [$job('upg_2', 'failed')];
     check($notify($order) === 'accepted' && count($sent()) === $count + 1 && $files() === [], 'Gateway submission');
-    check($order->refresh()->status === 1 && $order->delivery_status === 0 && str_contains($order->shared_error, '核对退款')
+    check($order->refresh()->status === 1 && $order->delivery_status === 0 && $support($order->secret) && str_contains($order->shared_error, '核对退款')
         && !MapleUpgrade::resumable($order), 'Failed task state');
     rejects(fn() => $notify($order));
     check(count($sent()) === $count + 1, 'Duplicate notification submitted twice');
+
+    // 卡台拒绝和已受理后失败都应引导售后，但只有明确未受理时才可继续原单。
+    $refuse = static fn(string $code) => new \GuzzleHttp\Psr7\Response(402, [], json_encode(['error' => ['code' => $code]]));
+    $order = $buy();
+    $count = count($sent());
+    Http::$responses = [$refuse('INSUFFICIENT_CARD_WALLET_BALANCE')];
+    check($notify($order) === 'accepted' && $order->refresh()->status === 1 && MapleUpgrade::resumable($order)
+        && $support($order->secret) && str_contains($order->shared_error, '余额不足'), 'Paid wallet rejection needs support');
+    rejects(fn() => $notify($order));
+    check(count($sent()) === $count + 1, 'Wallet rejection retried a paid upgrade');
+    $order = $buy();
+    Http::$responses = [$job('upg_low', 'queued')];
+    check($notify($order) === 'accepted', 'Delayed balance failure callback');
+    $row = $order->refresh()->only(['id', 'trade_no', 'status', 'delivery_status', 'secret']);
+    Http::$responses = [['job' => ['id' => 'upg_low', 'status' => 'failed', 'errorCode' => 'INSUFFICIENT_CARD_BALANCE']]];
+    MapleUpgrade::refreshRow($row);
+    check($support($row['secret']) && !MapleUpgrade::resumable($order->refresh()) && $order->status === 1
+        && $order->delivery_status === 0 && str_contains($order->shared_error, '核对退款'), 'Failed task support and retry state');
+    $requestsBefore = count(Http::$requests);
+    MapleUpgrade::refreshRow($row);
+    check(count(Http::$requests) === $requestsBefore && $support($row['secret']), 'Repeated query retried a failed task');
 
     // Late payment is accounted for, never submitted, and can continue with a new authorization at the same price.
     $order = $buy();
@@ -591,11 +649,10 @@ namespace {
     check(count($sent()) === $count, 'Unauthorized resume submitted');
     $balance = $buyer->refresh()->balance;
     // An explicit upstream rejection leaves the order resumable, with a new request number next time.
-    $refuse = static fn(string $code) => new \GuzzleHttp\Psr7\Response(402, [], json_encode(['error' => ['code' => $code]]));
     $quote = $makeQuote();
     Http::$responses = [$refuse('INSUFFICIENT_CARD_WALLET_BALANCE')];
     $answer = $resume(['password' => 'fixture-pass'] + $quote);
-    check($answer['resumable'] && $order->refresh()->status === 1 && str_starts_with($order->shared_error, MapleUpgrade::REFUSED)
+    check($answer['resumable'] && $support($answer['secret']) && $order->refresh()->status === 1 && str_starts_with($order->shared_error, MapleUpgrade::REFUSED)
         && str_contains($order->shared_error, '余额') && $files() === []
         && !DB::table('maple_upgrade_issue')->where('reference', 'order:' . $order->trade_no)->exists(), 'Rejected submission state');
     $quote = $makeQuote();
