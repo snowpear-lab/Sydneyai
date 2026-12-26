@@ -12,6 +12,7 @@ use Kernel\Exception\JSONException;
 /** 只接受卡台的账号检测、实时报价和同一店铺的结算参数。 */
 final class MapleUpgradePricing
 {
+    public const NO_SUBSCRIPTION = '该账号没有生效中的订阅，无法补差升级。请先开通会员，或换用已订阅的账号';
     /** 总成本加价 10% */
     private const MARKUP = '1.10';
     private const PLANS = [
@@ -97,7 +98,7 @@ final class MapleUpgradePricing
             }
             // subscriptionPlan 会保留已失效的旧套餐，是否有效以订阅状态和 planType 为准。
             if (($result['hasActiveSubscription'] ?? true) === false || ($result['planType'] ?? null) === 'free') {
-                throw new JSONException('该账号没有生效中的订阅，无法补差升级。请先开通会员，或换用已订阅的账号');
+                throw new JSONException(self::NO_SUBSCRIPTION);
             }
         }
         foreach ([$result['account'] ?? null, $result['subscription'] ?? null, $result['billing'] ?? null, $result] as $node) {

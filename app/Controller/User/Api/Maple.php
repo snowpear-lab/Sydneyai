@@ -7,9 +7,11 @@ use App\Controller\Base\API\User;
 use App\Interceptor\UserVisitor;
 use App\Interceptor\Waf;
 use App\Model\Business;
+use App\Model\Category;
 use App\Model\Commodity;
 use App\Model\Config;
 use App\Service\MapleUpgrade;
+use App\Service\MapleUpgradePricing;
 use App\Service\MapleUpgradeQuote;
 use App\Util\Client;
 use App\Util\Throttle;
@@ -37,7 +39,18 @@ class Maple extends User
             // 框架会转义 $_POST 里的引号。会话 JSON 取原始值，提交前再校验格式，不输出到页面。
             $input['secret_payload'] = $this->request->unsafePost('secret_payload');
         }
-        return $this->json(data: MapleUpgradeQuote::query($commodity, $this->owner(), $input));
+        try {
+            return $this->json(data: MapleUpgradeQuote::query($commodity, $this->owner(), $input));
+        } catch (JSONException $e) {
+            if ($e->getMessage() !== MapleUpgradePricing::NO_SUBSCRIPTION) {
+                throw $e;
+            }
+            // 没有订阅的账号不能补差，引导购买在售的 Plus 月卡。授权不再需要，立即丢弃。
+            MapleUpgradeQuote::forget($commodity);
+            $plus = $this->plusCard();
+            return $this->json(data: ['status' => 'unsubscribed', 'message' => lang($e->getMessage()),
+                'offer' => $plus ? ['url' => '/item/' . $plus->id, 'name' => strip_tags((string)$plus->name)] : null]);
+        }
     }
 
     /** 已付款但没有提交成功的订单，重新授权后继续，不再收款。 */
@@ -58,6 +71,17 @@ class Maple extends User
             'tradeNo' => $order->trade_no, 'secret' => (string)$order->secret,
             'resumable' => MapleUpgrade::resumable($order),
         ]);
+    }
+
+    /** 当前店铺在售的 Plus 月卡，多个地区时取最便宜的。没有时不显示按钮。 */
+    private function plusCard(): ?Commodity
+    {
+        $business = Business::get();
+        return Commodity::query()->where('owner', 0)->where('status', 1)->where('hide', 0)
+            ->where('shared_code', 'like', 'cdk:%:plus-monthly')
+            ->whereIn('category_id', Category::query()->where('status', 1)->where('hide', 0)->select('id'))
+            ->orderBy('price')->orderBy('id')->get()
+            ->first(static fn(Commodity $item): bool => !$business || $business->sells($item));
     }
 
     private function owner(): int

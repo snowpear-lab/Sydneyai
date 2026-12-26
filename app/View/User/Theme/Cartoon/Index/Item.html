@@ -93,6 +93,7 @@
                             </div>
                         </section>
                         <p class="upgrade-status" id="upgrade-status" role="status"></p>
+                        <a class="chip is-primary upgrade-offer" id="upgrade-offer" href="/" hidden></a>
                         <section class="upgrade-step" id="upgrade-pay" hidden>
                             <h2>#{t("3. 确认并付款")}</h2>
                             <p class="upgrade-total" id="upgrade-total"></p>
@@ -342,6 +343,6 @@
 #{if empty($item.maple_upgrade)}
 #{ready("/assets/user/controller/index/item.js?bulk-price=1&order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&guard=20261220")}
 #{elseif !empty($item.maple_open)}
-#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-3")}
+#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-4")}
 #{/if}
 #{include file="./Footer.html"}

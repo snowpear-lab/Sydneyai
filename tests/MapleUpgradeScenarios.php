@@ -443,6 +443,26 @@ namespace {
     $stored = static fn(Order $order): string => json_encode([$order->getAttributes(), DB::table('maple_upgrade_quote')->get(),
         DB::table('maple_upgrade_issue')->get(), array_map('file_get_contents', $files())]);
 
+    // 没有生效订阅时引导购买最便宜的在售 Plus 月卡，并丢弃授权。
+    $plusCard = static fn(string $code, int $price, array $more = []) => DB::table('commodity')->insertGetId($more + ['owner' => 0, 'name' => $code,
+        'shared_code' => $code, 'price' => $price, 'status' => 1, 'hide' => 0, 'category_id' => 1]);
+    $connection->beginTransaction();
+    DB::table('commodity')->where('shared_code', 'like', 'cdk:%')->update(['status' => 0]);
+    $freeAccount = static function () use ($post, $live, $regions, $authorization, $job) {
+        Http::$responses = [$job('free_1', 'succeeded', $live(['planType' => 'free', 'hasActiveSubscription' => false])), $regions];
+        return $post('upgradeQuote', ['secret_payload' => $authorization, 'authorized' => '1']);
+    };
+    $answer = $freeAccount();
+    check($answer['status'] === 'unsubscribed' && $answer['offer'] === null && str_contains($answer['message'], '生效中的订阅')
+        && Session::get($stateKey) === null, 'Unsubscribed account without an offer');
+    $plusCard('cdk:US:plus-monthly', 161);
+    $plusCard('cdk:SE:plus-monthly', 90, ['hide' => 1]);
+    $plusCard('cdk:EG:plus-monthly', 80, ['category_id' => 3]);
+    $plusCard('cdk:JP:pro5x-monthly', 70);
+    $cheapest = $plusCard('cdk:PH:plus-monthly', 130);
+    check($freeAccount()['offer'] === ['url' => '/item/' . $cheapest, 'name' => 'cdk:PH:plus-monthly'], 'Cheapest listed Plus card');
+    $connection->rollBack();
+
     rejects(fn() => $orders->trade($buyer, null, $map), '报价');
     $token = $detect()['token'];
     rejects(fn() => $orders->trade($buyer, null, ['maple_quote_token' => $token, 'maple_confirmed' => '1'] + $map), '报价');

@@ -37,6 +37,7 @@
         quote = null;
         for (const node of buttons) node.disabled = false;
         get('pay').hidden = true;
+        get('offer').hidden = true;
         status();
         if (account) {
             token = null;
@@ -67,6 +68,18 @@
         try {
             const data = await post('upgradeQuote', params, controller.signal);
             if (seq !== sequence) return;
+            if (data.status === 'unsubscribed') {
+                reset(true);
+                session.value = '';
+                status(data.message, true);
+                if (data.offer) {
+                    const offer = get('offer');
+                    offer.href = data.offer.url;
+                    offer.textContent = i18n('去购买') + ' ' + i18n(data.offer.name);
+                    offer.hidden = false;
+                }
+                return;
+            }
             token = data.token;
             if (data.status === 'checking' || data.status === 'quoting') {
                 waiting = true;

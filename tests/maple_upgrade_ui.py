@@ -413,10 +413,23 @@ def check_open(page, width, html):
     page.locator("#upgrade-continue").click()
     expect(page.locator("#upgrade-resume-status")).to_contain_text("重新检测账号")
     assert len(resumes) == 1
+    # An account without a subscription is sent to the Plus card. A new check removes the link.
+    offer = page.locator("#upgrade-offer")
+    expect(offer).to_be_hidden()
+    steps.append({"code": 200, "data": {"status": "unsubscribed", "message": "该账号没有生效中的订阅",
+                                         "offer": {"url": "/item/93", "name": "ChatGPT Plus 月卡 · 自助兑换"}}})
+    page.locator("#upgrade-session").fill(session)
+    page.locator("#upgrade-check").click()
+    expect(offer).to_have_text("去购买 ChatGPT Plus 月卡 · 自助兑换")
+    expect(page.locator("#upgrade-status")).to_contain_text("没有生效中的订阅")
+    assert offer.get_attribute("href") == "/item/93" and page.locator("#upgrade-session").input_value() == ""
+    fits()
+    shot("offer")
     steps.append({"code": 0, "msg": "卡台查询失败，请确认账号会话有效后重新检测"})
     page.locator("#upgrade-session").fill(session)
     page.locator("#upgrade-check").click()
     expect(page.locator("#upgrade-status")).to_contain_text("卡台查询失败")
+    expect(offer).to_be_hidden()
     detect()
     pay.nth(1).evaluate("b => {b.click(); b.click()}")
     page.wait_for_url("**/user/index/query?tradeNo=99")
