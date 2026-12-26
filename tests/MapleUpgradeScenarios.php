@@ -350,18 +350,18 @@ namespace {
         && MapleUpgrade::openTo((int)$upgradeItem->id, 1) && !MapleUpgrade::openTo((int)$upgradeItem->id, 0), 'Trial leaked to other buyers');
     $target = MapleUpgrade::target($upgradeItem, 1);
 
-    $authorization = '{"accessToken":"private-fixture"}';
+    // 与真实会话相同的结构：引号、嵌套、带编码参数的头像地址和 & 都要原样送达卡台。
+    $authorization = json_encode(['user' => ['id' => 'user-fixture', 'name' => "O'Neil <Test> & Co", 'email' => 'buyer@example.invalid',
+        'image' => 'https://s.gravatar.com/avatar/0?s=480&r=pg&d=https%3A%2F%2Fcdn.auth0.com%2Favatars%2Ffi.png'],
+        'expires' => '2027-03-26T05:40:00.000Z', 'account' => ['planType' => 'plus', 'structure' => 'personal'],
+        'accessToken' => 'private-fixture.' . rtrim(strtr(base64_encode(random_bytes(600)), '+/', '-_'), '='), 'authProvider' => 'openai'],
+        JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     $api = new \App\Controller\User\Api\Maple();
     (new \ReflectionProperty($api, 'order'))->setValue($api, $orders);
-    $request = new class extends \Kernel\Context\Abstract\Request {
-        public function __construct() {}
-        public function post(?string $key = null, int $flags = 0): mixed { return $_POST[$key] ?? null; }
-    };
-    (new \ReflectionProperty($api, 'request'))->setValue($api, $request);
     $post = static function (string $action, array $params) use ($api, $upgradeItem) {
         // Each step is throttled per address. The limit itself is checked separately.
         array_map('unlink', glob(BASE_PATH . '/runtime/throttle/*') ?: []);
-        $_POST = ['item_id' => $upgradeItem->id] + $params;
+        submit($api, ['item_id' => $upgradeItem->id] + $params);
         return $api->$action()['data'];
     };
     Context::set(\App\Consts\User::SESSION, null);
@@ -418,7 +418,7 @@ namespace {
     Http::$responses = [$job('expected', 'failed')];
     rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token]), '重新检测');
     for ($i = 0; $i < 7; $i++) {
-        $_POST = ['item_id' => $upgradeItem->id, 'secret_payload' => 'x', 'authorized' => '1'];
+        submit($api, ['item_id' => $upgradeItem->id, 'secret_payload' => 'x', 'authorized' => '1']);
         rejects(fn() => $api->upgradeQuote(), $i < 6 ? '会话' : '频繁');
     }
 
@@ -456,7 +456,15 @@ namespace {
 
     // Balance payment, single submission after commit, then a successful task.
     Http::$responses = [$job('upg_1', 'queued')];
-    $result = $orders->trade($buyer, null, $quote + $map);
+    // 只提交商品页实际发送的字段，经过线上同样的请求层和下单接口。
+    $connection->statement('CREATE TABLE fixture_user_group(id integer primary key, name text, recharge real, discount real)');
+    $entry = new \App\Controller\User\Api\Order();
+    (new \ReflectionProperty($entry, 'order'))->setValue($entry, $orders);
+    submit($entry, ['item_id' => $upgradeItem->id, 'num' => 1, 'pay_id' => 1, 'password' => 'fixture-pass'] + $quote);
+    // 商品页不提交的可选字段在原下单代码中按空值处理。
+    $level = error_reporting(error_reporting() & ~E_WARNING);
+    $result = $entry->trade((new \ReflectionProperty($entry, 'request'))->getValue($entry))['data'];
+    error_reporting($level);
     $order = Order::query()->where('trade_no', $result['tradeNo'])->firstOrFail();
     [$submitted] = $sent();
     $body = json_decode((string)$submitted[0]->getBody(), true);

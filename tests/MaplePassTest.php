@@ -91,9 +91,26 @@ namespace {
         }
         throw new RuntimeException('Expected rejection ' . $message);
     }
+    /** 按线上入口构造请求：先过 WAF 规则，再由框架改写 $_POST，控制器拿到的就是改写后的值。 */
+    function submit(object $controller, array $post): void
+    {
+        $_POST = array_map(static fn($value) => is_array($value) ? $value : (string)$value, $post);
+        $_SERVER += ['REQUEST_METHOD' => 'GET', 'HTTP_HOST' => 'fixture.invalid'];
+        $rules = BASE_PATH . '/kernel/Waf/Rule';
+        if (!is_dir($rules)) {
+            mkdir($rules, 0700, true);
+            $source = dirname((new ReflectionClass(\Kernel\Waf\Firewall::class))->getFileName()) . '/Rule/';
+            foreach (['post', 'url', 'args', 'cookie'] as $name) {
+                copy("{$source}{$name}.json", "{$rules}/{$name}.json");
+            }
+        }
+        $request = new \Kernel\Context\Request();
+        \Kernel\Waf\Firewall::inst()->check(static fn(array $rule) => throw new RuntimeException('Blocked by WAF rule ' . json_encode($rule)));
+        (new ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+    }
     function api(Store $controller, string $action, array $params = []): array
     {
-        $_POST = ['id' => 1, 'action' => $action, 'secret_payload' => json_encode($params)];
+        submit($controller, ['id' => 1, 'action' => $action, 'secret_payload' => json_encode($params)]);
         return $controller->maple()['data'];
     }
     function lastHttp(): array
@@ -420,7 +437,7 @@ namespace {
     $desk = new \App\Controller\Admin\Api\Maple();
     (new ReflectionProperty($desk, 'shared'))->setValue($desk, $stores);
     $call = static function (string $action, array $input = []) use ($desk): array {
-        $_POST = ['action' => $action, 'secret_payload' => json_encode($input, JSON_THROW_ON_ERROR)];
+        submit($desk, ['action' => $action, 'secret_payload' => json_encode($input, JSON_THROW_ON_ERROR)]);
         return $desk->desk()['data'];
     };
     foreach (['category_id int', 'name text', 'description text', 'cover text', 'hide int default 0',

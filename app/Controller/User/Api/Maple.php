@@ -32,7 +32,12 @@ class Maple extends User
         if (Throttle::tooMany('maple:quote:' . (int)$poll . ':' . Client::getAddress(), $poll ? 60 : 6, 60)) {
             throw new JSONException('查询过于频繁，请稍后重试');
         }
-        return $this->json(data: MapleUpgradeQuote::query($commodity, $this->owner(), $_POST));
+        $input = $_POST;
+        if (!$poll) {
+            // 框架会转义 $_POST 里的引号。会话 JSON 取原始值，提交前再校验格式，不输出到页面。
+            $input['secret_payload'] = $this->request->unsafePost('secret_payload');
+        }
+        return $this->json(data: MapleUpgradeQuote::query($commodity, $this->owner(), $input));
     }
 
     /** 已付款但没有提交成功的订单，重新授权后继续，不再收款。 */

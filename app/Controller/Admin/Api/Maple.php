@@ -40,7 +40,8 @@ class Maple extends Manage
             throw new JSONException('请从后台的 MaplePass 卡台操作');
         }
         header('Cache-Control: no-store');
-        $raw = $_POST['secret_payload'] ?? '';
+        // 框架会转义 $_POST 里的引号，JSON 只能取原始值，再由下面的格式校验和接口白名单把关。
+        $raw = $this->request->unsafePost('secret_payload') ?? '';
         $input = is_string($raw) && strlen($raw) <= 8192 ? json_decode($raw, true, 8) : null;
         $action = $_POST['action'] ?? '';
         if (!is_array($input) || !in_array($action, ['status', 'connect', 'plans', 'publish', 'publishUpgrade', 'previewUpgrade', 'saveUpgradeDraft', 'reconcileUpgrade'], true)) {

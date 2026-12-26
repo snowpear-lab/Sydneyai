@@ -1103,7 +1103,8 @@ class Store extends Manage
         }
         $action = $_POST['action'] ?? '';
         // 整个表单作为一个 secret 字段提交，现有请求日志在序列化前会将它整体脱敏。
-        $raw = $_POST['secret_payload'] ?? '';
+        // 框架会转义 $_POST 里的引号，JSON 只能取原始值，再由下面的格式校验和接口白名单把关。
+        $raw = $this->request->unsafePost('secret_payload') ?? '';
         $input = is_string($raw) && strlen($raw) <= 524288 ? json_decode($raw, true, 16) : null;
         if (!is_string($action) || !is_array($input)) {
             throw new JSONException('卡台参数格式错误');
