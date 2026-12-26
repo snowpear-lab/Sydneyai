@@ -984,7 +984,7 @@ html.shop-compact .shop-nav__right {
     text-underline-offset: .2em;
 }
 
-.upgrade-form .form-control {
+.upgrade-form .form-control:not(select) {
     border-color: rgba(128, 128, 128, .75) !important;
 }
 
@@ -1031,8 +1031,105 @@ html.shop-compact .shop-nav__right {
 .upgrade-row select {
     flex: 1 1 160px;
     min-width: 0;
+    min-height: 40px;
+    height: auto;
     appearance: auto;
     cursor: pointer;
+    border-color: color-mix(in srgb, var(--uc-ink) 60%, transparent) !important;
+}
+
+.upgrade-row select.form-control:focus {
+    border-color: var(--uc-focus) !important;
+    box-shadow: none !important;
+}
+
+.upgrade-row select:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--uc-focus) 75%, var(--uc-ink));
+    outline-offset: -2px;
+}
+
+.upgrade-row select:disabled {
+    cursor: wait;
+    opacity: .65;
+}
+
+/* 保留原生选择和键盘操作，支持自定义选择器的浏览器沿用商城菜单样式。 */
+@supports (appearance: base-select) {
+    .upgrade-row select,
+    .upgrade-row select::picker(select) {
+        appearance: base-select;
+    }
+
+    .upgrade-row select {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-inline: 14px 16px;
+    }
+
+    .upgrade-row select::picker-icon,
+    .upgrade-row option::checkmark {
+        content: "";
+        flex: none;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+    }
+
+    .upgrade-row select::picker-icon {
+        width: 8px;
+        height: 8px;
+        color: var(--uc-ink-med);
+        transform: translateY(-2px) rotate(45deg);
+    }
+
+    .upgrade-row select:open::picker-icon {
+        transform: translateY(2px) rotate(225deg);
+    }
+
+    .upgrade-row select::picker(select) {
+        width: anchor-size(width);
+        margin-block: 6px;
+        padding: 5px;
+        border: 1px solid var(--glass-border);
+        border-radius: 14px;
+        background: var(--glass-bg-strong);
+        backdrop-filter: var(--glass-filter);
+        box-shadow: var(--glass-shadow-lg);
+        color: var(--uc-ink);
+        overscroll-behavior: contain;
+    }
+
+    .upgrade-row option {
+        min-height: 40px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        cursor: pointer;
+    }
+
+    .upgrade-row option::checkmark {
+        order: 1;
+        margin-inline-start: auto;
+        margin-inline-end: 4px;
+        width: 7px;
+        height: 13px;
+        transform: translateY(-1px) rotate(45deg);
+    }
+
+    @media (hover: hover) {
+        .upgrade-row option:enabled:hover {
+            background: rgba(var(--md-primary-rgb), .07);
+        }
+    }
+
+    .upgrade-row option:checked {
+        background: rgba(var(--md-primary-rgb), .12);
+        font-weight: 600;
+    }
+
+    .upgrade-row option:focus-visible {
+        outline: 2px solid var(--uc-ink-med);
+        outline-offset: -2px;
+    }
 }
 
 .upgrade-form :is(.chip, .pay):disabled {

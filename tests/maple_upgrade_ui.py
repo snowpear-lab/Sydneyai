@@ -395,6 +395,26 @@ def check_open(page, width, html):
     page.locator("#upgrade-target").select_option("pro20x")
     expect(page.locator("#upgrade-total")).to_have_text("Plus → Pro 20x · ¥900")
     assert quotes[-1]["targetPlan"] == "pro20x"
+    # Exercise the styled native picker. Cancelling a keyboard change must keep the current quote.
+    if page.evaluate("CSS.supports('appearance: base-select')"):
+        before = len(quotes)
+        if width < 600:
+            target.tap()
+        else:
+            target.click()
+        expect(page.locator("#upgrade-target:open")).to_be_visible()
+        assert target.evaluate("""s => getComputedStyle(s).appearance === 'base-select' &&
+            [...s.options].every(o => {
+                const r = o.getBoundingClientRect();
+                return r.height >= 40 && r.left >= 0 && r.right <= innerWidth;
+            })""")
+        shot("picker")
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("Escape")
+        expect(target).to_be_focused()
+        expect(target).to_have_value("pro20x")
+        expect(page.locator("#upgrade-pay")).to_be_visible()
+        assert len(quotes) == before
     steps.append({"code": 0, "msg": "查询过于频繁"})
     page.locator("#upgrade-target").select_option("pro5x")
     expect(page.locator("#upgrade-status")).to_contain_text("查询过于频繁")
