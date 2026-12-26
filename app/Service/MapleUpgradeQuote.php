@@ -123,7 +123,6 @@ final class MapleUpgradeQuote
         $wallet = $wallet['data'] ?? $wallet;
         $price = MapleUpgradePricing::calculate($item, $state['account'], $state['target'], $result,
             $config['data'] ?? $config, $wallet['wallet'] ?? $wallet);
-        self::assertFunded($price, $wallet['wallet'] ?? $wallet);
         $price['amount'] = $price['base'];
         $business = Business::get();
         if ($business && (int)$item->owner !== (int)$business->user_id) {
@@ -139,20 +138,6 @@ final class MapleUpgradeQuote
             throw new JSONException(self::INVALID);
         }
         return $price + ['expires' => $expires];
-    }
-
-    /** 钱包不够支付本单时不报价，避免买家付款后无法升级。余额字段缺失时交由卡台在提交时判断。 */
-    private static function assertFunded(array $price, array $wallet): void
-    {
-        $balance = $wallet['availableUsdt'] ?? $wallet['availableBalanceUsdt'] ?? $wallet['balanceUsdt'] ?? null;
-        if (!is_numeric($balance)) {
-            return;
-        }
-        $need = bcadd(bcadd($price['principal'], bcmul($price['principal'], $price['rechargeRate'], 6), 6),
-            bcadd($price['serviceFee'], $price['openingFee'], 6), 6);
-        if (bccomp(number_format((float)$balance, 6, '.', ''), $need, 6) < 0) {
-            throw new JSONException('商家的升级额度暂时不足，请联系商家后再查询价格');
-        }
     }
 
     private static function present(array $state): array

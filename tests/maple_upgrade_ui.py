@@ -332,13 +332,17 @@ def check_open(page, width, html):
             page.screenshot(path=str(Path(output) / f"upgrade-{name}-{width}.png"), full_page=True)
 
     def detect():
-        steps.extend([answer(status="checking"), select])
+        steps.extend([answer(status="checking"), select, answer(status="quoting"), ready])
         page.locator("#upgrade-session").fill(session)
         page.locator("#upgrade-agree").check()
         page.locator("#upgrade-check").click()
         expect(page.locator("#upgrade-status")).to_contain_text("正在检测")
         page.clock.fast_forward(2600)
         expect(page.locator("#upgrade-plan")).to_be_visible()
+        # The detected region is quoted without another click.
+        expect(page.locator("#upgrade-status")).to_contain_text("正在查询")
+        page.clock.fast_forward(2600)
+        expect(page.locator("#upgrade-pay")).to_be_visible()
 
     def price():
         steps.extend([answer(status="quoting"), ready])
@@ -369,7 +373,6 @@ def check_open(page, width, html):
     detect()
     assert quotes[0]["secret_payload"] == session and quotes[0]["authorized"] == "1"
     assert page.locator("#upgrade-session").input_value() == "" and "菲律宾 (PH)" in page.locator("#upgrade-account").inner_text()
-    price()
     assert all("secret_payload" not in q for q in quotes[1:]) and quotes[2]["targetPlan"] == "pro5x"
     pay = page.locator(".pay-list .pay")
     expect(page.locator("#upgrade-total")).to_have_text("Plus → Pro 5x · ¥81.62")
@@ -384,9 +387,14 @@ def check_open(page, width, html):
     page.locator("#upgrade-password").fill("fixture-pass")
     page.locator("#upgrade-captcha").fill("12")
     # Changing the target or letting a quote expire removes the payment step.
+    steps.append(answer(status="ready", target="pro20x", country="PH", source="plus", amount="900.00", currency="CNY", remaining=300))
     page.locator("#upgrade-target").select_option("pro20x")
-    expect(page.locator("#upgrade-pay")).to_be_hidden()
+    expect(page.locator("#upgrade-total")).to_have_text("Plus → Pro 20x · ¥900")
+    assert quotes[-1]["targetPlan"] == "pro20x"
+    steps.append({"code": 0, "msg": "查询过于频繁"})
     page.locator("#upgrade-target").select_option("pro5x")
+    expect(page.locator("#upgrade-status")).to_contain_text("查询过于频繁")
+    expect(page.locator("#upgrade-pay")).to_be_hidden()
     price()
     page.clock.fast_forward(301000)
     expect(page.locator("#upgrade-status")).to_contain_text("报价已过期")
@@ -410,7 +418,6 @@ def check_open(page, width, html):
     page.locator("#upgrade-check").click()
     expect(page.locator("#upgrade-status")).to_contain_text("卡台查询失败")
     detect()
-    price()
     pay.nth(1).evaluate("b => {b.click(); b.click()}")
     page.wait_for_url("**/user/index/query?tradeNo=99")
     assert len(trades) == 2 and trades[1]["maple_payable"] == "83.66" and trades[1]["maple_expected"] == "81.62"

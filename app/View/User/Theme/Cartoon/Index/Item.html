@@ -81,7 +81,7 @@
                                 <input type="checkbox" id="upgrade-agree">
                                 <span>#{t("我是账号本人，了解上述风险，同意本站把会话交给 MaplePass，用于检测账号、查询价格和付款后升级。会话在本站加密暂存，提交升级后删除。升级完成后会关闭自动续费。")}</span>
                             </label>
-                            <button type="button" class="chip is-primary" id="upgrade-check">#{t("检测账号")}</button>
+                            <button type="button" class="chip is-primary" id="upgrade-check">#{t("检测账号并报价")}</button>
                         </section>
                         <section class="upgrade-step" id="upgrade-plan" hidden>
                             <h2>#{t("2. 选择升级套餐")}</h2>
@@ -89,7 +89,7 @@
                             <label class="form-label" for="upgrade-target">#{t("升级到")}</label>
                             <div class="upgrade-row">
                                 <select class="form-control" id="upgrade-target"></select>
-                                <button type="button" class="chip is-primary" id="upgrade-price">#{t("查询价格")}</button>
+                                <button type="button" class="chip is-primary" id="upgrade-price">#{t("重新报价")}</button>
                             </div>
                         </section>
                         <p class="upgrade-status" id="upgrade-status" role="status"></p>
@@ -121,7 +121,7 @@
                         </section>
                         <details class="upgrade-step" id="upgrade-resume">
                             <summary>#{t("已付款，继续升级")}</summary>
-                            <p>#{t("订单提示需要重新授权时使用，不会再次收款。先在上面重新检测账号，并查询原套餐的价格。")}</p>
+                            <p>#{t("订单提示需要重新授权时使用，不会再次收款。先在上面重新检测账号，并选择原订单的套餐。")}</p>
                             <div>
                                 <label class="form-label" for="upgrade-order">#{t("订单号")}</label>
                                 <input type="text" class="form-control" id="upgrade-order" inputmode="numeric" pattern="[0-9]+" maxlength="64" required>
@@ -342,6 +342,6 @@
 #{if empty($item.maple_upgrade)}
 #{ready("/assets/user/controller/index/item.js?bulk-price=1&order-password=1&invoice=1&quantity=3&pay-fee=1&checkout=20261115-2&stock-status=20261116-2&required-widget=1&pending-redirect=1&guard=20261220")}
 #{elseif !empty($item.maple_open)}
-#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-1")}
+#{ready("/assets/user/controller/index/upgrade.js?rev=20261226-2")}
 #{/if}
 #{include file="./Footer.html"}

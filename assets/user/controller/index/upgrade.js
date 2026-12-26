@@ -87,8 +87,8 @@
                     reset(true);
                     status(i18n('授权已过期，请重新检测账号'), true);
                 }, data.remaining * 1000);
-                for (const node of buttons) node.disabled = false;
-                target.focus();
+                // 地区以卡台检测为准，识别后直接给出第一个可选套餐的报价。
+                requestPrice();
             } else if (data.status === 'ready' && data.target === target.value && +data.amount > 0 && data.remaining > 0) {
                 ready(data);
             } else {
@@ -101,6 +101,13 @@
         } finally {
             if (seq === sequence && !waiting) for (const node of buttons) node.disabled = false;
         }
+    }
+
+    function requestPrice() {
+        if (!token || !target.value) return;
+        reset(false);
+        status(i18n('正在查询升级价格…'));
+        query({maple_quote_token: token, targetPlan: target.value}, sequence);
     }
 
     function ready(data) {
@@ -222,7 +229,7 @@
 
     session.addEventListener('input', () => reset(true));
     agree.addEventListener('change', () => reset(true));
-    target.addEventListener('change', () => reset(false));
+    target.addEventListener('change', requestPrice);
     get('check').addEventListener('click', () => {
         const value = session.value.trim();
         const missing = !value ? session : !agree.checked ? agree : null;
@@ -235,12 +242,7 @@
         status(i18n('正在检测账号和账单地区…'));
         query({secret_payload: value, authorized: '1'}, sequence);
     });
-    get('price').addEventListener('click', () => {
-        if (!token || !target.value) return;
-        reset(false);
-        status(i18n('正在查询升级价格…'));
-        query({maple_quote_token: token, targetPlan: target.value}, sequence);
-    });
+    get('price').addEventListener('click', requestPrice);
     get('continue').addEventListener('click', resume);
     host.querySelector('form').addEventListener('submit', event => event.preventDefault());
     host.querySelector('.captcha-img')?.addEventListener('click', refreshCaptcha);

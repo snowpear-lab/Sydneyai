@@ -425,11 +425,8 @@ namespace {
     }
 
     $token = $detect()['token'];
-    Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $priceData]), $plans, ['wallet' => ['balanceUsdt' => 10.59] + $fees]];
-    rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x']), '额度');
-    check(!isset(Session::get($stateKey)['price']), 'Unfunded quote was issued');
-    Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $priceData]), $plans, ['wallet' => ['balanceUsdt' => 10.6] + $fees]];
-    check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'ready', 'Exact wallet balance rejected');
+    Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $priceData]), $plans, ['wallet' => ['balanceUsdt' => 0] + $fees]];
+    check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'ready', 'Empty wallet blocked a quote');
     $quote = $makeQuote();
     $readyState = Session::get($stateKey);
     foreach ([
