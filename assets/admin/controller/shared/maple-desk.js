@@ -256,11 +256,10 @@
         text('upgradeSummary', accessText());
         if (!upgradeState) return;
         get('mode').value = upgradeState.mode;
-        get('mode').querySelector('[value=open]').disabled = !upgradeState.verified;
         get('trial').value = upgradeState.trial ?? '';
         get('cardId').value = upgradeState.cardId;
         text('accessState', accessText() + (upgradeState.verified ? ''
-            : ' · ' + i18n('测试会员真实升级成功一单后，才能对所有买家开放')));
+            : ' · ' + i18n('还没有真实升级成功的订单，建议先用测试会员跑通一单')));
         chooseMode();
     }
 
@@ -343,9 +342,11 @@
     get('access').addEventListener('submit', event => {
         event.preventDefault();
         const mode = get('mode').value;
-        if (mode === 'open' && !window.confirm(i18n('确认对所有买家开放？买家的登录会话会经过本站并发给 MaplePass。'))) return;
+        const risk = upgradeState.verified ? '' : i18n('还没有真实升级成功的订单，买家可能付款后升级失败，需要你处理退款。') + '\n';
+        if (mode === 'open' && !window.confirm(risk + i18n('确认对所有买家开放？买家的登录会话会经过本站并发给 MaplePass。'))) return;
         manageUpgrade('publishUpgrade', {
-            mode, trial: mode === 'trial' ? Number(get('trial').value) : null, cardId: get('cardId').value.trim()
+            mode, trial: mode === 'trial' ? Number(get('trial').value) : null, cardId: get('cardId').value.trim(),
+            acceptRisk: mode === 'open'
         }, data => {
             upgradeState = data;
             showAccess();

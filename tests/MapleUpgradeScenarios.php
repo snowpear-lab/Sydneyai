@@ -342,6 +342,8 @@ namespace {
     rejects(fn() => $call('publishUpgrade', ['mode' => 'trial', 'trial' => 999] + $scope), '会员 ID');
     rejects(fn() => $call('publishUpgrade', ['mode' => 'trial', 'trial' => 1, 'cardId' => 'a b'] + $scope), '虚拟卡');
     $before = count(Http::$requests);
+    check($call('publishUpgrade', ['mode' => 'open', 'acceptRisk' => true] + $scope)['mode'] === 'open'
+        && MapleUpgrade::openTo((int)$upgradeItem->id, 0), 'Merchant could not accept the risk of opening');
     $state = $call('publishUpgrade', ['mode' => 'trial', 'trial' => 1, 'cardId' => '2011523'] + $scope);
     $upgradeItem = Commodity::with('shared')->findOrFail($upgradeItem->id);
     check($state === ['id' => (int)$upgradeItem->id, 'mode' => 'trial', 'trial' => 1, 'cardId' => '2011523', 'verified' => false]
@@ -422,6 +424,12 @@ namespace {
         rejects(fn() => $api->upgradeQuote(), $i < 6 ? '会话' : '频繁');
     }
 
+    $token = $detect()['token'];
+    Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $priceData]), $plans, ['wallet' => ['balanceUsdt' => 10.59] + $fees]];
+    rejects(fn() => $post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x']), '额度');
+    check(!isset(Session::get($stateKey)['price']), 'Unfunded quote was issued');
+    Http::$responses = [$job('quote_1', 'succeeded', ['quote' => $priceData]), $plans, ['wallet' => ['balanceUsdt' => 10.6] + $fees]];
+    check($post('upgradeQuote', ['maple_quote_token' => $token, 'targetPlan' => 'pro5x'])['status'] === 'ready', 'Exact wallet balance rejected');
     $quote = $makeQuote();
     $readyState = Session::get($stateKey);
     foreach ([

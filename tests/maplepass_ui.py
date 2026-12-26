@@ -467,10 +467,15 @@ def check_desk(page, width):
         get("draft").evaluate("b => {b.click(); b.click()}")
         wait_text("receipt", "#13")
         assert "未上架" in get("receipt").inner_text() and len([p for p in posts if p[0] == "saveUpgradeDraft"]) == 1
-        # Public opening stays disabled until a real upgrade has succeeded.
+        # Opening to everyone without a successful upgrade needs an explicit risk confirmation.
         assert get("draftArea").is_hidden() and get("access").is_visible() and get("reconcile").is_visible()
-        assert get("mode").locator("option[value=open]").evaluate("o => o.disabled") and "真实升级成功" in get("accessState").inner_text()
+        assert "真实升级成功" in get("accessState").inner_text()
         assert get("trialField").is_hidden()
+        dialogs = []
+        page.once("dialog", lambda box: (dialogs.append(box.message), box.dismiss()))
+        get("mode").select_option("open")
+        get("saveAccess").click()
+        assert "升级失败" in dialogs[0] and not any(p[0] == "publishUpgrade" for p in posts)
         get("mode").select_option("trial")
         get("saveAccess").click()
         assert not any(p[0] == "publishUpgrade" for p in posts)

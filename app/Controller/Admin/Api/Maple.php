@@ -281,7 +281,7 @@ class Maple extends Manage
         if (!is_string($input['mode'] ?? null) || !is_string($cardId) || ($trial !== null && !is_int($trial))) {
             throw new JSONException('请刷新后重新选择开放范围');
         }
-        $result = MapleUpgradeDraft::mode($account, $input['mode'], $trial, $cardId);
+        $result = MapleUpgradeDraft::mode($account, $input['mode'], $trial, $cardId, ($input['acceptRisk'] ?? false) === true);
         $scope = match ($result['mode']) {
             'open' => '对所有买家开放',
             'trial' => "仅对测试会员 {$trial} 开放",

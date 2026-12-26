@@ -112,9 +112,9 @@ final class MapleUpgradeDraft
 
     /**
      * closed 关闭，trial 只对一个会员开放，open 对所有买家开放。
-     * 必须先有一笔真实订单升级成功，才能对所有买家开放。
+     * 还没有真实订单升级成功时，对所有买家开放需要商家明确确认风险。
      */
-    public static function mode(Shared $account, string $mode, ?int $trial, string $cardId): array
+    public static function mode(Shared $account, string $mode, ?int $trial, string $cardId, bool $acceptRisk = false): array
     {
         if (!in_array($mode, ['closed', 'trial', 'open'], true)) {
             throw new JSONException('请选择开放范围');
@@ -131,7 +131,7 @@ final class MapleUpgradeDraft
             }
         }
         Schema::ensureMapleUpgrade();
-        $item = DB::transaction(static function () use ($account, $mode, $trial, $cardId): Commodity {
+        $item = DB::transaction(static function () use ($account, $mode, $trial, $cardId, $acceptRisk): Commodity {
             $locked = Shared::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
             $items = self::items($locked)->lockForUpdate()->get();
             if ($items->count() !== 1) {
@@ -148,8 +148,8 @@ final class MapleUpgradeDraft
             if ($cardId !== null) {
                 $settings['cardId'] = $cardId;
             }
-            if ($mode === 'open' && !self::verified($item)) {
-                throw new JSONException('请先用测试会员完成一笔真实升级，确认成功后再对所有买家开放');
+            if ($mode === 'open' && !$acceptRisk && !self::verified($item)) {
+                throw new JSONException('还没有真实升级成功的订单，请先测试一单，或确认风险后再对所有买家开放');
             }
             $item->maple_upgrade = json_encode($settings, JSON_THROW_ON_ERROR);
             // 关闭和测试只控制能否购买。已公开展示的介绍页继续显示「暂未开放」。
